@@ -136,6 +136,8 @@ impl Module {
     /// `offset` = key − base (0..12). `vel` 0..1.
     pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) {
         match keymap::key_action(offset) {
+            // a white key whose articulation is a roll only (tambourine thumb roll) is silent
+            KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
             KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, ss),
             // a black key whose articulation has no roll (e.g. snare rim only) is silent
             KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}

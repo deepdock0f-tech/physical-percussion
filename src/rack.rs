@@ -286,6 +286,16 @@ mod tests {
     }
 
     #[test]
+    fn tambourine_thumb_roll_only_on_black_key() {
+        let (mut rack, rs, ss) = setup();
+        rack.push_event(Event { t: 0, ch: 9, msg: Msg::NoteOn { key: 29, vel: 0.8 } }); // F1: silent
+        assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+        rack.push_event(Event { t: 0, ch: 9, msg: Msg::NoteOn { key: 30, vel: 0.8 } }); // F#1: thumb roll
+        run(&mut rack, &rs, &ss, 4800);
+        assert!(rack.slots[9].as_ref().unwrap().is_rolling());
+    }
+
+    #[test]
     fn spare_key_is_silent() {
         let (mut rack, rs, ss) = setup();
         rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 35, vel: 1.0 } }); // B1

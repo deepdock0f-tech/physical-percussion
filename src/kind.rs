@@ -80,6 +80,15 @@ impl Kind {
         }
     }
 
+    /// Whether articulation `i` has a single stroke on its white key. Every roll is on a black key (owner 2026-12-18),
+    /// so an articulation that is itself a roll (the tambourine's thumb roll) leaves its white key silent.
+    pub fn extra_has_single(self, i: u8) -> bool {
+        match (self, i) {
+            (Kind::Tambourine, 0) => false, // thumb roll: F# only
+            (k, i) => !k.extra_names()[i as usize % 4].is_empty(),
+        }
+    }
+
     /// Whether articulation `i` (0 = F, 1 = G, 2 = A) has a roll on the black key above it. If not, that black key is
     /// silent. B (3) never has one.
     pub fn extra_has_roll(self, i: u8) -> bool {
