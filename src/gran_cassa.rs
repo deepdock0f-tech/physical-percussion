@@ -81,12 +81,13 @@ impl Default for Params {
     fn default() -> Self {
         Params {
             j_max: 70.0, m_hi: 40,
-            gamma_int: 0.14, gamma_int_f: 4.17, gamma_int_exp: 0.65,
+            // N4 (owner's choice 2026-12-18, docs §7.8): losses, strike spot, two hands, listener, mode mixing
+            gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8,
             e_mod: 4.5e9, poisson: 0.38,
-            listener_theta: 60f64.to_radians(), listener_phi: 1.0, listener_r: 0.0,
+            listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 6000.0,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.0, mix: 0.0, mix_fc: 0.0, mix_cap: 0.7, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -630,7 +631,8 @@ mod tests {
 
     #[test]
     fn centre_strike_excites_only_axisymmetric_modes() {
-        let mut gc = GranCassa::new(2, SR);
+        // an ideal head (no mixing by uneven tension) and one exact strike point
+        let mut gc = GranCassa::with_params(2, SR, Params { mix: 0.0, strike_jitter: 0.0, ..Params::default() });
         gc.strike(stroke(0.7, 0, 0.0, Art::Hit));
         run(&mut gc, 0.1);
         let e = |pred: &dyn Fn(u16) -> bool| (0..gc.n_modes()).filter(|&i| pred(gc.m[i])).map(|i| gc.q[i] * gc.q[i]).sum::<f64>();
@@ -644,7 +646,7 @@ mod tests {
         gc.strike(stroke(1.0, 1, 0.5, Art::Hit));
         let x = run(&mut gc, 1.0);
         assert!(x.iter().all(|v| v.is_finite() && v.abs() < 4.0) && rms(&x) > 1e-4);
-        assert!(GranCassa::new(0, SR).mix_c.is_empty());
+        assert!(GranCassa::with_params(0, SR, Params { mix: 0.0, ..Params::default() }).mix_c.is_empty());
     }
 
     #[test]
