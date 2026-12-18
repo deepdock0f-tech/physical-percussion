@@ -58,6 +58,9 @@ pub struct Params {
     pub mute_k: f64,
     /// Rute: radiated sound of the twigs' own bending vibration (class D gain; the modes are from beam theory)
     pub twig_gain: f64,
+    /// the same, for the twigs on the rim (D: fitted separately; on the head the twigs' high band is kept where the
+    /// owner judged it not metallic)
+    pub twig_gain_rim: f64,
     /// Rute: loss factor of the twigs (birch)
     pub twig_eta: f64,
     /// Rute: time over which the twigs land (s)
@@ -69,6 +72,11 @@ pub struct Params {
     /// mean time after the stroke (s, exponential), and speed relative to the stroke (D, fitted to the owner's
     /// recording: a train of separate clicks over ~70 ms, −12..−25 dB under the first)
     pub twig_bounces: usize,
+    /// Rute on the head: hardness (0..1) and contact radius (mm) of one twig group's contact. The radius is the
+    /// footprint over which a group of twigs lands (pressure filter, as for the mallets): 50 mm puts the head's low
+    /// modes over its 300–500 Hz modes as in the owner's recording (D)
+    pub twig_hardness: f64,
+    pub twig_radius_mm: f64,
     pub twig_bounce_s: f64,
     pub twig_bounce_v: f64,
     /// Rute: number of separate contacts (groups of twigs)
@@ -129,7 +137,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0, hoop_eta: 0.01, hoop_h: 0.019, hoop_rad_exp: 1.0, twig_bounces: 18, twig_bounce_s: 0.05, twig_bounce_v: 0.3,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0, hoop_eta: 0.01, hoop_h: 0.019, hoop_rad_exp: 1.0, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, twig_bounce_v: 0.3,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -512,6 +520,7 @@ impl GranCassa {
         let (l, d) = (0.28 + 0.12 * u1, 0.002 + 0.001 * u2);
         let c = (d / 4.0) * (13.0e9f64 / 650.0).sqrt();
         let mass = 650.0 * PI * d * d / 4.0 * l;
+        let gain = if self.mallets[slot].rigid { self.p.twig_gain_rim } else { self.p.twig_gain };
         for k in 0..TW_MODES {
             let bl = match k { 0 => 1.8751, 1 => 4.6941, 2 => 7.8548, 3 => 10.9955, _ => (2 * k + 1) as f64 * PI / 2.0 };
             let w = bl * bl / (l * l) * c;
@@ -525,7 +534,7 @@ impl GranCassa {
             self.tw_a2[i] = r * r;
             self.tw_b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
             let fc_w = C_AIR * C_AIR / c; // coincidence (rad/s): bending wave speed √(ω c) = c_air
-            self.tw_g[i] = w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.twig_sigma_exp);
+            self.tw_g[i] = gain * w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.twig_sigma_exp);
         }
     }
 
@@ -612,7 +621,7 @@ impl Model for GranCassa {
             // a bundle of thin rods: several small contacts spread over the brush's footprint, landing within
             // `twig_spread_s`; each twig's own bending modes ring (set_twig)
             let twigs = self.p.twigs.min(MAX_MALLETS);
-            let tw = Beater { name: "twig", hardness: 0.9, mass_g: s.beater.mass_g / twigs as f64, radius_mm: 1.5 };
+            let tw = Beater { name: "twig", hardness: self.p.twig_hardness, mass_g: s.beater.mass_g / twigs as f64, radius_mm: self.p.twig_radius_mm };
             let mut c = Contact::from_beater(&tw);
             c.mass *= self.p.beater_mass_scale;
             let spread = s.beater.radius_mm * 1e-3 / self.radius;
@@ -686,7 +695,7 @@ impl Model for GranCassa {
                 self.tw_q1[k] = self.tw_q[k]; self.tw_q[k] = qn;
                 e = e.max((self.tw_g[k] * qn).abs());
             }
-            if e * self.p.twig_gain < 1e-9 && !self.mallets.iter().any(|m| m.active && m.twig) { self.tw_on = false; }
+            if e < 1e-9 && !self.mallets.iter().any(|m| m.active && m.twig) { self.tw_on = false; }
         }
         // 1c) the hoop
         if self.hp_on {
@@ -773,7 +782,7 @@ impl Model for GranCassa {
         if self.tw_on {
             let mut pt = 0.0;
             for k in 0..MAX_MALLETS * TW_MODES { pt -= self.tw_g[k] * self.tw_q[k]; }
-            y += self.p.twig_gain * pt;
+            y += pt;
         }
         // sleep when silent (saves the loops of an idle slot)
         if !any && big < 1e-20 && !self.tw_on && !self.hp_on { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
