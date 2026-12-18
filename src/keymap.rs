@@ -14,13 +14,13 @@
 //! | 8 | G# | articulation 2 roll |
 //! | 9 | A  | articulation 3 |
 //! | 10 | A# | articulation 3 roll |
-//! | 11 | B  | spare (nothing) |
+//! | 11 | B  | articulation 4, single strokes only (spare: used only by instruments that name one) |
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
     Hit,
     Muted,
-    /// instrument-specific articulation 0..=2 (keys F, G, A)
+    /// instrument-specific articulation 0..=3 (keys F, G, A, B)
     Extra(u8),
 }
 
@@ -51,6 +51,7 @@ pub fn key_action(offset: u8) -> KeyAction {
         8 => KeyAction::Play { art: Art::Extra(1), roll: true },
         9 => KeyAction::Play { art: Art::Extra(2), roll: false },
         10 => KeyAction::Play { art: Art::Extra(2), roll: true },
+        11 => KeyAction::Play { art: Art::Extra(3), roll: false },
         _ => KeyAction::None,
     }
 }
@@ -82,7 +83,7 @@ mod tests {
             match key_action(off) {
                 KeyAction::Play { roll, .. } => assert_eq!(roll, black, "offset {off}"),
                 KeyAction::Damp => assert_eq!(off, 4),
-                KeyAction::None => assert_eq!(off, 11),
+                KeyAction::None => panic!("offset {off}"),
             }
         }
     }

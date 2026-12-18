@@ -81,8 +81,8 @@ impl Model for Placeholder {
             Art::Hit => (1.0, 1.0, 1.0),
             Art::Muted => (if self.kind.has_muted() { 0.12 } else { 1.0 }, 1.0, 0.6),
             Art::Extra(i) => match self.kind {
-                Kind::Woodblocks => (1.0, [0.8, 0.65, 0.5][i as usize % 3], 1.0),
-                _ => (1.0, [1.15, 1.3, 0.9][i as usize % 3], [1.5, 0.5, 1.2][i as usize % 3]),
+                Kind::Woodblocks => (1.0, [0.8, 0.65, 0.5, 1.0][i as usize % 4], 1.0),
+                _ => (1.0, [1.15, 1.3, 0.9, 1.6][i as usize % 4], [1.5, 0.5, 1.2, 0.3][i as usize % 4]),
             },
         };
         self.set_decay(t_scale, f_scale);

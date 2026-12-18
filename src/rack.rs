@@ -203,6 +203,17 @@ mod tests {
     }
 
     #[test]
+    fn snare_rim_only_has_no_roll() {
+        let (mut rack, rs, ss) = setup();
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 32, vel: 0.8 } }); // G#1: rim only has no roll
+        assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+        assert!(!rack.slots[1].as_ref().unwrap().is_rolling());
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 35, vel: 0.8 } }); // B1: cross stick
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(strokes(&rack, 1), 1);
+    }
+
+    #[test]
     fn spare_key_is_silent() {
         let (mut rack, rs, ss) = setup();
         rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 35, vel: 1.0 } }); // B1

@@ -95,7 +95,7 @@ impl Module {
 
     fn stroke(&mut self, art: Art, vel: f64, in_roll: bool) {
         // an articulation this instrument does not have is silent (keymap: "" names)
-        if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 3].is_empty() { return; } }
+        if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
         self.model.strike(Stroke { art, vel, in_roll });
         self.strokes += 1;
@@ -111,6 +111,8 @@ impl Module {
     pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) {
         match keymap::key_action(offset) {
             KeyAction::Play { art, roll: false } => self.stroke(art, vel, false),
+            // a black key whose articulation has no roll (e.g. snare rim only) is silent
+            KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
             KeyAction::Play { art, roll: true } => {
                 self.roll = Some(Roll { key, art, note_vel: vel });
                 self.stroke(art, vel, false);
