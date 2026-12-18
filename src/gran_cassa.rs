@@ -75,7 +75,7 @@ impl Default for Params {
             gamma_int: 0.14, gamma_int_f: 4.17, gamma_int_exp: 0.65,
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 60f64.to_radians(), listener_phi: 1.0, listener_r: 0.0,
-            mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 4000.0,
+            mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 6000.0,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.0, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
