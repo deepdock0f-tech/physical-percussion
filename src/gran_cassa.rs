@@ -41,6 +41,9 @@ pub struct Params {
     /// D: listener direction, angle from the batter head's axis and azimuth (rad)
     pub listener_theta: f64,
     pub listener_phi: f64,
+    /// D: listener distance from the batter head's centre (m); 0 = far field. At a finite distance the two heads are
+    /// at different distances, so their pressures get different 1/R (the dipole's near field, docs §6)
+    pub listener_r: f64,
     /// D: the hand on the batter head (muted strokes): two discs at r/a, θ = π ± dθ, radius, mass per area, damping per area
     pub mute_r: f64,
     pub mute_dth: f64,
@@ -71,7 +74,7 @@ impl Default for Params {
             j_max: 70.0, m_hi: 40,
             gamma_int: 0.14, gamma_int_f: 4.17, gamma_int_exp: 0.65,
             e_mod: 4.5e9, poisson: 0.38,
-            listener_theta: 60f64.to_radians(), listener_phi: 1.0,
+            listener_theta: 60f64.to_radians(), listener_phi: 1.0, listener_r: 0.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 4000.0,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.0, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
@@ -170,6 +173,8 @@ pub struct GranCassa {
     delay: Vec<f64>,
     delay_pos: usize,
     delay_samples: f64,
+    /// the carry head's pressure relative to the batter's: R_b / R_c (1 in the far field)
+    carry_amp: f64,
     rng: u64,
     sleeping: bool,
     quiet_count: u32,
@@ -234,6 +239,11 @@ impl GranCassa {
         let a = ts.radius;
         let l = ts.depth;
         let (sth, cth) = (p.listener_theta.sin(), p.listener_theta.cos());
+        // carry head: its extra path and, at a finite distance, its larger distance (point-source approximation per head)
+        let (extra, carry_amp) = if p.listener_r > 0.0 {
+            let rc = (p.listener_r * p.listener_r + l * l + 2.0 * p.listener_r * l * cth).sqrt();
+            (rc - p.listener_r, p.listener_r / rc)
+        } else { (l * cth, 1.0) };
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
@@ -241,7 +251,7 @@ impl GranCassa {
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
-            delay: vec![0.0; DELAY_LEN], delay_pos: 0, delay_samples: (l * cth / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
+            delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
             rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
@@ -501,7 +511,7 @@ impl Model for GranCassa {
         let rd = |k: usize| self.delay[(self.delay_pos + DELAY_LEN - k) % DELAY_LEN];
         let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
         self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
-        let y = self.p.out_gain * (ab + acd) * self.sr * self.sr;
+        let y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
         // sleep when silent (saves the loops of an idle slot)
         if !any && big < 1e-20 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
         y
