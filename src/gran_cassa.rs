@@ -1,0 +1,576 @@
+//! Gran Cassa: physical model by modal synthesis. Every equation and value is explained, with its source and class
+//! (A physical / A' numerical / B from a physical model / C owner's ear / D provisional), in docs/GRAN_CASSA.md.
+//!
+//! - Low modes (m <= M_MAX): the coupled modes of batter head + carry head + the air inside the shell and outside,
+//!   from the zero-fit model analysis/gc_modes.py (table `gran_cassa_table`). Frequencies, radiation losses and the
+//!   shapes on both heads come from there.
+//! - Higher modes: the batter head alone, ideal membrane modes with the evanescent air mass on both sides.
+//! - Strike: implicit Hunt–Crossley contact with a Hertz contact filter (as physical-timpani), a mallet pool for rolls.
+//! - Tension modulation (Berger) per head, diagonal in the modes.
+//! - Output: far-field pressure of the two heads (Rayleigh integral at the listener's angle), the carry head delayed.
+//!
+//! `build` (new) allocates; `strike` / `damp` / `tick` never allocate or lock.
+
+use crate::bessel;
+use crate::gran_cassa_table::{self as tab, TabSize, NB};
+use crate::keymap::Art;
+use crate::kind::Beater;
+use crate::model::{Model, Stroke};
+use std::f64::consts::PI;
+
+const NR: usize = 256;
+pub const MAX_MALLETS: usize = 12;
+const RHO_AIR: f64 = 1.2;
+const C_AIR: f64 = 343.0;
+const DELAY_LEN: usize = 128;
+
+/// Values that are not part of the table. Classes as in docs/GRAN_CASSA.md §8.
+#[derive(Clone, Copy, Debug)]
+pub struct Params {
+    /// A': higher batter modes up to this Bessel zero
+    pub j_max: f64,
+    /// A': highest angular order of the higher batter modes
+    pub m_hi: usize,
+    /// D (physical-timpani's fit to a timpani head): internal loss γ_int + γ_f (f/1 kHz)^p, 1/s
+    pub gamma_int: f64,
+    pub gamma_int_f: f64,
+    pub gamma_int_exp: f64,
+    /// A: Mylar
+    pub e_mod: f64,
+    pub poisson: f64,
+    /// D: listener direction, angle from the batter head's axis and azimuth (rad)
+    pub listener_theta: f64,
+    pub listener_phi: f64,
+    /// D: the hand on the batter head (muted strokes): two discs at r/a, θ = π ± dθ, radius, mass per area, damping per area
+    pub mute_r: f64,
+    pub mute_dth: f64,
+    pub mute_radius: f64,
+    pub mute_rho: f64,
+    pub mute_c: f64,
+    /// D: the damp (both hands, both heads)
+    pub damp_radius: f64,
+    pub damp_c: f64,
+    /// level only
+    pub out_gain: f64,
+    pub berger: bool,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params {
+            j_max: 70.0, m_hi: 40,
+            gamma_int: 0.14, gamma_int_f: 4.17, gamma_int_exp: 0.65,
+            e_mod: 4.5e9, poisson: 0.38,
+            listener_theta: 60f64.to_radians(), listener_phi: 1.0,
+            mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 4000.0,
+            damp_radius: 0.10, damp_c: 300.0,
+            out_gain: 2.0e-2, berger: true,
+        }
+    }
+}
+
+/// The contact law of a beater (docs/GRAN_CASSA.md §5).
+#[derive(Clone, Copy, Debug)]
+pub struct Contact { pub mass: f64, pub k_c: f64, pub alpha: f64, pub lambda: f64, pub r_c: f64 }
+
+impl Contact {
+    /// From a beater preset (hardness 0..1, mass, contact radius). Class D mapping: exponent 3.0 (soft felt) .. 1.5
+    /// (Hertz, hard), force at 3 mm compression 5 N (h = 0) .. 500 N (h = 1).
+    pub fn from_beater(b: &Beater) -> Contact {
+        let h = b.hardness.clamp(0.0, 1.0);
+        let alpha = 3.0 - 1.5 * h;
+        let f3 = 10f64.powf(0.7 + 2.0 * h);
+        Contact { mass: (b.mass_g * 1e-3).max(1e-3), k_c: f3 / (3e-3f64).powf(alpha), alpha, lambda: 0.5, r_c: (b.radius_mm * 1e-3).max(1e-4) }
+    }
+}
+
+/// Stroke speed (m/s) from velocity 0..1: physical-timpani's curve (fitted there to timpani recordings, 40/70/90/110/120
+/// → 0.90/1.24/3.09/4.39/9.45 m/s, log-linear between). Class D here.
+pub fn vel_to_speed(vel: f64) -> f64 {
+    const P: [(f64, f64); 5] = [(40.0, 0.90), (70.0, 1.24), (90.0, 3.09), (110.0, 4.39), (120.0, 9.45)];
+    let x = vel.clamp(0.0, 1.0) * 127.0;
+    if x >= P[4].0 { return P[4].1; }
+    let k = if x <= P[1].0 { 0 } else { (0..4).find(|&k| x <= P[k + 1].0).unwrap() };
+    let (x0, y0) = P[k]; let (x1, y1) = P[k + 1];
+    (y0.ln() + (y1.ln() - y0.ln()) * (x - x0) / (x1 - x0)).exp().max(0.05)
+}
+
+/// Strike position 0 (centre) .. 0.5 (the usual spot, between centre and rim) .. 1 (near the rim) → r/a.
+pub fn position_to_r(p: f64) -> f64 {
+    let p = p.clamp(0.0, 1.0);
+    if p <= 0.5 { p } else { 0.5 + 0.8 * (p - 0.5) }
+}
+
+/// The Hertz contact filter: Fourier–Bessel transform of a pressure ∝ sqrt(1 − ρ²/r_c²) (physical-timpani §6.1).
+pub fn hertz_filter(x: f64) -> f64 {
+    if x < 1e-3 { return 1.0; }
+    3.0 * (x.sin() - x * x.cos()) / (x * x * x)
+}
+
+#[derive(Clone)]
+struct Mallet {
+    active: bool,
+    c: Contact,
+    w: Vec<f64>,
+    g_w: f64,
+    y: f64,
+    y_prev: f64,
+    delta_prev: f64,
+    touched: bool,
+    age: u32,
+    land_at: u32,
+    free_for: u32,
+}
+
+pub struct GranCassa {
+    pub p: Params,
+    sr: f64,
+    dt: f64,
+    radius: f64,
+    // per mode (structure of arrays)
+    m: Vec<u16>,
+    is_sin: Vec<bool>,
+    w0: Vec<f64>,        // angular frequency at rest (unit modal mass: stiffness = w0²)
+    gamma0: Vec<f64>,    // radiation + internal loss, 1/s
+    kb: Vec<f64>,        // Σ k_j² c_bj² (Berger, batter)
+    kc: Vec<f64>,
+    keff: Vec<f64>,      // rms wavenumber of the batter part (contact filter)
+    radial: Vec<f64>,    // batter radial shape, NR per mode
+    gb: Vec<f64>,        // far-field pressure per unit acceleration, batter / carry
+    gc: Vec<f64>,
+    mute_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
+    damp_p: Vec<f64>,    // ∫ over the damp patches of Φ_b² + Φ_c²
+    // state
+    q: Vec<f64>,
+    q1: Vec<f64>,
+    a1: Vec<f64>,
+    a2: Vec<f64>,
+    b: Vec<f64>,
+    bkb: Vec<f64>,
+    bkc: Vec<f64>,
+    c_nl: f64,
+    eb: f64,
+    ec: f64,
+    mallets: Vec<Mallet>,
+    mute: bool,
+    damped: bool,
+    hand: bool,
+    sb_prev: f64,
+    sc_prev: f64,
+    delay: Vec<f64>,
+    delay_pos: usize,
+    delay_samples: f64,
+    rng: u64,
+    sleeping: bool,
+    quiet_count: u32,
+    pub last_force: f64,
+    pub max_contact_samples: u32,
+    contact_samples: u32,
+}
+
+fn norm(m: usize, z: f64, a: f64) -> f64 {
+    let lam = if m == 0 { 2.0 * PI } else { PI };
+    1.0 / (lam * a * a / 2.0 * bessel::jn(m + 1, z).powi(2)).sqrt()
+}
+
+/// ∫_0^a R(r) J_m(κ r) r dr on the radial table (trapezoid).
+fn hankel(rad: &[f64], m: usize, kappa: f64, a: f64) -> f64 {
+    let dr = a / (NR - 1) as f64;
+    let mut s = 0.0;
+    for k in 0..NR {
+        let r = k as f64 * dr;
+        let wgt = if k == 0 || k == NR - 1 { 0.5 } else { 1.0 };
+        s += wgt * rad[k] * bessel::jn(m, kappa * r) * r;
+    }
+    s * dr
+}
+
+/// ∫ over discs (centre r0·a, θ0 ± dθ, radius rp) of (R(r) trig(mθ))², by a polar grid in each disc.
+fn patch_integral(rad: &[f64], m: usize, is_sin: bool, a: f64, r0: f64, th0: f64, dth: &[f64], rp: f64) -> f64 {
+    const NRING: usize = 5; const NANG: usize = 12;
+    let mut s = 0.0;
+    for &d in dth {
+        let (cx, cy) = (r0 * a * (th0 + d).cos(), r0 * a * (th0 + d).sin());
+        for i in 0..NRING {
+            let rr = (i as f64 + 0.5) / NRING as f64 * rp;
+            let da = 2.0 * PI * rr * (rp / NRING as f64) / NANG as f64;
+            for j in 0..NANG {
+                let ang = 2.0 * PI * j as f64 / NANG as f64;
+                let (x, y) = (cx + rr * ang.cos(), cy + rr * ang.sin());
+                let r = (x * x + y * y).sqrt() / a;
+                if r >= 1.0 { continue; }
+                let th = y.atan2(x);
+                let v = interp(rad, r) * if is_sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
+                s += v * v * da;
+            }
+        }
+    }
+    s
+}
+
+fn interp(rad: &[f64], r: f64) -> f64 {
+    let x = r.clamp(0.0, 1.0) * (NR - 1) as f64;
+    let i = (x as usize).min(NR - 2);
+    let f = x - i as f64;
+    rad[i] * (1.0 - f) + rad[i + 1] * f
+}
+
+impl GranCassa {
+    /// `size` = index into the slot's size presets (32", 36", 40"). Allocates.
+    pub fn new(size: u8, sr: f64) -> Self { Self::with_params(size, sr, Params::default()) }
+
+    pub fn with_params(size: u8, sr: f64, p: Params) -> Self {
+        let ts: &TabSize = &tab::SIZES[(size as usize).min(tab::SIZES.len() - 1)];
+        let a = ts.radius;
+        let l = ts.depth;
+        let (sth, cth) = (p.listener_theta.sin(), p.listener_theta.cos());
+        let mut gc = GranCassa {
+            p, sr, dt: 1.0 / sr, radius: a,
+            m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![],
+            q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
+            c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
+            mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
+            delay: vec![0.0; DELAY_LEN], delay_pos: 0, delay_samples: (l * cth / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
+            rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+        };
+        let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
+        let r_at = |k: usize| k as f64 / (NR - 1) as f64;
+        let add = |gc: &mut GranCassa, m: usize, f: f64, gamma_rad: f64, rb: Vec<f64>, rc: Option<Vec<f64>>, kb: f64, kc: f64, keff: f64| {
+            for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
+                let w = 2.0 * PI * f;
+                if w * gc.dt > 0.95 * PI { continue; }
+                let gamma = gamma_rad + p.gamma_int + p.gamma_int_f * (f / 1000.0).powf(p.gamma_int_exp);
+                // far field: p = ρ/r · trig(mφ) · Ĥ(k sinϑ) · acceleration (Rayleigh integral; i^m dropped, docs §6)
+                let kap = w / C_AIR * sth;
+                let trig = if is_sin { (m as f64 * p.listener_phi).sin() } else { (m as f64 * p.listener_phi).cos() };
+                let m0 = if m == 0 { 0.5 } else { 1.0 };
+                let gbv = RHO_AIR * m0 * trig * hankel(&rb, m, kap, a);
+                let gcv = rc.as_ref().map_or(0.0, |rc| RHO_AIR * m0 * trig * hankel(rc, m, kap, a));
+                let dths = [-p.mute_dth, p.mute_dth];
+                let mute = patch_integral(&rb, m, is_sin, a, p.mute_r, PI, &dths, p.mute_radius);
+                let mut damp = patch_integral(&rb, m, is_sin, a, 0.6, PI, &dths, p.damp_radius);
+                if let Some(rc) = rc.as_ref() { damp += patch_integral(rc, m, is_sin, a, 0.6, PI, &dths, p.damp_radius); }
+                gc.m.push(m as u16); gc.is_sin.push(is_sin); gc.w0.push(w); gc.gamma0.push(gamma);
+                gc.kb.push(kb); gc.kc.push(kc); gc.keff.push(keff); gc.radial.extend_from_slice(&rb);
+                gc.gb.push(gbv); gc.gc.push(gcv); gc.mute_p.push(mute); gc.damp_p.push(damp);
+            }
+        };
+        // 1) the coupled low modes from the table
+        let mut covered = vec![0usize; tab::M_MAX + 1];
+        let mut last_gamma = vec![0.0f64; tab::M_MAX + 1];
+        for md in ts.modes {
+            let m = md.m as usize;
+            let z = &zeros[m];
+            let nb = NB.min(z.len());
+            let (mut rb, mut rc) = (vec![0.0; NR], vec![0.0; NR]);
+            let (mut kb, mut kc, mut eb) = (0.0, 0.0, 0.0);
+            for j in 0..nb {
+                let nj = norm(m, z[j], a);
+                let kj = z[j] / a;
+                kb += kj * kj * md.cb[j] * md.cb[j]; kc += kj * kj * md.cc[j] * md.cc[j]; eb += md.cb[j] * md.cb[j];
+                for k in 0..NR {
+                    let phi = nj * bessel::jn(m, z[j] * r_at(k));
+                    rb[k] += md.cb[j] * phi; rc[k] += md.cc[j] * phi;
+                }
+            }
+            let keff = (kb / eb.max(1e-30)).sqrt();
+            if md.share_b > 0.5 { covered[m] += 1; last_gamma[m] = md.gamma_rad; }
+            add(&mut gc, m, md.f, md.gamma_rad, rb, Some(rc), kb, kc, keff);
+        }
+        // 2) higher batter modes: ideal membrane with the evanescent air mass ρ/k outside and ρ coth(kL)/k inside
+        for m in 0..=p.m_hi {
+            for (n, &z) in zeros[m].iter().enumerate() {
+                if z >= p.j_max { break; }
+                if m <= tab::M_MAX && n < covered[m] { continue; }
+                let k = z / a;
+                let mass = tab::SIGMA + RHO_AIR / k + RHO_AIR / ((k * l).tanh() * k);
+                let f = (ts.t_batter * k * k / mass).sqrt() / (2.0 * PI);
+                let c = 1.0 / mass.sqrt();
+                let nj = norm(m, z, a);
+                let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
+                let g = if m <= tab::M_MAX { last_gamma[m] } else { 0.0 };
+                add(&mut gc, m, f, g, rb, None, k * k * c * c, 0.0, k);
+            }
+        }
+        let n = gc.m.len();
+        gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
+        gc.bkb = vec![0.0; n]; gc.bkc = vec![0.0; n];
+        let c0 = Contact::from_beater(&crate::kind::Kind::GranCassa.beaters()[0]);
+        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0 }).collect();
+        gc.update_coeffs(false);
+        gc
+    }
+
+    pub fn n_modes(&self) -> usize { self.m.len() }
+    /// (m, f Hz, T60 s) of each mode at rest (tests, measurement)
+    pub fn mode_info(&self, i: usize) -> (u16, f64, f64) { (self.m[i], self.w0[i] / (2.0 * PI), 6.91 / self.gamma0[i]) }
+
+    /// Resonator coefficients from the mute / damp state. With `keep_state`, q^{n−1} is rewritten so that each mode
+    /// keeps its displacement and velocity across the change (otherwise the change of coefficients is a click).
+    fn update_coeffs(&mut self, keep_state: bool) {
+        let mute = if self.mute { 1.0 } else { 0.0 };
+        let damp = if self.damped { 1.0 } else { 0.0 };
+        let dt = self.dt;
+        for i in 0..self.m.len() {
+            // the present motion as displacement x and velocity v (from the old coefficients)
+            let old = if keep_state && self.a2[i] > 0.0 {
+                let r = self.a2[i].sqrt();
+                let th = (self.a1[i] / (2.0 * r)).clamp(-1.0, 1.0).acos();
+                let (g, wd) = (-r.ln() / dt, th / dt);
+                let x = self.q[i];
+                let y = (r * self.q1[i] - x * th.cos()) / th.sin().max(1e-12);
+                Some((x, -g * x - wd * y))
+            } else { None };
+            let mass = 1.0 + mute * self.p.mute_rho * self.mute_p[i];
+            let gamma = self.gamma0[i] + (mute * self.p.mute_c * self.mute_p[i] + damp * self.p.damp_c * self.damp_p[i]) / (2.0 * mass);
+            let w2 = self.w0[i] * self.w0[i] / mass;
+            let wd = (w2 - gamma * gamma).max(1e-6).sqrt();
+            let r = (-gamma * self.dt).exp();
+            self.a1[i] = 2.0 * r * (wd * self.dt).cos();
+            self.a2[i] = r * r;
+            self.b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
+            self.bkb[i] = self.b[i] * self.kb[i];
+            self.bkc[i] = self.b[i] * self.kc[i];
+            if let Some((x, v)) = old {
+                let th = wd * dt;
+                let y = -(v + gamma * x) / wd;
+                self.q1[i] = (x * th.cos() + y * th.sin()) / r;
+            }
+        }
+    }
+
+    fn rand(&mut self) -> f64 {
+        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+        (self.rng >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Launches one mallet at (r/a, θ) with speed v (m/s), touching the head after `delay` samples.
+    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64, delay: f64) {
+        let slot = match self.mallets.iter().position(|m| !m.active) {
+            Some(i) => i,
+            None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
+        };
+        let n = self.m.len();
+        let mut w = std::mem::take(&mut self.mallets[slot].w);
+        let (mut wh, mut g_w) = (0.0, 0.0);
+        for i in 0..n {
+            let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
+            let mm = self.m[i] as f64;
+            let trig = if self.is_sin[i] { (mm * th).sin() } else { (mm * th).cos() };
+            w[i] = rv * trig * hertz_filter(self.keff[i] * c.r_c);
+            wh += w[i] * self.q[i];
+            g_w += self.b[i] * w[i] * w[i];
+        }
+        let y = wh - (2.0 + delay) * v * self.dt;
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0 };
+        self.sleeping = false;
+        self.quiet_count = 0;
+    }
+}
+
+impl Model for GranCassa {
+    fn strike(&mut self, s: Stroke) {
+        // articulation: the hand on the head stays for muted strokes, leaves for the others; a strike ends a damp
+        let mute = s.art == Art::Muted;
+        if mute != self.mute || self.damped { self.mute = mute; self.damped = false; self.update_coeffs(true); }
+        self.hand = !self.hand;
+        let r = position_to_r(s.position);
+        let th = if self.hand { 0.12 } else { -0.12 };
+        let v = vel_to_speed(s.vel);
+        if s.beater.name == "Rute" {
+            // a bundle of thin rods: several small contacts spread over the brush's footprint, landing within ~2 ms (D)
+            let twigs = 6;
+            let tw = Beater { name: "twig", hardness: 0.9, mass_g: s.beater.mass_g / twigs as f64, radius_mm: 1.5 };
+            let c = Contact::from_beater(&tw);
+            let spread = s.beater.radius_mm * 1e-3 / self.radius;
+            for _ in 0..twigs {
+                let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
+                let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
+                let tt = th + spread * (u2 - 0.5) / rr.max(0.1);
+                self.launch(c, rr, tt, v * (0.85 + 0.3 * u3), u4 * 0.002 * self.sr);
+            }
+        } else {
+            self.launch(Contact::from_beater(&s.beater), r, th, v, 0.0);
+        }
+    }
+
+    fn damp(&mut self) {
+        if !self.damped { self.damped = true; self.update_coeffs(true); }
+    }
+
+    fn silence(&mut self) {
+        for x in self.q.iter_mut().chain(self.q1.iter_mut()).chain(self.delay.iter_mut()) { *x = 0.0; }
+        for m in self.mallets.iter_mut() { m.active = false; }
+        self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
+    }
+
+    fn tick(&mut self) -> f64 {
+        if self.sleeping { return 0.0; }
+        let n = self.m.len();
+        let dt = self.dt;
+        // 1) resonators with the Berger tension of each head (explicit: the strain energies were summed from q^n in the
+        //    previous sample's output loop)
+        let (dtb, dtc) = if self.p.berger { (self.c_nl * self.eb, self.c_nl * self.ec) } else { (0.0, 0.0) };
+        {
+            let (q, q1, a1, a2, bkb, bkc) = (&mut self.q[..n], &mut self.q1[..n], &self.a1[..n], &self.a2[..n], &self.bkb[..n], &self.bkc[..n]);
+            for i in 0..n {
+                let qi = q[i];
+                let qn = a1[i] * qi - a2[i] * q1[i] - (bkb[i] * dtb + bkc[i] * dtc) * qi;
+                q1[i] = qi;
+                q[i] = qn;
+            }
+        }
+        // 2) mallets: implicit Hunt–Crossley contact (δ^{n+1} = δ_free − C F, C = dt²/m + Σ b w²; F by bisection)
+        self.last_force = 0.0;
+        let mut any = false;
+        let retire = (0.005 * self.sr) as u32;
+        for ms in self.mallets.iter_mut().filter(|m| m.active) {
+            any = true;
+            ms.age += 1;
+            let yfree = 2.0 * ms.y - ms.y_prev;
+            // far above the head (before landing): no need to look at the head yet
+            let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() } else { -1.0 };
+            let mut force = 0.0;
+            if dfree > 0.0 {
+                let c = dt * dt / ms.c.mass + ms.g_w;
+                let (t, dprev) = (ms.c, ms.delta_prev);
+                let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
+                    let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
+                    t.k_c * d.powf(t.alpha) * u } };
+                let (mut lo, mut hi) = (0.0, dfree / c);
+                for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
+                force = 0.5 * (lo + hi);
+            }
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w } else { 0.0 }) * force;
+            ms.y_prev = ms.y;
+            ms.y = yfree - dt * dt * force / ms.c.mass;
+            ms.delta_prev = delta;
+            if force > 0.0 {
+                ms.touched = true;
+                ms.free_for = 0;
+                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
+                self.last_force += force;
+            } else if ms.touched { ms.free_for += 1; }
+            // the player lifts the beater: 5 ms after it left the head (a stroke that never landed: after 0.5 s)
+            if ms.free_for > retire || ms.age as f64 > 0.5 * self.sr { ms.active = false; }
+        }
+        if self.last_force > 0.0 { self.contact_samples += 1; self.max_contact_samples = self.max_contact_samples.max(self.contact_samples); }
+        else { self.contact_samples = 0; }
+        // 3) far-field pressure: d/dt of Σ g · velocity, the carry head's part delayed by L cosϑ / c; and the strain
+        //    energies of q^{n+1} for the next sample's tension
+        let (mut sb, mut sc, mut eb, mut ec) = (0.0, 0.0, 0.0, 0.0);
+        let mut big = 0.0f64;
+        {
+            let (q, q1, gb, gc, kb, kc) = (&self.q[..n], &self.q1[..n], &self.gb[..n], &self.gc[..n], &self.kb[..n], &self.kc[..n]);
+            for i in 0..n {
+                let v = q[i] - q1[i];
+                sb += gb[i] * v; sc += gc[i] * v;
+                let q2 = q[i] * q[i];
+                eb += kb[i] * q2; ec += kc[i] * q2;
+                big = big.max(q2);
+            }
+        }
+        self.eb = eb; self.ec = ec;
+        let ab = sb - self.sb_prev; let ac = sc - self.sc_prev;
+        self.sb_prev = sb; self.sc_prev = sc;
+        self.delay[self.delay_pos] = ac;
+        let x = self.delay_samples;
+        let i0 = x as usize; let fr = x - i0 as f64;
+        let rd = |k: usize| self.delay[(self.delay_pos + DELAY_LEN - k) % DELAY_LEN];
+        let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
+        self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
+        let y = self.p.out_gain * (ab + acd) * self.sr * self.sr;
+        // sleep when silent (saves the loops of an idle slot)
+        if !any && big < 1e-20 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
+        y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kind::Kind;
+
+    const SR: f64 = 48000.0;
+    fn stroke(vel: f64, b: usize, pos: f64, art: Art) -> Stroke {
+        Stroke { art, vel, in_roll: false, position: pos, beater: Kind::GranCassa.beaters()[b] }
+    }
+    fn run(gc: &mut GranCassa, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| gc.tick()).collect() }
+    fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }
+
+    #[test]
+    fn louder_strokes_are_louder_and_stay_finite() {
+        let mut last = 0.0;
+        for (b, v) in [(0, 0.3), (0, 0.6), (0, 0.95), (2, 0.95), (3, 0.95)] {
+            let mut gc = GranCassa::new(1, SR);
+            gc.strike(stroke(v, b, 0.5, Art::Hit));
+            let x = run(&mut gc, 2.0);
+            assert!(x.iter().all(|v| v.is_finite()));
+            let r = rms(&x[..(0.5 * SR) as usize]);
+            if b == 0 { assert!(r > last, "felt velocity {v}: rms {r} not above {last}"); last = r; }
+            // it rings and decays
+            assert!(rms(&x[(1.5 * SR) as usize..]) < r);
+        }
+    }
+
+    #[test]
+    fn damp_and_mute_shorten_the_sound() {
+        let tail = |art: Art, damp_at: Option<f64>| {
+            let mut gc = GranCassa::new(1, SR);
+            gc.strike(stroke(0.7, 0, 0.5, art));
+            let mut x = run(&mut gc, damp_at.unwrap_or(0.0));
+            if damp_at.is_some() { gc.damp(); }
+            x.extend(run(&mut gc, 1.5 - damp_at.unwrap_or(0.0)));
+            rms(&x[(1.0 * SR) as usize..]) / rms(&x[..(0.2 * SR) as usize])
+        };
+        let free = tail(Art::Hit, None);
+        assert!(tail(Art::Muted, None) < 0.1 * free);
+        assert!(tail(Art::Hit, Some(0.3)) < 0.1 * free);
+    }
+
+    #[test]
+    fn centre_strike_excites_only_axisymmetric_modes() {
+        let mut gc = GranCassa::new(1, SR);
+        gc.strike(stroke(0.7, 0, 0.0, Art::Hit));
+        run(&mut gc, 0.1);
+        let e = |pred: &dyn Fn(u16) -> bool| (0..gc.n_modes()).filter(|&i| pred(gc.m[i])).map(|i| gc.q[i] * gc.q[i]).sum::<f64>();
+        assert!(e(&|m| m > 0) < 1e-9 * e(&|m| m == 0));
+    }
+
+    #[test]
+    fn bigger_drum_is_lower() {
+        let lowest = |s: u8| { let gc = GranCassa::new(s, SR); (0..gc.n_modes()).map(|i| gc.mode_info(i).1).fold(f64::MAX, f64::min) };
+        assert!(lowest(0) > lowest(1) && lowest(1) > lowest(2));
+    }
+
+    #[test]
+    fn coupled_table_has_translation_below_breathing() {
+        // m = 0: the lowest coupled mode moves both heads the same way along the axis (outward displacements of opposite
+        // sign, no change of the enclosed volume); docs/GRAN_CASSA.md §2.3
+        for ts in tab::SIZES.iter() {
+            let m0: Vec<&tab::TabMode> = ts.modes.iter().filter(|md| md.m == 0).collect();
+            assert!(m0[0].cb[0] * m0[0].cc[0] < 0.0);
+            assert!(m0[0].share_b > 0.2 && m0[0].share_b < 0.8);
+            assert!(m0[1..].iter().all(|md| md.f > m0[0].f));
+        }
+    }
+
+    #[test]
+    fn roll_with_rute_and_many_strokes_is_stable() {
+        let mut gc = GranCassa::new(1, SR);
+        let mut x = vec![];
+        for k in 0..40 {
+            gc.strike(stroke(0.8, 3, 0.8, Art::Hit));
+            x.extend(run(&mut gc, 1.0 / 20.0));
+            if k == 20 { assert!(gc.mallets.iter().filter(|m| m.active).count() <= MAX_MALLETS); }
+        }
+        assert!(x.iter().all(|v| v.is_finite() && v.abs() < 10.0));
+    }
+
+    #[test]
+    fn speed_curve_is_monotonic() {
+        let mut last = 0.0;
+        for k in 1..=127 { let v = vel_to_speed(k as f64 / 127.0); assert!(v >= last); last = v; }
+    }
+}

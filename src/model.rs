@@ -31,7 +31,10 @@ pub trait Model: Send {
 }
 
 /// Builds the model of an instrument (allocates; call outside the audio thread).
-/// For now every instrument gets the placeholder; the physical models replace it one by one.
+/// The physical models replace the placeholder one instrument at a time.
 pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
-    Box::new(crate::placeholder::Placeholder::new(kind, size, sr))
+    match kind {
+        Kind::GranCassa => Box::new(crate::gran_cassa::GranCassa::new(size, sr)),
+        _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
+    }
 }

@@ -4,9 +4,13 @@
 //! - `keymap`: the key layout inside one slot's octave (white = single stroke, black = roll)
 //! - `model`: the interface every instrument model implements; `placeholder`: a stand-in sound until the physical
 //!   models exist
+//! - `gran_cassa` (+ `gran_cassa_table`, `bessel`): the Gran Cassa's physical model (docs/GRAN_CASSA.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix
 
+pub mod bessel;
+pub mod gran_cassa;
+pub mod gran_cassa_table;
 pub mod keymap;
 pub mod kind;
 pub mod model;
