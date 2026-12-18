@@ -50,6 +50,8 @@ pub struct Params {
     /// D: the damp (both hands, both heads)
     pub damp_radius: f64,
     pub damp_c: f64,
+    /// D: r/a of the usual strike spot (strike position 0.5)
+    pub r_usual: f64,
     /// level only
     pub out_gain: f64,
     pub berger: bool,
@@ -64,7 +66,7 @@ impl Default for Params {
             listener_theta: 60f64.to_radians(), listener_phi: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 4000.0,
             damp_radius: 0.10, damp_c: 300.0,
-            out_gain: 2.0e-2, berger: true,
+            r_usual: 0.5, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -95,10 +97,10 @@ pub fn vel_to_speed(vel: f64) -> f64 {
     (y0.ln() + (y1.ln() - y0.ln()) * (x - x0) / (x1 - x0)).exp().max(0.05)
 }
 
-/// Strike position 0 (centre) .. 0.5 (the usual spot, between centre and rim) .. 1 (near the rim) → r/a.
-pub fn position_to_r(p: f64) -> f64 {
+/// Strike position 0 (centre) .. 0.5 (the usual spot, r/a = `r_usual`) .. 1 (near the rim, r/a 0.9) → r/a.
+pub fn position_to_r(p: f64, r_usual: f64) -> f64 {
     let p = p.clamp(0.0, 1.0);
-    if p <= 0.5 { p } else { 0.5 + 0.8 * (p - 0.5) }
+    if p <= 0.5 { 2.0 * p * r_usual } else { r_usual + (0.9 - r_usual) * 2.0 * (p - 0.5) }
 }
 
 /// The Hertz contact filter: Fourier–Bessel transform of a pressure ∝ sqrt(1 − ρ²/r_c²) (physical-timpani §6.1).
@@ -375,7 +377,7 @@ impl Model for GranCassa {
         let mute = s.art == Art::Muted;
         if mute != self.mute || self.damped { self.mute = mute; self.damped = false; self.update_coeffs(true); }
         self.hand = !self.hand;
-        let r = position_to_r(s.position);
+        let r = position_to_r(s.position, self.p.r_usual);
         let th = if self.hand { 0.12 } else { -0.12 };
         let v = vel_to_speed(s.vel);
         if s.beater.name == "Rute" {

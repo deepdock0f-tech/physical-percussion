@@ -1,0 +1,103 @@
+//! A/B variants of the Gran Cassa (docs/GRAN_CASSA.md §9 / physical-timpani PHYSICS.md §9 step 5).
+//!     cargo run --release --bin gc_variants -- DIR
+//! Each variant changes ONE mechanism against A (the default). Prints, per variant, how much of the ringing
+//! (0.3–2.0 s, 20–400 Hz) sits on the batter's (m,1) series — the near-harmonic series that gives a timpani-like pitch.
+
+use percussion_core::gran_cassa::{GranCassa, Params};
+use percussion_core::gran_cassa_table as tab;
+use percussion_core::keymap::Art;
+use percussion_core::kind::Kind;
+use percussion_core::model::{Model, Stroke};
+use std::io::Write;
+
+const SR: f64 = 48000.0;
+fn write_wav(path: &str, x: &[f64]) {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let n = x.len() as u32;
+    let mut h = Vec::new();
+    h.extend_from_slice(b"RIFF"); h.extend_from_slice(&(36 + n * 4).to_le_bytes()); h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes()); h.extend_from_slice(&3u16.to_le_bytes()); h.extend_from_slice(&1u16.to_le_bytes());
+    h.extend_from_slice(&(SR as u32).to_le_bytes()); h.extend_from_slice(&(SR as u32 * 4).to_le_bytes());
+    h.extend_from_slice(&4u16.to_le_bytes()); h.extend_from_slice(&32u16.to_le_bytes());
+    h.extend_from_slice(b"data"); h.extend_from_slice(&(n * 4).to_le_bytes());
+    f.write_all(&h).unwrap();
+    for &v in x { f.write_all(&(v as f32).to_le_bytes()).unwrap(); }
+}
+fn fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n { let mut bit = n >> 1; while j & bit != 0 { j ^= bit; bit >>= 1; } j |= bit; if i < j { re.swap(i, j); im.swap(i, j); } }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * std::f64::consts::PI / len as f64;
+        for i in (0..n).step_by(len) {
+            for k in 0..len / 2 {
+                let (c, s) = ((ang * k as f64).cos(), (ang * k as f64).sin());
+                let (ur, ui) = (re[i + k], im[i + k]);
+                let (vr, vi) = (re[i + k + len / 2] * c - im[i + k + len / 2] * s, re[i + k + len / 2] * s + im[i + k + len / 2] * c);
+                re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+            }
+        }
+        len <<= 1;
+    }
+}
+fn spectrum(x: &[f64], from: usize, n: usize) -> Vec<f64> {
+    let mut re = vec![0.0; n]; let mut im = vec![0.0; n];
+    for i in 0..n { if from + i < x.len() { re[i] = x[from + i] * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos()); } }
+    fft(&mut re, &mut im);
+    (0..n / 2).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt()).collect()
+}
+
+fn variants() -> Vec<(&'static str, &'static str, Params)> {
+    let a = Params::default();
+    vec![
+        ("A", "default (level raised only)", a),
+        ("B", "usual spot nearer the centre: r/a 0.3 instead of 0.5", Params { r_usual: 0.3, ..a }),
+        ("C", "head losses x3 (a lossier concert head than timpani Mylar; guess)", Params { gamma_int: 3.0 * a.gamma_int, gamma_int_f: 3.0 * a.gamma_int_f, ..a }),
+        ("D", "B + C together", Params { r_usual: 0.3, gamma_int: 3.0 * a.gamma_int, gamma_int_f: 3.0 * a.gamma_int_f, ..a }),
+        ("E", "head losses x6 (guess)", Params { gamma_int: 6.0 * a.gamma_int, gamma_int_f: 6.0 * a.gamma_int_f, ..a }),
+    ]
+}
+
+fn main() {
+    let dir = std::env::args().nth(1).unwrap_or("out/ab".into());
+    std::fs::create_dir_all(&dir).unwrap();
+    let b = Kind::GranCassa.beaters();
+    // the batter's (m,1) modes of the 36" drum (m = 1..6), from the table
+    let series: Vec<f64> = (1..=6u8).filter_map(|m| tab::SIZES[1].modes.iter().find(|md| md.m == m && md.share_b > 0.5).map(|md| md.f)).collect();
+    println!("batter (m,1) series, 36\": {}", series.iter().map(|f| format!("{f:.1}")).collect::<Vec<_>>().join(", "));
+    for (name, what, p) in variants() {
+        println!("\n{name}: {what}");
+        for (bn, bi, vel) in [("felt_mf", 0usize, 70.0), ("felt_f", 0, 90.0), ("hardfelt_ff", 1, 110.0)] {
+            let mut gc = GranCassa::with_params(1, SR, p);
+            gc.strike(Stroke { art: Art::Hit, vel: vel / 127.0, in_roll: false, position: 0.5, beater: b[bi] });
+            let x: Vec<f64> = (0..(4.0 * SR) as usize).map(|_| gc.tick()).collect();
+            let n = 1 << 16;
+            let sp = spectrum(&x, (0.3 * SR) as usize, n);
+            let df = SR / n as f64;
+            let (mut tot, mut ser, mut m0) = (0.0, 0.0, 0.0);
+            for (k, v) in sp.iter().enumerate() {
+                let f = k as f64 * df;
+                if f < 20.0 || f > 400.0 { continue; }
+                tot += v * v;
+                if series.iter().any(|&s| (f - s).abs() < 2.0) { ser += v * v; }
+                if (f - 31.6).abs() < 2.0 || (f - 74.0).abs() < 2.0 || (f - 97.8).abs() < 2.0 { m0 += v * v; }
+            }
+            let pk = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            let rms = (x[..12000].iter().map(|v| v * v).sum::<f64>() / 12000.0).sqrt();
+            let cen = { let sa = spectrum(&x, 0, 4096); let (mut s1, mut s0) = (0.0, 0.0); for (k, v) in sa.iter().enumerate() { s1 += k as f64 * SR / 4096.0 * v * v; s0 += v * v; } s1 / s0 };
+            print!("  contact {:4.1} ms, centroid 0-85 ms {:4.0} Hz;", gc.max_contact_samples as f64 / SR * 1000.0, cen);
+            println!("  {bn:12} peak {:6.1} dBFS, rms 0-250 ms {:6.1}; ringing 0.3-2 s: (m,1) series {:5.1} %, low m=0 {:5.1} %",
+                20.0 * pk.log10(), 20.0 * rms.log10(), 100.0 * ser / tot, 100.0 * m0 / tot);
+            write_wav(&format!("{dir}/{name}_{bn}.wav"), &x);
+        }
+        let mut gc = GranCassa::with_params(1, SR, p);
+        let mut x = vec![];
+        for k in 0..42 {
+            gc.strike(Stroke { art: Art::Hit, vel: (50.0 + 40.0 * k as f64 / 42.0) / 127.0, in_roll: false, position: 0.8, beater: b[0] });
+            x.extend((0..(SR / 14.0) as usize).map(|_| gc.tick()));
+        }
+        x.extend((0..(2.0 * SR) as usize).map(|_| gc.tick()));
+        write_wav(&format!("{dir}/{name}_roll.wav"), &x);
+    }
+}
