@@ -59,6 +59,11 @@ pub struct Params {
     /// shapes of its neighbours in frequency (first-order perturbation, c_nm = δ·u_nm·ω_n² / (ω_n² − ω_m²), |c| ≤ 0.7),
     /// so modes that the strike or the radiation would miss on an ideal head are heard. 0 = ideal head. docs §6.4
     pub mix: f64,
+    /// D: the irregularity is smooth (correlation length ℓ), so modes much finer than ℓ average it out: the mixing is
+    /// weighted by 1 / (1 + (f / mix_fc)²), mix_fc = c_membrane / (2π ℓ). 0 = no limit
+    pub mix_fc: f64,
+    /// D: largest |c_nm| (near-degenerate modes, where first-order perturbation fails, mix at most this much)
+    pub mix_cap: f64,
     /// D: r/a of the usual strike spot (strike position 0.5)
     pub r_usual: f64,
     /// D: the two hands strike at θ = ±hand_dth (rolls alternate them)
@@ -81,7 +86,7 @@ impl Default for Params {
             listener_theta: 60f64.to_radians(), listener_phi: 1.0, listener_r: 0.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 6000.0,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.0, mix: 0.0, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.0, mix: 0.0, mix_fc: 0.0, mix_cap: 0.7, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -401,9 +406,11 @@ impl GranCassa {
                 let mut h = (a.wrapping_mul(0x9E3779B97F4A7C15)) ^ b.wrapping_mul(0xC2B2AE3D27D4EB4F);
                 h ^= h >> 31; h = h.wrapping_mul(0x94D049BB133111EB); h ^= h >> 29;
                 let u = ((h >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) * 3f64.sqrt();
-                let d = self.p.mix * u * head;
-                let cij = (d * wi2 / (wi2 - wj2)).clamp(-0.7, 0.7);   // mode i borrows j
-                let cji = (d * wj2 / (wj2 - wi2)).clamp(-0.7, 0.7);   // mode j borrows i
+                let fc = self.p.mix_fc * 2.0 * PI;
+                let lp = if fc > 0.0 { 1.0 / (1.0 + self.w0[i] * self.w0[j] / (fc * fc)) } else { 1.0 };
+                let d = self.p.mix * u * head * lp;
+                let cij = (d * wi2 / (wi2 - wj2)).clamp(-self.p.mix_cap, self.p.mix_cap);   // mode i borrows j
+                let cji = (d * wj2 / (wj2 - wi2)).clamp(-self.p.mix_cap, self.p.mix_cap);   // mode j borrows i
                 if cij.abs() > 1e-4 { rows[i].push((j as u32, cij)); }
                 if cji.abs() > 1e-4 { rows[j].push((i as u32, cji)); }
             }
