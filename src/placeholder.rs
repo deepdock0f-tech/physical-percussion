@@ -89,10 +89,12 @@ impl Model for Placeholder {
         // position: only a crude tilt (centre = more of the lowest mode, edge = more of the upper ones)
         let p = s.position.clamp(0.0, 1.0);
         for k in 0..self.n {
-            let tilt = if k == 0 { 1.5 - p } else { 0.5 + p };
+            // beater: harder = more of the upper modes (crude)
+            let h = s.beater.hardness.clamp(0.0, 1.0);
+            let tilt = if k == 0 { 1.5 - p } else { (0.5 + p) * (0.4 + 1.2 * h) };
             self.zr[k] += amp * self.base[k].amp * tilt;
         }
-        self.noise_env += amp * self.recipe_noise * noise;
+        self.noise_env += amp * self.recipe_noise * noise * (0.3 + s.beater.hardness.clamp(0.0, 1.0));
     }
     fn damp(&mut self) { self.set_decay(0.03, 1.0); }
     fn silence(&mut self) {

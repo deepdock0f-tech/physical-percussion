@@ -30,13 +30,15 @@ pub struct RackSettings {
     pub cc_roll_speed: u8,
     /// strike position CC (0 = centre, 64 = usual spot, 127 = edge), per channel
     pub cc_position: u8,
+    /// beater CC: 0..127 split evenly among the instrument's beaters, per channel
+    pub cc_beater: u8,
     pub tempo_bpm: f64,
     pub humanize: f64,
     /// linear
     pub out_gain: f64,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
 }
 
 pub struct Rack {
@@ -85,6 +87,11 @@ impl Rack {
                 if cc == rs.cc_position {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_position(v); } }
+                    }
+                }
+                if cc == rs.cc_beater {
+                    for (m, s) in self.slots.iter_mut().zip(ss) {
+                        if let Some(m) = m { if s.channel as usize == ci { m.set_beater_cc(v); } }
                     }
                 }
             }
@@ -234,6 +241,29 @@ mod tests {
         ss[1].position = 0.3;
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(rack.slots[1].as_ref().unwrap().position, 0.3, "parameter moved last");
+    }
+
+    #[test]
+    fn beater_param_cc_and_custom() {
+        let (mut rack, rs, mut ss) = setup();
+        // slot 4 = suspended cymbal (yarn, stick, brush, triangle beater) on channel 5
+        let name = |r: &Rack, ss: &[SlotSettings; MAX_SLOTS]| r.slots[4].as_ref().unwrap().beater(&ss[4]).name;
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(name(&rack, &ss), "Yarn mallet");
+        rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 40.0 / 127.0 } }); // 2nd quarter
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(name(&rack, &ss), "Stick");
+        rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 1.0 } });
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(name(&rack, &ss), "Triangle beater");
+        ss[4].beater = crate::kind::MAX_BEATERS as u8; ss[4].custom_hardness = 0.7;
+        run(&mut rack, &rs, &ss, 64);
+        let b = rack.slots[4].as_ref().unwrap().beater(&ss[4]);
+        assert_eq!((b.name, b.hardness), ("Custom", 0.7));
+        // an index past the instrument's list = its last beater
+        ss[1].beater = 4;
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Brush");
     }
 
     #[test]

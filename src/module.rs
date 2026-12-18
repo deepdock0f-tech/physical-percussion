@@ -3,7 +3,7 @@
 //! `note_on` / `note_off` / `tick` never allocate.
 
 use crate::keymap::{self, Art, KeyAction};
-use crate::kind::Kind;
+use crate::kind::{Beater, Kind, MAX_BEATERS};
 use crate::model::{self, Model, Stroke};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,10 +34,17 @@ pub struct SlotSettings {
     pub roll_per_beat: f64,
     /// strike position parameter: 0 = centre, 0.5 = usual spot, 1 = edge. Last writer wins against the position CC.
     pub position: f64,
+    /// beater parameter: index into `Kind::beaters()` (an index past the list = the last beater), MAX_BEATERS = Custom.
+    /// Last writer wins against the beater CC.
+    pub beater: u8,
+    /// the Custom beater's values
+    pub custom_hardness: f64,
+    pub custom_mass_g: f64,
+    pub custom_radius_mm: f64,
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5 }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0 }
     }
 }
 
@@ -79,6 +86,9 @@ pub struct Module {
     /// current strike position (from the parameter or the channel's position CC, whichever moved last)
     pub position: f64,
     last_pos_param: Option<f64>,
+    /// current beater selection (0..MAX_BEATERS, MAX_BEATERS = Custom)
+    pub beater_sel: u8,
+    last_beater_param: Option<u8>,
     /// strokes played (tests)
     pub strokes: u64,
     /// velocity of the last stroke (tests)
@@ -88,7 +98,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, sr: f64) -> Self {
-        Module { kind, model: model::build(kind, sr), sr, roll: None, to_next: 0.0, position: 0.5, last_pos_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, model: model::build(kind, sr), sr, roll: None, to_next: 0.0, position: 0.5, last_pos_param: None, beater_sel: 0, last_beater_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -98,11 +108,20 @@ impl Module {
         (self.rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
     }
 
-    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool) {
+    /// The beater in use, with the Custom values from `ss`.
+    pub fn beater(&self, ss: &SlotSettings) -> Beater {
+        let list = self.kind.beaters();
+        if self.beater_sel as usize >= MAX_BEATERS {
+            Beater { name: "Custom", hardness: ss.custom_hardness.clamp(0.0, 1.0), mass_g: ss.custom_mass_g.max(1.0), radius_mm: ss.custom_radius_mm.max(0.1) }
+        } else { list[(self.beater_sel as usize).min(list.len() - 1)] }
+    }
+
+    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, ss: &SlotSettings) {
         // an articulation this instrument does not have is silent (keymap: "" names)
         if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
-        self.model.strike(Stroke { art, vel, in_roll, position: self.position });
+        let beater = self.beater(ss);
+        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater });
         self.strokes += 1;
         self.last_vel = vel;
     }
@@ -115,12 +134,12 @@ impl Module {
     /// `offset` = key − base (0..12). `vel` 0..1.
     pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) {
         match keymap::key_action(offset) {
-            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false),
+            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, ss),
             // a black key whose articulation has no roll (e.g. snare rim only) is silent
             KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
             KeyAction::Play { art, roll: true } => {
                 self.roll = Some(Roll { key, art, note_vel: vel });
-                self.stroke(art, vel, false);
+                self.stroke(art, vel, false, ss);
                 self.to_next = self.interval(ss, tempo, vel, ch, humanize);
             }
             KeyAction::Damp => { self.roll = None; self.model.damp(); }
@@ -134,7 +153,13 @@ impl Module {
 
     /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
     pub fn apply_settings(&mut self, ss: &SlotSettings) {
+        if self.last_beater_param != Some(ss.beater) { self.beater_sel = ss.beater.min(MAX_BEATERS as u8); self.last_beater_param = Some(ss.beater); }
         if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
+    }
+    /// The channel's beater CC arrived (0..1): the range is split evenly among the instrument's beaters (not Custom).
+    pub fn set_beater_cc(&mut self, v: f64) {
+        let n = self.kind.beaters().len();
+        self.beater_sel = ((v.clamp(0.0, 1.0) * n as f64) as usize).min(n - 1) as u8;
     }
     /// The channel's position CC arrived (0..1).
     pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
@@ -149,7 +174,7 @@ impl Module {
                 // 2nd stroke onwards: the channel's roll dynamics CC as the stroke velocity, or the note velocity if none
                 let v = ch.roll_dyn.unwrap_or(r.note_vel);
                 let v = (v * (1.0 + 0.04 * humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
-                self.stroke(r.art, v, true);
+                self.stroke(r.art, v, true, ss);
                 self.to_next += self.interval(ss, tempo, v, ch, humanize);
             }
         }

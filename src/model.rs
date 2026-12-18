@@ -16,6 +16,8 @@ pub struct Stroke {
     pub in_roll: bool,
     /// strike position: 0 = centre, 0.5 = the instrument's usual spot, 1 = edge (docs/SPEC.md §4b)
     pub position: f64,
+    /// the beater in use (a preset of the instrument or Custom)
+    pub beater: crate::kind::Beater,
 }
 
 pub trait Model: Send {

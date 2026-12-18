@@ -4,10 +4,11 @@
 
 use nice_plug::prelude::*;
 use percussion_core::keymap;
-use percussion_core::kind::Kind;
+use percussion_core::kind::{Kind, MAX_BEATERS};
 use percussion_core::module::{RollSpeed, SlotSettings};
 use percussion_core::rack::{self, Event, Msg, Rack, RackSettings, MAX_SLOTS};
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Enum, PartialEq, Clone, Copy, Debug)]
@@ -24,6 +25,8 @@ pub enum KindP {
     Woodblocks,
     Tambourine,
 }
+const KIND_P: [KindP; 11] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -102,12 +105,36 @@ pub struct SlotParams {
     pub roll_div: EnumParam<DivP>,
     #[id = "pos"]
     pub position: FloatParam,
+    /// index into the instrument's beaters; the top value = Custom
+    #[id = "beater"]
+    pub beater: IntParam,
+    #[id = "bhard"]
+    pub custom_hardness: FloatParam,
+    #[id = "bmass"]
+    pub custom_mass: FloatParam,
+    #[id = "brad"]
+    pub custom_radius: FloatParam,
 }
 impl SlotParams {
     fn new(k: usize, kind: Option<Kind>) -> Self {
         let n = k + 1;
+        // the beater's displayed name depends on the slot's instrument: kept here, updated when the instrument changes
+        let kind_now = Arc::new(AtomicU8::new(KindP::from_kind(kind) as u8));
+        let (kw, kr) = (kind_now.clone(), kind_now);
         Self {
-            kind: EnumParam::new(format!("Slot {n} instrument"), KindP::from_kind(kind)).non_automatable(),
+            kind: EnumParam::new(format!("Slot {n} instrument"), KindP::from_kind(kind)).non_automatable()
+                .with_callback(Arc::new(move |k: KindP| kw.store(k as u8, Ordering::Relaxed))),
+            beater: IntParam::new(format!("Slot {n} beater"), 0, IntRange::Linear { min: 0, max: MAX_BEATERS as i32 })
+                .with_value_to_string(Arc::new(move |v| {
+                    if v as usize >= MAX_BEATERS { return "Custom".into(); }
+                    match KIND_P[(kr.load(Ordering::Relaxed) as usize).min(10)].kind() {
+                        Some(k) => { let l = k.beaters(); l[(v as usize).min(l.len() - 1)].name.to_string() }
+                        None => "-".into(),
+                    }
+                })),
+            custom_hardness: FloatParam::new(format!("Slot {n} custom beater hardness"), 0.5, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01),
+            custom_mass: FloatParam::new(format!("Slot {n} custom beater mass"), 60.0, FloatRange::Skewed { min: 5.0, max: 2000.0, factor: 0.3 }).with_unit(" g").with_step_size(1.0),
+            custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
             channel: IntParam::new(format!("Slot {n} MIDI channel"), (n as i32).min(16), IntRange::Linear { min: 1, max: 16 }).non_automatable(),
             // the octave base .. base + 11 must stay inside 0..127
             base: IntParam::new(format!("Slot {n} base note"), 24, IntRange::Linear { min: 0, max: 116 }).non_automatable()
@@ -132,6 +159,10 @@ impl SlotParams {
             roll_rate: self.roll_rate.value() as f64,
             roll_per_beat: self.roll_div.value().per_beat(),
             position: self.position.value() as f64,
+            beater: self.beater.value().clamp(0, MAX_BEATERS as i32) as u8,
+            custom_hardness: self.custom_hardness.value() as f64,
+            custom_mass_g: self.custom_mass.value() as f64,
+            custom_radius_mm: self.custom_radius.value() as f64,
         }
     }
 }
@@ -150,6 +181,8 @@ pub struct PercussionParams {
     pub cc_roll_speed: IntParam,
     #[id = "ccpos"]
     pub cc_position: IntParam,
+    #[id = "ccbeat"]
+    pub cc_beater: IntParam,
     #[id = "human"]
     pub humanize: FloatParam,
     #[id = "gain"]
@@ -164,6 +197,7 @@ impl Default for PercussionParams {
             cc_roll_dyn: cc_param("CC roll dynamics", 11),
             cc_roll_speed: cc_param("CC roll speed (0 = slot setting)", 19),
             cc_position: cc_param("CC strike position", 20),
+            cc_beater: cc_param("CC beater", 21),
             humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
         }
@@ -259,6 +293,7 @@ impl Plugin for PhysPercussion {
             cc_roll_dyn: p.cc_roll_dyn.value() as u8,
             cc_roll_speed: p.cc_roll_speed.value() as u8,
             cc_position: p.cc_position.value() as u8,
+            cc_beater: p.cc_beater.value() as u8,
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
@@ -310,7 +345,11 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 9 + 5);
+        assert_eq!(ids.len(), MAX_SLOTS * 13 + 6);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
+        // the beater's name follows the slot's instrument
+        let b = &p.slots[4].beater; // suspended cymbal
+        assert_eq!(b.normalized_value_to_string(b.preview_normalized(1), false), "Stick");
+        assert_eq!(b.normalized_value_to_string(1.0, false), "Custom");
     }
 }
