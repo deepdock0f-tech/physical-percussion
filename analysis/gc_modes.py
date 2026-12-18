@@ -37,9 +37,9 @@ NB = 14                          # radial basis functions per head and per m
 N_TRACK = 8                      # modes kept per head and per m (2*N_TRACK coupled modes per m)
 M_MAX = 12
 # Sizes: (name, radius m, shell depth m). Diameters as the slot presets (kind.rs); depth = a common shell for that size
-SIZES = [("32in", 0.405, 0.406), ("36in", 0.455, 0.457), ("40in", 0.510, 0.508)]
+SIZES = [("32in", 0.405, 0.406), ("34in", 0.432, 0.432), ("36in", 0.455, 0.457), ("38in", 0.483, 0.483), ("40in", 0.510, 0.508), ("42in", 0.533, 0.533)]
 # Tuning (class D, docs/GRAN_CASSA.md §3): batter tension, carry a fourth lower (in-vacuo frequencies 2^(-5/12))
-T_BATTER = float(os.environ.get("GC_T", "1800"))
+T_BATTER = float(os.environ.get("GC_T", "1270"))   # 2026-12-18: 1800 -> 1270, the 32" translation mode at the owner's reference (30.8 Hz)
 CARRY_RATIO = 2.0 ** (-10.0 / 12.0)   # tension ratio = (frequency ratio)^2, fourth lower
 
 def setup(a, m, L):
@@ -149,7 +149,8 @@ def write():
     """Collects the per-size results (python3 analysis/gc_modes.py one <size>, -> /tmp/gc_<size>.json) into
     analysis/gc_modes.json and the Rust table src/gran_cassa_table.rs."""
     out = dict(sigma=SIGMA, h_head=H_HEAD, nb=NB, m_max=M_MAX, carry_ratio=CARRY_RATIO,
-               sizes=[json.load(open(f"/tmp/gc_{s[0]}.json")) for s in SIZES])
+               sizes=[json.load(open(f"/tmp/gc_{s[0]}.json")) for s in SIZES
+                      if s[0] in os.environ.get("GC_WRITE_ONLY", s[0]).split(",")])   # GC_WRITE_ONLY=32in: a partial table while fitting
     for sz in out['sizes']:
         for md in sz['modes']:
             md['f'] = round(md['f'], 6); md['gamma_rad'] = float(f"{md['gamma_rad']:.6g}")

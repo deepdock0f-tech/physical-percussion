@@ -5,6 +5,7 @@
 //!     cargo run --release --bin gc_measure -- --wav DIR     also write WAV files (48 kHz, 32-bit float, mono)
 
 use percussion_core::gran_cassa::{GranCassa, Params};
+use percussion_core::gran_cassa_table as tab;
 use percussion_core::keymap::Art;
 use percussion_core::kind::Kind;
 use percussion_core::model::{Model, Stroke};
@@ -118,7 +119,7 @@ fn main() {
     let dyns = [("p", 40.0), ("mf", 70.0), ("f", 90.0), ("ff", 110.0), ("fff", 120.0)];
     for (bi, b) in beaters.iter().enumerate() {
         for (dn, v) in dyns {
-            let mut gc = GranCassa::new(1, SR);
+            let mut gc = GranCassa::new(2, SR);
             let x = render(&mut gc, &[(0.01, st(v / 127.0, bi, 0.5, Art::Hit))], 4.0);
             let peak = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
             let pk = 20.0 * peak.max(1e-12).log10();
@@ -137,7 +138,7 @@ fn main() {
 
     println!("\n== strike position (felt, f), 36in ==");
     for pos in [0.0, 0.25, 0.5, 0.75, 1.0] {
-        let mut gc = GranCassa::new(1, SR);
+        let mut gc = GranCassa::new(2, SR);
         let x = render(&mut gc, &[(0.01, st(90.0 / 127.0, 0, pos, Art::Hit))], 3.0);
         let n = 1 << 15; let sp = spectrum(&x, (0.1 * SR) as usize, n);
         let pk = 20.0 * x.iter().fold(0.0f64, |a, v| a.max(v.abs())).log10();
@@ -147,7 +148,7 @@ fn main() {
     }
 
     println!("\n== sizes (felt, f) / muted / damp ==");
-    for si in 0..3u8 {
+    for si in 0..tab::SIZES.len() as u8 {
         let mut gc = GranCassa::new(si, SR);
         let x = render(&mut gc, &[(0.01, st(90.0 / 127.0, 0, 0.5, Art::Hit))], 3.0);
         let n = 1 << 15; let sp = spectrum(&x, (0.1 * SR) as usize, n);
@@ -155,12 +156,12 @@ fn main() {
         if let Some(d) = &wav_dir { write_wav(&format!("{d}/gc_size{si}_felt_f.wav", ), &x); }
     }
     {
-        let mut gc = GranCassa::new(1, SR);
+        let mut gc = GranCassa::new(2, SR);
         let x = render(&mut gc, &[(0.01, st(90.0 / 127.0, 0, 0.5, Art::Muted))], 3.0);
         let pk = 20.0 * x.iter().fold(0.0f64, |a, v| a.max(v.abs())).log10();
         println!("muted: env 0.15 / 0.5 s {:5.1} {:5.1} dB re peak", env_db(&x, 0.16) - pk, env_db(&x, 0.51) - pk);
         if let Some(d) = &wav_dir { write_wav(&format!("{d}/gc36_muted_f.wav"), &x); }
-        let mut gc = GranCassa::new(1, SR);
+        let mut gc = GranCassa::new(2, SR);
         let mut x = render(&mut gc, &[(0.01, st(90.0 / 127.0, 0, 0.5, Art::Hit))], 1.0);
         gc.damp();
         x.extend(render(&mut gc, &[], 1.0));
@@ -170,7 +171,7 @@ fn main() {
     }
 
     println!("\n== roll (felt, mf, 14 strokes/s, near the rim) and CPU ==");
-    let mut gc = GranCassa::new(1, SR);
+    let mut gc = GranCassa::new(2, SR);
     let strokes: Vec<(f64, Stroke)> = (0..56).map(|k| (0.01 + k as f64 / 14.0, st((60.0 + 20.0 * (k as f64 / 56.0)) / 127.0, 0, 0.8, Art::Hit))).collect();
     let t0 = std::time::Instant::now();
     let x = render(&mut gc, &strokes, 6.0);

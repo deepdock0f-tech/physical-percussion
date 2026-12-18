@@ -534,7 +534,7 @@ mod tests {
     fn louder_strokes_are_louder_and_stay_finite() {
         let mut last = 0.0;
         for (b, v) in [(0, 0.3), (0, 0.6), (0, 0.95), (2, 0.95), (3, 0.95)] {
-            let mut gc = GranCassa::new(1, SR);
+            let mut gc = GranCassa::new(2, SR);
             gc.strike(stroke(v, b, 0.5, Art::Hit));
             let x = run(&mut gc, 2.0);
             assert!(x.iter().all(|v| v.is_finite()));
@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn damp_and_mute_shorten_the_sound() {
         let tail = |art: Art, damp_at: Option<f64>| {
-            let mut gc = GranCassa::new(1, SR);
+            let mut gc = GranCassa::new(2, SR);
             gc.strike(stroke(0.7, 0, 0.5, art));
             let mut x = run(&mut gc, damp_at.unwrap_or(0.0));
             if damp_at.is_some() { gc.damp(); }
@@ -562,7 +562,7 @@ mod tests {
 
     #[test]
     fn centre_strike_excites_only_axisymmetric_modes() {
-        let mut gc = GranCassa::new(1, SR);
+        let mut gc = GranCassa::new(2, SR);
         gc.strike(stroke(0.7, 0, 0.0, Art::Hit));
         run(&mut gc, 0.1);
         let e = |pred: &dyn Fn(u16) -> bool| (0..gc.n_modes()).filter(|&i| pred(gc.m[i])).map(|i| gc.q[i] * gc.q[i]).sum::<f64>();
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn bigger_drum_is_lower() {
         let lowest = |s: u8| { let gc = GranCassa::new(s, SR); (0..gc.n_modes()).map(|i| gc.mode_info(i).1).fold(f64::MAX, f64::min) };
-        assert!(lowest(0) > lowest(1) && lowest(1) > lowest(2));
+        assert!((1..tab::SIZES.len() as u8).all(|s| lowest(s - 1) > lowest(s)));
     }
 
     #[test]
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn roll_with_rute_and_many_strokes_is_stable() {
-        let mut gc = GranCassa::new(1, SR);
+        let mut gc = GranCassa::new(2, SR);
         let mut x = vec![];
         for k in 0..40 {
             gc.strike(stroke(0.8, 3, 0.8, Art::Hit));
