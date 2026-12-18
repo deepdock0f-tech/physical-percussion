@@ -32,10 +32,12 @@ pub struct SlotSettings {
     pub roll_rate: f64,
     /// strokes per beat (Sync)
     pub roll_per_beat: f64,
+    /// strike position parameter: 0 = centre, 0.5 = usual spot, 1 = edge. Last writer wins against the position CC.
+    pub position: f64,
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0 }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5 }
     }
 }
 
@@ -74,6 +76,9 @@ pub struct Module {
     roll: Option<Roll>,
     to_next: f64,
     rng: u64,
+    /// current strike position (from the parameter or the channel's position CC, whichever moved last)
+    pub position: f64,
+    last_pos_param: Option<f64>,
     /// strokes played (tests)
     pub strokes: u64,
     /// velocity of the last stroke (tests)
@@ -83,7 +88,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, sr: f64) -> Self {
-        Module { kind, model: model::build(kind, sr), sr, roll: None, to_next: 0.0, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, model: model::build(kind, sr), sr, roll: None, to_next: 0.0, position: 0.5, last_pos_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -97,7 +102,7 @@ impl Module {
         // an articulation this instrument does not have is silent (keymap: "" names)
         if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
-        self.model.strike(Stroke { art, vel, in_roll });
+        self.model.strike(Stroke { art, vel, in_roll, position: self.position });
         self.strokes += 1;
         self.last_vel = vel;
     }
@@ -126,6 +131,13 @@ impl Module {
     pub fn note_off(&mut self, key: u8) {
         if self.roll.map_or(false, |r| r.key == key) { self.roll = None; }
     }
+
+    /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
+    pub fn apply_settings(&mut self, ss: &SlotSettings) {
+        if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
+    }
+    /// The channel's position CC arrived (0..1).
+    pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
 
     pub fn reset(&mut self) { self.roll = None; self.model.silence(); }
 

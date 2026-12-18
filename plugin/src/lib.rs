@@ -100,6 +100,8 @@ pub struct SlotParams {
     pub roll_rate: FloatParam,
     #[id = "rdiv"]
     pub roll_div: EnumParam<DivP>,
+    #[id = "pos"]
+    pub position: FloatParam,
 }
 impl SlotParams {
     fn new(k: usize, kind: Option<Kind>) -> Self {
@@ -116,6 +118,8 @@ impl SlotParams {
             roll_mode: EnumParam::new(format!("Slot {n} roll speed mode"), RollModeP::Free),
             roll_rate: FloatParam::new(format!("Slot {n} roll speed"), 14.0, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
             roll_div: EnumParam::new(format!("Slot {n} roll sync note"), DivP::D32),
+            position: FloatParam::new(format!("Slot {n} strike position"), 0.5, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01)
+                .with_value_to_string(Arc::new(|v| if v < 0.02 { "center".into() } else if v > 0.98 { "edge".into() } else if (v - 0.5).abs() < 0.005 { "normal".into() } else { format!("{v:.2}") })),
         }
     }
     fn settings(&self) -> SlotSettings {
@@ -127,6 +131,7 @@ impl SlotParams {
             roll_mode: match self.roll_mode.value() { RollModeP::Free => RollSpeed::Free, RollModeP::Sync => RollSpeed::Sync, RollModeP::Linked => RollSpeed::Linked },
             roll_rate: self.roll_rate.value() as f64,
             roll_per_beat: self.roll_div.value().per_beat(),
+            position: self.position.value() as f64,
         }
     }
 }
@@ -143,6 +148,8 @@ pub struct PercussionParams {
     pub cc_roll_dyn: IntParam,
     #[id = "ccspd"]
     pub cc_roll_speed: IntParam,
+    #[id = "ccpos"]
+    pub cc_position: IntParam,
     #[id = "human"]
     pub humanize: FloatParam,
     #[id = "gain"]
@@ -156,6 +163,7 @@ impl Default for PercussionParams {
             slots: std::array::from_fn(|k| SlotParams::new(k, kinds[k])),
             cc_roll_dyn: cc_param("CC roll dynamics", 11),
             cc_roll_speed: cc_param("CC roll speed (0 = slot setting)", 19),
+            cc_position: cc_param("CC strike position", 20),
             humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
         }
@@ -250,6 +258,7 @@ impl Plugin for PhysPercussion {
         let rs = RackSettings {
             cc_roll_dyn: p.cc_roll_dyn.value() as u8,
             cc_roll_speed: p.cc_roll_speed.value() as u8,
+            cc_position: p.cc_position.value() as u8,
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
@@ -301,7 +310,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 8 + 4);
+        assert_eq!(ids.len(), MAX_SLOTS * 9 + 5);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
     }
 }

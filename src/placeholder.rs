@@ -86,7 +86,12 @@ impl Model for Placeholder {
             },
         };
         self.set_decay(t_scale, f_scale);
-        for k in 0..self.n { self.zr[k] += amp * self.base[k].amp; }
+        // position: only a crude tilt (centre = more of the lowest mode, edge = more of the upper ones)
+        let p = s.position.clamp(0.0, 1.0);
+        for k in 0..self.n {
+            let tilt = if k == 0 { 1.5 - p } else { 0.5 + p };
+            self.zr[k] += amp * self.base[k].amp * tilt;
+        }
         self.noise_env += amp * self.recipe_noise * noise;
     }
     fn damp(&mut self) { self.set_decay(0.03, 1.0); }

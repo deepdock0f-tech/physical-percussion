@@ -14,6 +14,8 @@ pub struct Stroke {
     pub vel: f64,
     /// the 2nd or later stroke of a roll (a model may play these differently from a single hit)
     pub in_roll: bool,
+    /// strike position: 0 = centre, 0.5 = the instrument's usual spot, 1 = edge (docs/SPEC.md §4b)
+    pub position: f64,
 }
 
 pub trait Model: Send {

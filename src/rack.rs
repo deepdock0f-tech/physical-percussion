@@ -28,13 +28,15 @@ impl Event {
 pub struct RackSettings {
     pub cc_roll_dyn: u8,
     pub cc_roll_speed: u8,
+    /// strike position CC (0 = centre, 64 = usual spot, 127 = edge), per channel
+    pub cc_position: u8,
     pub tempo_bpm: f64,
     pub humanize: f64,
     /// linear
     pub out_gain: f64,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
 }
 
 pub struct Rack {
@@ -80,6 +82,11 @@ impl Rack {
                     let n = (v * 127.0).round();
                     self.chans[ci].roll_speed = if n < 0.5 { None } else { Some((n - 1.0) / 126.0) };
                 }
+                if cc == rs.cc_position {
+                    for (m, s) in self.slots.iter_mut().zip(ss) {
+                        if let Some(m) = m { if s.channel as usize == ci { m.set_position(v); } }
+                    }
+                }
             }
             Msg::NoteOn { key, vel } => {
                 let chs = self.chans[ci];
@@ -100,6 +107,7 @@ impl Rack {
 
     /// Render one block. `out_l` and `out_r` must have equal length.
     pub fn process(&mut self, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], out_l: &mut [f32], out_r: &mut [f32]) {
+        for (m, s) in self.slots.iter_mut().zip(ss) { if let Some(m) = m { m.apply_settings(s); } }
         let mut ev = std::mem::take(&mut self.events);
         ev.sort_unstable_by_key(|e| (e.t, e.prio()));
         let mut gains = [(0.0, 0.0); MAX_SLOTS];
@@ -211,6 +219,21 @@ mod tests {
         rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 35, vel: 0.8 } }); // B1: cross stick
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(strokes(&rack, 1), 1);
+    }
+
+    #[test]
+    fn position_param_and_cc_last_writer_wins() {
+        let (mut rack, rs, mut ss) = setup();
+        ss[1].position = 0.0;
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().position, 0.0);
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::Cc { cc: 20, value: 1.0 } });
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().position, 1.0, "CC moved last");
+        assert_eq!(rack.slots[0].as_ref().unwrap().position, 0.5, "other channel untouched");
+        ss[1].position = 0.3;
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().position, 0.3, "parameter moved last");
     }
 
     #[test]
