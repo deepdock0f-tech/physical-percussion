@@ -104,7 +104,7 @@ impl Kind {
     pub fn beaters(self) -> &'static [Beater] {
         macro_rules! b { ($n:expr, $h:expr, $m:expr, $r:expr) => { Beater { name: $n, hardness: $h, mass_g: $m, radius_mm: $r } } }
         match self {
-            Kind::GranCassa => &[b!("Felt", 0.25, 180.0, 30.0), b!("Hard felt", 0.5, 150.0, 25.0), b!("Wood stick", 0.9, 60.0, 6.0), b!("Rute", 0.7, 120.0, 40.0)],
+            Kind::GranCassa => &[b!("Felt", 0.25, 180.0, 37.0), b!("Hard felt", 0.5, 100.0, 28.5), b!("Wood stick", 0.9, 60.0, 6.0), b!("Rute", 0.7, 120.0, 40.0)],
             Kind::Snare => &[b!("Stick", 0.9, 50.0, 5.0), b!("Brush", 0.4, 40.0, 30.0)],
             Kind::Tomtom => &[b!("Stick", 0.9, 50.0, 5.0), b!("Soft mallet", 0.3, 60.0, 15.0), b!("Brush", 0.4, 40.0, 30.0)],
             Kind::Triangle => &[b!("Beater", 0.95, 25.0, 2.0), b!("Thin beater", 0.95, 10.0, 1.5), b!("Thick beater", 0.95, 50.0, 3.0)],
