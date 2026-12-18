@@ -7,11 +7,12 @@
 1. この CLAUDE.md
 2. **docs/SPEC.md** — 操作仕様（鍵の割り当て、スロット、ロール）。「決定」と「提案」を区別してある
 3. CHANGELOG.md
+3b. Gran Cassa に触るときは docs/GRAN_CASSA.md
 4. 物理モデルに手を付けるときは、physical-timpani の PHYSICS.md・CLAUDE.md（音色を変える手順、パラメータの分類 A〜D）も読む
 
 ## 一番大事なこと
 - **あなたは音を聴けない。** 音色の良し悪しは、測定と持ち主の A/B 試聴の両方で判断する。どちらもないまま「良くなった」「リアルになった」と書かない
-- 今の音（`src/placeholder.rs`）は仮のもの。物理モデルだと書かない
+- Gran Cassa 以外の今の音（`src/placeholder.rs`）は仮のもの。物理モデルだと書かない
 - 音色を変えるときは physical-timpani の PHYSICS.md §9 の手順に従う（基準を保存 → 根拠を説明できる変更を1つ → 前後の差を見せる → 持ち主が選ぶまで既定にしない）
 - git で1変更1コミット
 
@@ -19,7 +20,9 @@
 - `src/kind.rs` — 楽器と、楽器固有の奏法の名前
 - `src/keymap.rs` — 1オクターブの鍵の割り当て（白鍵 = 単打、黒鍵 = ロール）
 - `src/model.rs` — 楽器モデルの共通の形（`Model`: strike / damp / silence / tick）と `build`
-- `src/placeholder.rs` — 仮の音
+- `src/placeholder.rs` — 仮の音（Gran Cassa 以外）
+- `src/gran_cassa.rs` — Gran Cassa の物理モデル。`src/gran_cassa_table.rs` は `analysis/gc_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/GRAN_CASSA.md**
+- `src/bin/gc_measure.rs` — Gran Cassa の測定と WAV（`cargo run --release --bin gc_measure -- --wav DIR`）
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
 - `plugin/` — nice-plug 0.4.2 による薄い VST3 の包装（GUI なし）。`xtask/` — バンドラ
