@@ -119,8 +119,8 @@ impl Default for Params {
             gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8,
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
-            mute_r: 0.6, mute_dth: 0.5, mute_radius: 0.05, mute_rho: 1.0, mute_c: 2000.0, mute_k: 3.0e5, mute_carry: 0.6,
-            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.006, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.5, muff_radius: 0.2, muff_rho: 0.2, muff_c: 150.0, muff_carry: 0.5, rim_tip_mass: 3.0e-5, hoop_gain: 5.0e-7, hoop_eta: 0.01,
+            mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
+            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.006, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0e-7, hoop_eta: 0.01,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -590,7 +590,9 @@ impl Model for GranCassa {
     fn strike(&mut self, s: Stroke) {
         // articulation: the hand on the head stays for muted strokes, leaves for the others; a strike ends a damp
         let mute = s.art == Art::Muted;
-        if mute != self.mute || self.damped { self.mute = mute; self.damped = false; self.update_coeffs(true); }
+        if mute != self.mute || s.muffle != self.p.muffle || self.damped {
+            self.mute = mute; self.p.muffle = s.muffle; self.damped = false; self.update_coeffs(true);
+        }
         self.hand = !self.hand;
         let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
         let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
@@ -764,7 +766,7 @@ mod tests {
 
     const SR: f64 = 48000.0;
     fn stroke(vel: f64, b: usize, pos: f64, art: Art) -> Stroke {
-        Stroke { art, vel, in_roll: false, position: pos, beater: Kind::GranCassa.beaters()[b] }
+        Stroke { art, vel, in_roll: false, position: pos, beater: Kind::GranCassa.beaters()[b], muffle: false }
     }
     fn run(gc: &mut GranCassa, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| gc.tick()).collect() }
     fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }
@@ -795,7 +797,12 @@ mod tests {
             rms(&x[(1.0 * SR) as usize..]) / rms(&x[..(0.2 * SR) as usize])
         };
         let free = tail(Art::Hit, None);
-        assert!(tail(Art::Muted, None) < 0.1 * free);
+        // the hand mute, fitted to the owner's recording (docs §7.12), leaves a short low tail
+        assert!(tail(Art::Muted, None) < 0.5 * free, "muted {} free {}", tail(Art::Muted, None), free);
+        let mut gc = GranCassa::new(2, SR);
+        gc.strike(Stroke { muffle: true, ..stroke(0.7, 0, 0.5, Art::Hit) });
+        let x = run(&mut gc, 1.5);
+        assert!(rms(&x[(1.0 * SR) as usize..]) / rms(&x[..(0.2 * SR) as usize]) < 0.5 * free);
         assert!(tail(Art::Hit, Some(0.3)) < 0.1 * free);
     }
 

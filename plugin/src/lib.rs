@@ -117,6 +117,9 @@ pub struct SlotParams {
     pub custom_mass: FloatParam,
     #[id = "brad"]
     pub custom_radius: FloatParam,
+    /// a cloth on the head (Gran Cassa)
+    #[id = "muffle"]
+    pub muffle: BoolParam,
 }
 impl SlotParams {
     fn new(k: usize, cfg: SlotConfig) -> Self {
@@ -144,6 +147,7 @@ impl SlotParams {
             custom_hardness: FloatParam::new(format!("Slot {n} custom beater hardness"), 0.5, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01),
             custom_mass: FloatParam::new(format!("Slot {n} custom beater mass"), 60.0, FloatRange::Skewed { min: 5.0, max: 2000.0, factor: 0.3 }).with_unit(" g").with_step_size(1.0),
             custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
+            muffle: BoolParam::new(format!("Slot {n} muffle"), false),
             channel: IntParam::new(format!("Slot {n} MIDI channel"), (n as i32).min(16), IntRange::Linear { min: 1, max: 16 }).non_automatable(),
             // the octave base .. base + 11 must stay inside 0..127
             base: IntParam::new(format!("Slot {n} base note"), 24, IntRange::Linear { min: 0, max: 116 }).non_automatable()
@@ -172,6 +176,7 @@ impl SlotParams {
             custom_hardness: self.custom_hardness.value() as f64,
             custom_mass_g: self.custom_mass.value() as f64,
             custom_radius_mm: self.custom_radius.value() as f64,
+            muffle: self.muffle.value(),
         }
     }
 }
@@ -365,7 +370,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 14 + 8);
+        assert_eq!(ids.len(), MAX_SLOTS * 15 + 8);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

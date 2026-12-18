@@ -149,6 +149,11 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 - 全体のパラメータ: **Early reflections**（オン/オフ、既定オン）と **Early reflections level**（−24〜+12 dB、既定 0 dB）。量を変えても、一打のエネルギーは変わらない（直接音と反射の比だけが変わる）。
 - 理由: 参照録音の立ち上がり（約 8 ms かけて立ち上がる）と「撥が硬く聞こえない」ことは、初期反射で説明できた（docs/GRAN_CASSA.md §7.9）。
 
+## 4f. マッフル（決定、2026-12-18）
+
+- Gran Cassa のマッフル（布を膜に載せた状態）は、スロットごとのパラメータ **muffle**（オン/オフ）で切り替える（持ち主決定）。
+  オンのあいだは全部の打撃がマッフル付き。D/D# の手のミュートと重ねられる。ほかの楽器では効かない。
+
 ## 5. パラメータ
 
 全体: CC roll dynamics（11）、CC roll speed（19）、CC strike position（20）、CC beater（21）、Humanize、Early reflections（オン/オフ）、Early reflections level（dB）、Output。
@@ -169,6 +174,7 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | strike position | 0 中心、0.5 普通、1 縁 | 可 |
 | beater | 楽器ごとの撥、いちばん上が Custom | 可 |
 | custom beater hardness / mass / contact radius | Custom の撥の硬さ（0〜1）、重さ（g）、半径（mm） | 可 |
+| muffle | 布を載せた状態（Gran Cassa、§4f） | 可 |
 
 ## 6. 中身の構成（ティンパニ版との対応）
 

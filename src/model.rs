@@ -18,6 +18,8 @@ pub struct Stroke {
     pub position: f64,
     /// the beater in use (a preset of the instrument or Custom)
     pub beater: crate::kind::Beater,
+    /// a muffle (cloth) lies on the head: the slot's switch (docs/SPEC.md §4f); instruments without one ignore it
+    pub muffle: bool,
 }
 
 pub trait Model: Send {

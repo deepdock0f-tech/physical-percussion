@@ -41,10 +41,12 @@ pub struct SlotSettings {
     pub custom_hardness: f64,
     pub custom_mass_g: f64,
     pub custom_radius_mm: f64,
+    /// the muffle switch (Gran Cassa: a cloth on the head)
+    pub muffle: bool,
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0 }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false }
     }
 }
 
@@ -123,7 +125,7 @@ impl Module {
         if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
         let beater = self.beater(ss);
-        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater });
+        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater, muffle: ss.muffle });
         self.strokes += 1;
         self.last_vel = vel;
     }
