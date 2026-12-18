@@ -50,6 +50,10 @@ pub struct Params {
     pub mute_radius: f64,
     pub mute_rho: f64,
     pub mute_c: f64,
+    /// D: stiffness per area of the hand (the hand holds the head back: raises the modes it touches)
+    pub mute_k: f64,
+    /// D: the same patch on the carry head (the knee or the other hand), as a fraction of the batter's
+    pub mute_carry: f64,
     /// D: the damp (both hands, both heads)
     pub damp_radius: f64,
     pub damp_c: f64,
@@ -85,7 +89,7 @@ impl Default for Params {
             gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8,
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
-            mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 6000.0,
+            mute_r: 0.4, mute_dth: 0.5, mute_radius: 0.07, mute_rho: 1.0, mute_c: 900.0, mute_k: 3.0e5, mute_carry: 0.6,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -288,7 +292,8 @@ impl GranCassa {
                 let gbv = RHO_AIR * m0 * trig * hankel(&rb, m, kap, a);
                 let gcv = rc.as_ref().map_or(0.0, |rc| RHO_AIR * m0 * trig * hankel(rc, m, kap, a));
                 let dths = [-p.mute_dth, p.mute_dth];
-                let mute = patch_integral(&rb, m, is_sin, a, p.mute_r, PI, &dths, p.mute_radius);
+                let mut mute = patch_integral(&rb, m, is_sin, a, p.mute_r, PI, &dths, p.mute_radius);
+                if let Some(rc) = rc.as_ref() { mute += p.mute_carry * patch_integral(rc, m, is_sin, a, p.mute_r, PI, &dths, p.mute_radius); }
                 let mut damp = patch_integral(&rb, m, is_sin, a, 0.6, PI, &dths, p.damp_radius);
                 if let Some(rc) = rc.as_ref() { damp += patch_integral(rc, m, is_sin, a, 0.6, PI, &dths, p.damp_radius); }
                 gc.m.push(m as u16); gc.is_sin.push(is_sin); gc.w0.push(w); gc.gamma0.push(gamma);
@@ -366,7 +371,7 @@ impl GranCassa {
             } else { None };
             let mass = 1.0 + mute * self.p.mute_rho * self.mute_p[i];
             let gamma = self.gamma0[i] + (mute * self.p.mute_c * self.mute_p[i] + damp * self.p.damp_c * self.damp_p[i]) / (2.0 * mass);
-            let w2 = self.w0[i] * self.w0[i] / mass;
+            let w2 = (self.w0[i] * self.w0[i] + mute * self.p.mute_k * self.mute_p[i]) / mass;
             let wd = (w2 - gamma * gamma).max(1e-6).sqrt();
             let r = (-gamma * self.dt).exp();
             self.a1[i] = 2.0 * r * (wd * self.dt).cos();
