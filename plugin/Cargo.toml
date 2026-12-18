@@ -1,0 +1,13 @@
+[package]
+name = "phys_percussion"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Physical-model orchestral percussion: addable instrument modules"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+percussion_core = { path = ".." }
+nice-plug = { version = "0.4.2", default-features = false, features = ["vst3", "unsafe_flush_denormals"] }

@@ -1,0 +1,203 @@
+//! One slot of the rack: an instrument model plus its MIDI channel, base note, level, pan and roll.
+//! Key handling follows `keymap`; roll speed and dynamics follow docs/SPEC.md §4.
+//! `note_on` / `note_off` / `tick` never allocate.
+
+use crate::keymap::{self, Art, KeyAction};
+use crate::kind::{Beater, Kind, MAX_BEATERS};
+use crate::model::{self, Model, Stroke};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RollSpeed {
+    /// a fixed number of strokes per second (`roll_rate`)
+    Free,
+    /// strokes per beat of the host tempo (`roll_per_beat`)
+    Sync,
+    /// `roll_rate` at the middle dynamics, faster when louder and slower when softer
+    Linked,
+}
+
+/// Values of one slot, read from the host parameters once per block. Changing these never rebuilds the model.
+#[derive(Clone, Copy, Debug)]
+pub struct SlotSettings {
+    /// MIDI channel 0..=15
+    pub channel: u8,
+    /// lowest note of the slot's octave (the C key)
+    pub base: u8,
+    /// linear gain
+    pub gain: f64,
+    /// -1 (left) ..= 1 (right)
+    pub pan: f64,
+    pub roll_mode: RollSpeed,
+    /// strokes per second (Free, and Linked at the middle dynamics)
+    pub roll_rate: f64,
+    /// strokes per beat (Sync)
+    pub roll_per_beat: f64,
+    /// strike position parameter: 0 = centre, 0.5 = usual spot, 1 = edge. Last writer wins against the position CC.
+    pub position: f64,
+    /// beater parameter: index into `Kind::beaters()` (an index past the list = the last beater), MAX_BEATERS = Custom.
+    /// Last writer wins against the beater CC.
+    pub beater: u8,
+    /// the Custom beater's values
+    pub custom_hardness: f64,
+    pub custom_mass_g: f64,
+    pub custom_radius_mm: f64,
+}
+impl Default for SlotSettings {
+    fn default() -> Self {
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0 }
+    }
+}
+
+/// Roll controls received on one MIDI channel (every slot on that channel follows them).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChannelState {
+    /// roll dynamics CC (0..1). None until the first one arrives on this channel: the roll then keeps the note velocity.
+    pub roll_dyn: Option<f64>,
+    /// roll speed CC: None = use the slot's own speed setting (CC value 0 or never sent); Some(0..1) = 6..24 strokes/s
+    pub roll_speed: Option<f64>,
+}
+
+pub const ROLL_MIN_RATE: f64 = 2.0;
+pub const ROLL_MAX_RATE: f64 = 40.0;
+
+/// Strokes per second of a roll.
+pub fn roll_rate(ss: &SlotSettings, tempo_bpm: f64, level: f64, speed_cc: Option<f64>) -> f64 {
+    let r = match speed_cc {
+        Some(c) => 6.0 + 18.0 * c.clamp(0.0, 1.0),
+        None => match ss.roll_mode {
+            RollSpeed::Free => ss.roll_rate,
+            RollSpeed::Sync => tempo_bpm.max(1.0) / 60.0 * ss.roll_per_beat,
+            RollSpeed::Linked => ss.roll_rate * (0.75 + 0.5 * level.clamp(0.0, 1.0)),
+        },
+    };
+    r.clamp(ROLL_MIN_RATE, ROLL_MAX_RATE)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Roll { key: u8, art: Art, note_vel: f64 }
+
+pub struct Module {
+    pub kind: Kind,
+    /// index into `Kind::sizes()`
+    pub size: u8,
+    model: Box<dyn Model>,
+    sr: f64,
+    roll: Option<Roll>,
+    to_next: f64,
+    rng: u64,
+    /// current strike position (from the parameter or the channel's position CC, whichever moved last)
+    pub position: f64,
+    last_pos_param: Option<f64>,
+    /// current beater selection (0..MAX_BEATERS, MAX_BEATERS = Custom)
+    pub beater_sel: u8,
+    last_beater_param: Option<u8>,
+    /// strokes played (tests)
+    pub strokes: u64,
+    /// velocity of the last stroke (tests)
+    pub last_vel: f64,
+}
+
+impl Module {
+    /// Allocates (builds the model): outside the audio thread.
+    pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, to_next: 0.0, position: 0.5, last_pos_param: None, beater_sel: 0, last_beater_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+    }
+
+    pub fn is_rolling(&self) -> bool { self.roll.is_some() }
+
+    fn rand(&mut self) -> f64 {
+        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+        (self.rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    }
+
+    /// The beater in use, with the Custom values from `ss`.
+    pub fn beater(&self, ss: &SlotSettings) -> Beater {
+        let list = self.kind.beaters();
+        if self.beater_sel as usize >= MAX_BEATERS {
+            Beater { name: "Custom", hardness: ss.custom_hardness.clamp(0.0, 1.0), mass_g: ss.custom_mass_g.max(1.0), radius_mm: ss.custom_radius_mm.max(0.1) }
+        } else { list[(self.beater_sel as usize).min(list.len() - 1)] }
+    }
+
+    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, ss: &SlotSettings) {
+        // an articulation this instrument does not have is silent (keymap: "" names)
+        if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
+        let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
+        let beater = self.beater(ss);
+        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater });
+        self.strokes += 1;
+        self.last_vel = vel;
+    }
+
+    fn interval(&mut self, ss: &SlotSettings, tempo: f64, level: f64, ch: &ChannelState, humanize: f64) -> f64 {
+        let rate = roll_rate(ss, tempo, level, ch.roll_speed);
+        self.sr / rate * (1.0 + 0.06 * humanize.clamp(0.0, 1.0) * self.rand())
+    }
+
+    /// `offset` = key − base (0..12). `vel` 0..1.
+    pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) {
+        match keymap::key_action(offset) {
+            // a white key whose articulation is a roll only (tambourine thumb roll) is silent
+            KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
+            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, ss),
+            // a black key whose articulation has no roll (e.g. snare rim only) is silent
+            KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
+            KeyAction::Play { art, roll: true } => {
+                self.roll = Some(Roll { key, art, note_vel: vel });
+                self.stroke(art, vel, false, ss);
+                self.to_next = self.interval(ss, tempo, vel, ch, humanize);
+            }
+            KeyAction::Damp => { self.roll = None; self.model.damp(); }
+            KeyAction::None => {}
+        }
+    }
+
+    pub fn note_off(&mut self, key: u8) {
+        if self.roll.map_or(false, |r| r.key == key) { self.roll = None; }
+    }
+
+    /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
+    pub fn apply_settings(&mut self, ss: &SlotSettings) {
+        if self.last_beater_param != Some(ss.beater) { self.beater_sel = ss.beater.min(MAX_BEATERS as u8); self.last_beater_param = Some(ss.beater); }
+        if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
+    }
+    /// The channel's beater CC arrived (0..1): the range is split evenly among the instrument's beaters (not Custom).
+    pub fn set_beater_cc(&mut self, v: f64) {
+        let n = self.kind.beaters().len();
+        self.beater_sel = ((v.clamp(0.0, 1.0) * n as f64) as usize).min(n - 1) as u8;
+    }
+    /// The channel's position CC arrived (0..1).
+    pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
+
+    pub fn reset(&mut self) { self.roll = None; self.model.silence(); }
+
+    /// One sample (mono, before gain and pan).
+    pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) -> f64 {
+        if let Some(r) = self.roll {
+            self.to_next -= 1.0;
+            if self.to_next <= 0.0 {
+                // 2nd stroke onwards: the channel's roll dynamics CC as the stroke velocity, or the note velocity if none
+                let v = ch.roll_dyn.unwrap_or(r.note_vel);
+                let v = (v * (1.0 + 0.04 * humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
+                self.stroke(r.art, v, true, ss);
+                self.to_next += self.interval(ss, tempo, v, ch, humanize);
+            }
+        }
+        self.model.tick()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rates() {
+        let mut ss = SlotSettings::default();
+        ss.roll_rate = 12.0;
+        assert_eq!(roll_rate(&ss, 120.0, 0.5, None), 12.0);
+        ss.roll_mode = RollSpeed::Sync; ss.roll_per_beat = 8.0;
+        assert_eq!(roll_rate(&ss, 120.0, 0.5, None), 16.0); // 2 beats/s × 8
+        ss.roll_mode = RollSpeed::Linked;
+        assert!(roll_rate(&ss, 120.0, 1.0, None) > roll_rate(&ss, 120.0, 0.0, None));
+        assert_eq!(roll_rate(&ss, 120.0, 0.5, Some(1.0)), 24.0); // the speed CC wins
+    }
+}
