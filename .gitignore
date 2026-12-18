@@ -1,0 +1,19 @@
+# ビルド
+target/
+# 生成物（測定・A/B・レンダリング）
+out*/
+# 録音・音声ファイルは一切入れない
+*.wav
+*.aif
+*.aiff
+*.flac
+*.mp3
+refs/
+.ref_dir
+# Python
+.venv/
+__pycache__/
+# macOS
+.DS_Store
+# 他の Mac 用の配布物（build_and_install.command が作る）
+dist/
