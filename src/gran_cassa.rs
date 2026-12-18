@@ -55,6 +55,10 @@ pub struct Params {
     pub damp_c: f64,
     /// D: splitting of each degenerate pair (cos/sin, m >= 1) by non-uniform tension: relative spread, 0 = ideal head
     pub pair_split: f64,
+    /// D: mode mixing by non-uniform tension (relative rms of the tension's irregular part). Each mode borrows the
+    /// shapes of its neighbours in frequency (first-order perturbation, c_nm = δ·u_nm·ω_n² / (ω_n² − ω_m²), |c| ≤ 0.7),
+    /// so modes that the strike or the radiation would miss on an ideal head are heard. 0 = ideal head. docs §6.4
+    pub mix: f64,
     /// D: r/a of the usual strike spot (strike position 0.5)
     pub r_usual: f64,
     /// D: the two hands strike at θ = ±hand_dth (rolls alternate them)
@@ -77,7 +81,7 @@ impl Default for Params {
             listener_theta: 60f64.to_radians(), listener_phi: 1.0, listener_r: 0.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 6000.0,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.0, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.0, mix: 0.0, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -150,6 +154,9 @@ pub struct GranCassa {
     keff: Vec<f64>,      // rms wavenumber of the batter part (contact filter)
     radial: Vec<f64>,    // batter radial shape, NR per mode
     gb: Vec<f64>,        // far-field pressure per unit acceleration, batter / carry
+    share_b: Vec<f64>,   // the batter's part of each mode (1 for the higher modes, which are the batter's alone)
+    mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, // mode mixing, sparse rows (empty when mix = 0)
+    wtmp: Vec<f64>,
     gc: Vec<f64>,
     mute_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
     damp_p: Vec<f64>,    // ∫ over the damp patches of Φ_b² + Φ_c²
@@ -247,7 +254,7 @@ impl GranCassa {
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
@@ -256,7 +263,7 @@ impl GranCassa {
         };
         let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
         let r_at = |k: usize| k as f64 / (NR - 1) as f64;
-        let add = |gc: &mut GranCassa, m: usize, f: f64, gamma_rad: f64, rb: Vec<f64>, rc: Option<Vec<f64>>, kb: f64, kc: f64, keff: f64| {
+        let add = |gc: &mut GranCassa, m: usize, f: f64, gamma_rad: f64, rb: Vec<f64>, rc: Option<Vec<f64>>, kb: f64, kc: f64, keff: f64, share: f64| {
             for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
                 // non-uniform tension splits the pair: cos down, sin up, by a fixed pseudo-random amount per mode
                 let f = if m > 0 && p.pair_split > 0.0 {
@@ -280,7 +287,7 @@ impl GranCassa {
                 if let Some(rc) = rc.as_ref() { damp += patch_integral(rc, m, is_sin, a, 0.6, PI, &dths, p.damp_radius); }
                 gc.m.push(m as u16); gc.is_sin.push(is_sin); gc.w0.push(w); gc.gamma0.push(gamma);
                 gc.kb.push(kb); gc.kc.push(kc); gc.keff.push(keff); gc.radial.extend_from_slice(&rb);
-                gc.gb.push(gbv); gc.gc.push(gcv); gc.mute_p.push(mute); gc.damp_p.push(damp);
+                gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.damp_p.push(damp);
             }
         };
         // 1) the coupled low modes from the table
@@ -303,7 +310,7 @@ impl GranCassa {
             }
             let keff = (kb / eb.max(1e-30)).sqrt();
             if md.share_b > 0.5 { covered[m] += 1; last_gamma[m] = md.gamma_rad; }
-            add(&mut gc, m, md.f, md.gamma_rad, rb, Some(rc), kb, kc, keff);
+            add(&mut gc, m, md.f, md.gamma_rad, rb, Some(rc), kb, kc, keff, md.share_b);
         }
         // 2) higher batter modes: ideal membrane with the evanescent air mass ρ/k outside and ρ coth(kL)/k inside
         for m in 0..=p.m_hi {
@@ -317,10 +324,12 @@ impl GranCassa {
                 let nj = norm(m, z, a);
                 let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                 let g = if m <= tab::M_MAX { last_gamma[m] } else { 0.0 };
-                add(&mut gc, m, f, g, rb, None, k * k * c * c, 0.0, k);
+                add(&mut gc, m, f, g, rb, None, k * k * c * c, 0.0, k, 1.0);
             }
         }
         let n = gc.m.len();
+        if p.mix > 0.0 { gc.build_mixing(); }
+        gc.wtmp = vec![0.0; n];
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
         gc.bkb = vec![0.0; n]; gc.bkc = vec![0.0; n];
         let c0 = Contact::from_beater(&crate::kind::Kind::GranCassa.beaters()[0]);
@@ -373,6 +382,48 @@ impl GranCassa {
     }
 
     /// Launches one mallet at (r/a, θ) with speed v (m/s), touching the head after `delay` samples.
+    /// Mode mixing by the irregular part of the tension (docs §6.4): sparse c_nm between modes of the same head that are
+    /// within ±12 % in frequency, then the radiation gains are mixed here and the strike's weights in `launch`.
+    fn build_mixing(&mut self) {
+        let n = self.m.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| self.w0[i].partial_cmp(&self.w0[j]).unwrap());
+        let mut rows: Vec<Vec<(u32, f64)>> = vec![vec![]; n];
+        for (oi, &i) in order.iter().enumerate() {
+            for &j in order[oi + 1..].iter() {
+                if self.w0[j] > 1.12 * self.w0[i] { break; }
+                let (wi2, wj2) = (self.w0[i] * self.w0[i], self.w0[j] * self.w0[j]);
+                if (wj2 - wi2).abs() < 1e-9 * wi2 { continue; }
+                // the same irregular tension acts on each head: weight by how much of each mode lives on it
+                let (si, sj) = (self.share_b[i], self.share_b[j]);
+                let head = (si * sj).sqrt() + ((1.0 - si) * (1.0 - sj)).sqrt();
+                let (a, b) = (i.min(j) as u64, i.max(j) as u64);
+                let mut h = (a.wrapping_mul(0x9E3779B97F4A7C15)) ^ b.wrapping_mul(0xC2B2AE3D27D4EB4F);
+                h ^= h >> 31; h = h.wrapping_mul(0x94D049BB133111EB); h ^= h >> 29;
+                let u = ((h >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) * 3f64.sqrt();
+                let d = self.p.mix * u * head;
+                let cij = (d * wi2 / (wi2 - wj2)).clamp(-0.7, 0.7);   // mode i borrows j
+                let cji = (d * wj2 / (wj2 - wi2)).clamp(-0.7, 0.7);   // mode j borrows i
+                if cij.abs() > 1e-4 { rows[i].push((j as u32, cij)); }
+                if cji.abs() > 1e-4 { rows[j].push((i as u32, cji)); }
+            }
+        }
+        self.mix_start = Vec::with_capacity(n + 1);
+        self.mix_start.push(0);
+        for r in &rows {
+            for &(j, c) in r { self.mix_idx.push(j); self.mix_c.push(c); }
+            self.mix_start.push(self.mix_idx.len());
+        }
+        let (gb0, gc0) = (self.gb.clone(), self.gc.clone());
+        for i in 0..n {
+            for k in self.mix_start[i]..self.mix_start[i + 1] {
+                let j = self.mix_idx[k] as usize;
+                self.gb[i] += self.mix_c[k] * gb0[j];
+                self.gc[i] += self.mix_c[k] * gc0[j];
+            }
+        }
+    }
+
     fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64, delay: f64) {
         let slot = match self.mallets.iter().position(|m| !m.active) {
             Some(i) => i,
@@ -385,7 +436,12 @@ impl GranCassa {
             let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
             let mm = self.m[i] as f64;
             let trig = if self.is_sin[i] { (mm * th).sin() } else { (mm * th).cos() };
-            w[i] = rv * trig * hertz_filter(self.keff[i] * c.r_c);
+            self.wtmp[i] = rv * trig * hertz_filter(self.keff[i] * c.r_c);
+        }
+        let mixed = !self.mix_c.is_empty();
+        for i in 0..n {
+            w[i] = self.wtmp[i];
+            if mixed { for k in self.mix_start[i]..self.mix_start[i + 1] { w[i] += self.mix_c[k] * self.wtmp[self.mix_idx[k] as usize]; } }
             wh += w[i] * self.q[i];
             g_w += self.b[i] * w[i] * w[i];
         }
@@ -567,6 +623,16 @@ mod tests {
         run(&mut gc, 0.1);
         let e = |pred: &dyn Fn(u16) -> bool| (0..gc.n_modes()).filter(|&i| pred(gc.m[i])).map(|i| gc.q[i] * gc.q[i]).sum::<f64>();
         assert!(e(&|m| m > 0) < 1e-9 * e(&|m| m == 0));
+    }
+
+    #[test]
+    fn mode_mixing_is_built_and_stays_finite() {
+        let mut gc = GranCassa::with_params(0, SR, Params { mix: 0.01, ..Params::default() });
+        assert!(!gc.mix_c.is_empty() && gc.mix_c.iter().all(|c| c.abs() <= 0.7));
+        gc.strike(stroke(1.0, 1, 0.5, Art::Hit));
+        let x = run(&mut gc, 1.0);
+        assert!(x.iter().all(|v| v.is_finite() && v.abs() < 4.0) && rms(&x) > 1e-4);
+        assert!(GranCassa::new(0, SR).mix_c.is_empty());
     }
 
     #[test]
