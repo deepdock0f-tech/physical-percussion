@@ -155,7 +155,7 @@ pub struct GranCassa {
     radial: Vec<f64>,    // batter radial shape, NR per mode
     gb: Vec<f64>,        // far-field pressure per unit acceleration, batter / carry
     share_b: Vec<f64>,   // the batter's part of each mode (1 for the higher modes, which are the batter's alone)
-    mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, // mode mixing, sparse rows (empty when mix = 0)
+    mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, mix_d: Vec<f64>, // mode mixing: own weight and sparse rows (empty when mix = 0)
     wtmp: Vec<f64>,
     gc: Vec<f64>,
     mute_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
@@ -254,7 +254,7 @@ impl GranCassa {
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], wtmp: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
@@ -408,14 +408,19 @@ impl GranCassa {
                 if cji.abs() > 1e-4 { rows[j].push((i as u32, cji)); }
             }
         }
+        // each mixed shape normalised (Φ_n + Σ c Φ_m) / √(1 + Σ c²), so a mode with many neighbours (high, dense) does not
+        // gain weight from the mixing, it only spreads its shape
         self.mix_start = Vec::with_capacity(n + 1);
         self.mix_start.push(0);
         for r in &rows {
-            for &(j, c) in r { self.mix_idx.push(j); self.mix_c.push(c); }
+            let s = 1.0 / (1.0 + r.iter().map(|&(_, c)| c * c).sum::<f64>()).sqrt();
+            self.mix_d.push(s);
+            for &(j, c) in r { self.mix_idx.push(j); self.mix_c.push(s * c); }
             self.mix_start.push(self.mix_idx.len());
         }
         let (gb0, gc0) = (self.gb.clone(), self.gc.clone());
         for i in 0..n {
+            self.gb[i] *= self.mix_d[i]; self.gc[i] *= self.mix_d[i];
             for k in self.mix_start[i]..self.mix_start[i + 1] {
                 let j = self.mix_idx[k] as usize;
                 self.gb[i] += self.mix_c[k] * gb0[j];
@@ -441,7 +446,7 @@ impl GranCassa {
         let mixed = !self.mix_c.is_empty();
         for i in 0..n {
             w[i] = self.wtmp[i];
-            if mixed { for k in self.mix_start[i]..self.mix_start[i + 1] { w[i] += self.mix_c[k] * self.wtmp[self.mix_idx[k] as usize]; } }
+            if mixed { w[i] *= self.mix_d[i]; for k in self.mix_start[i]..self.mix_start[i + 1] { w[i] += self.mix_c[k] * self.wtmp[self.mix_idx[k] as usize]; } }
             wh += w[i] * self.q[i];
             g_w += self.b[i] * w[i] * w[i];
         }

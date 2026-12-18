@@ -54,12 +54,12 @@ fn variants() -> Vec<(&'static str, &'static str, Params)> {
     // fitted at 32" to the owner's reference recordings (hard.wav, roll.wav; analysis only, docs §7.5): the full beater
     // mass, two hands with a scattered strike point, a listener 1 m away at 30 deg, losses as L with gamma_int_f 6
     let n = Params { beater_mass_scale: 1.0, hand_dth: 0.35, strike_jitter: 0.02, listener_theta: 30f64.to_radians(), listener_r: 1.0, gamma_int_f: 6.0, ..l };
-    // N + mode mixing by non-uniform tension (1 %), with the beater presets from real mallets (docs §7.6)
-    let n2 = Params { mix: 0.01, ..n };
+    // N + mode mixing by non-uniform tension (2 %, normalised) (docs §7.7)
+    let n3 = Params { mix: 0.02, ..n };
     vec![
         ("L", "previous best (owner: so-so): losses fitted to VSCO, impact mass 0.1, split pairs, usual spot r/a 0.3", l),
         ("N", "fitted to the owner's 32\" reference: L + full impact mass + two hands + listener 1 m at 30 deg + gamma_int_f 6", n),
-        ("N2", "N + mode mixing by non-uniform tension (mix 0.01); beaters sized like real mallets", n2),
+        ("N3", "N + normalised mode mixing (mix 0.02); softer felts (hardness felt 0.15, hard felt 0.3)", n3),
     ]
 }
 
