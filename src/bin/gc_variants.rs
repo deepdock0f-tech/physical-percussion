@@ -119,6 +119,15 @@ fn main() {
             let (l, r) = with_early(&x);
             write_wav2(&format!("{dir}/{name}er_{sname}in_{bn}.wav"), &l, &r);
         }
+        // the muffle (cloth on the heads, a slot switch)
+        for (bn, bi, vel) in [("muffle_hardfelt_f", 1usize, 95.0), ("muffle_felt_mf", 0, 70.0)] {
+            let mut gc = GranCassa::with_params(size, SR, Params { muffle: true, ..p });
+            gc.strike(Stroke { art: Art::Hit, vel: vel / 127.0, in_roll: false, position: 0.5, beater: b[bi] });
+            let x: Vec<f64> = (0..(4.0 * SR) as usize).map(|_| gc.tick()).collect();
+            write_wav(&format!("{dir}/{name}_{sname}in_{bn}.wav"), &x);
+            let (l, r) = with_early(&x);
+            write_wav2(&format!("{dir}/{name}er_{sname}in_{bn}.wav"), &l, &r);
+        }
         let mut gc = GranCassa::with_params(size, SR, p);
         let mut x = vec![];
         let mut rng = 0x1234_5678_9ABC_DEF1u64;

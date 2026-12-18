@@ -74,6 +74,14 @@ pub struct Params {
     /// F/F#: the wooden hoop's in-plane bending modes (ring, n = 2..): radiated gain (D) and loss factor
     pub hoop_gain: f64,
     pub hoop_eta: f64,
+    /// Muffle (a cloth or felt pad left on the batter head, per-slot switch): disc at r/a, θ = π, radius (m),
+    /// mass per area, damping per area; and the same on the carry head as a fraction (0 = batter only)
+    pub muffle: bool,
+    pub muff_r: f64,
+    pub muff_radius: f64,
+    pub muff_rho: f64,
+    pub muff_c: f64,
+    pub muff_carry: f64,
     /// D: the same patch on the carry head (the knee or the other hand), as a fraction of the batter's
     pub mute_carry: f64,
     /// D: the damp (both hands, both heads)
@@ -111,8 +119,8 @@ impl Default for Params {
             gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8,
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
-            mute_r: 0.4, mute_dth: 0.5, mute_radius: 0.07, mute_rho: 1.0, mute_c: 900.0, mute_k: 3.0e5, mute_carry: 0.6,
-            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.006, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, rim_tip_mass: 3.0e-5, hoop_gain: 5.0e-7, hoop_eta: 0.01,
+            mute_r: 0.6, mute_dth: 0.5, mute_radius: 0.05, mute_rho: 1.0, mute_c: 2000.0, mute_k: 3.0e5, mute_carry: 0.6,
+            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.006, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.5, muff_radius: 0.2, muff_rho: 0.2, muff_c: 150.0, muff_carry: 0.5, rim_tip_mass: 3.0e-5, hoop_gain: 5.0e-7, hoop_eta: 0.01,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -197,7 +205,8 @@ pub struct GranCassa {
     mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, mix_d: Vec<f64>, // mode mixing: own weight and sparse rows (empty when mix = 0)
     wtmp: Vec<f64>,
     gc: Vec<f64>,
-    mute_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
+    mute_p: Vec<f64>,
+    muff_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
     damp_p: Vec<f64>,    // ∫ over the damp patches of Φ_b² + Φ_c²
     // state
     q: Vec<f64>,
@@ -298,7 +307,7 @@ impl GranCassa {
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
@@ -330,11 +339,13 @@ impl GranCassa {
                 let dths = [-p.mute_dth, p.mute_dth];
                 let mut mute = patch_integral(&rb, m, is_sin, a, p.mute_r, PI, &dths, p.mute_radius);
                 if let Some(rc) = rc.as_ref() { mute += p.mute_carry * patch_integral(rc, m, is_sin, a, p.mute_r, PI, &dths, p.mute_radius); }
+                let mut muff = patch_integral(&rb, m, is_sin, a, p.muff_r, PI, &[0.0], p.muff_radius);
+                if let Some(rc) = rc.as_ref() { muff += p.muff_carry * patch_integral(rc, m, is_sin, a, p.muff_r, PI, &[0.0], p.muff_radius); }
                 let mut damp = patch_integral(&rb, m, is_sin, a, 0.6, PI, &dths, p.damp_radius);
                 if let Some(rc) = rc.as_ref() { damp += patch_integral(rc, m, is_sin, a, 0.6, PI, &dths, p.damp_radius); }
                 gc.m.push(m as u16); gc.is_sin.push(is_sin); gc.w0.push(w); gc.gamma0.push(gamma);
                 gc.kb.push(kb); gc.kc.push(kc); gc.keff.push(keff); gc.radial.extend_from_slice(&rb);
-                gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.damp_p.push(damp);
+                gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.muff_p.push(muff); gc.damp_p.push(damp);
             }
         };
         // 1) the coupled low modes from the table
@@ -408,8 +419,9 @@ impl GranCassa {
                 let y = (r * self.q1[i] - x * th.cos()) / th.sin().max(1e-12);
                 Some((x, -g * x - wd * y))
             } else { None };
-            let mass = 1.0 + mute * self.p.mute_rho * self.mute_p[i];
-            let gamma = self.gamma0[i] + (mute * self.p.mute_c * self.mute_p[i] + damp * self.p.damp_c * self.damp_p[i]) / (2.0 * mass);
+            let mf = if self.p.muffle { 1.0 } else { 0.0 };
+            let mass = 1.0 + mute * self.p.mute_rho * self.mute_p[i] + mf * self.p.muff_rho * self.muff_p[i];
+            let gamma = self.gamma0[i] + (mute * self.p.mute_c * self.mute_p[i] + mf * self.p.muff_c * self.muff_p[i] + damp * self.p.damp_c * self.damp_p[i]) / (2.0 * mass);
             let w2 = (self.w0[i] * self.w0[i] + mute * self.p.mute_k * self.mute_p[i]) / mass;
             let wd = (w2 - gamma * gamma).max(1e-6).sqrt();
             let r = (-gamma * self.dt).exp();
