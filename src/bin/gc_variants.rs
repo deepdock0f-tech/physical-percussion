@@ -53,12 +53,16 @@ fn variants() -> Vec<(&'static str, &'static str, Params)> {
     let fit = Params { gamma_int: 2.0, gamma_int_f: 9.5, gamma_int_exp: 0.68, ..a };
     let l = Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, gamma_int: 0.7, gamma_int_f: 8.0, gamma_int_exp: 0.8, ..a };
     let hands = Params { hand_dth: 0.35, strike_jitter: 0.02, ..l };
+    // fitted to the owner's reference recording (hard.wav, analysis only): ringing led by the 31 Hz translation mode,
+    // which needs a strike near the centre, a heavier impact and a listener nearer the axis and at a finite distance
+    let r = Params { r_usual: 0.15, beater_mass_scale: 0.5, listener_theta: 30f64.to_radians(), listener_r: 1.0, ..hands };
     vec![
         ("L", "previous best: losses fitted to recordings, impact mass 0.1, split pairs, usual spot r/a 0.3", l),
-        ("P", "L + impact mass 0.25 (lower, softer attack) + two mallets 0.7 rad apart with a scattered strike point", Params { beater_mass_scale: 0.25, ..hands }),
-        ("Q", "as P with impact mass 0.4", Params { beater_mass_scale: 0.4, ..hands }),
+        ("R", "L + two hands + usual spot r/a 0.15 + impact mass 0.5 + listener 1 m away at 30 deg (near field of the two heads)", r),
+        ("S", "as R with the listener on the axis (0 deg)", Params { listener_theta: 0.0, ..r }),
     ]
 }
+
 
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or("out/ab".into());
@@ -96,11 +100,13 @@ fn main() {
         let mut x = vec![];
         let mut rng = 0x1234_5678_9ABC_DEF1u64;
         let mut rnd = || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5 };
-        // a soft roll that swells: ~20 strokes/s, timing ±8 %, velocity ±10 % (what the slot's humanize does, a bit more), near the rim
-        for k in 0..80 {
-            let base = 35.0 + 35.0 * (k as f64 / 80.0);
-            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.2 * rnd())) / 127.0, in_roll: true, position: 0.8, beater: b[0] });
-            x.extend((0..((SR / 20.0) * (1.0 + 0.16 * rnd())) as usize).map(|_| gc.tick()));
+        // a roll that swells and fades, as in the owner's reference roll (roll.wav, analysis only): ~25 strokes/s,
+        // timing ±15 %, velocity ±25 %, at the usual spot
+        for k in 0..100 {
+            let u = k as f64 / 100.0;
+            let base = 30.0 + 50.0 * (std::f64::consts::PI * u).sin().powf(0.7);
+            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.5 * rnd())).clamp(5.0, 127.0) / 127.0, in_roll: true, position: 0.5, beater: b[0] });
+            x.extend((0..((SR / 25.0) * (1.0 + 0.3 * rnd())) as usize).map(|_| gc.tick()));
         }
         x.extend((0..(2.0 * SR) as usize).map(|_| gc.tick()));
         write_wav(&format!("{dir}/{name}_roll.wav"), &x);
