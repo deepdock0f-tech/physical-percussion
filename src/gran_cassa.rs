@@ -129,7 +129,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0, hoop_eta: 0.01, hoop_h: 0.019, hoop_rad_exp: 1.0, twig_bounces: 18, twig_bounce_s: 0.05, twig_bounce_v: 0.3,
+            twig_gain: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0, hoop_eta: 0.01, hoop_h: 0.019, hoop_rad_exp: 1.0, twig_bounces: 18, twig_bounce_s: 0.05, twig_bounce_v: 0.3,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
