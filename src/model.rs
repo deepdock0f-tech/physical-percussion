@@ -1,0 +1,33 @@
+//! The sound-making part of a slot. Every instrument implements `Model`; the slot (`module`) handles keys, rolls
+//! and level, and only tells the model "strike now with this articulation and velocity" or "damp".
+//!
+//! Rules for every model (as in physical-timpani): `build` may allocate, `strike` / `damp` / `tick` never allocate
+//! or lock (they run on the audio thread).
+
+use crate::keymap::Art;
+use crate::kind::Kind;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    pub art: Art,
+    /// 0..1 (MIDI velocity / 127)
+    pub vel: f64,
+    /// the 2nd or later stroke of a roll (a model may play these differently from a single hit)
+    pub in_roll: bool,
+}
+
+pub trait Model: Send {
+    fn strike(&mut self, s: Stroke);
+    /// a hand or cloth stops the instrument (key E)
+    fn damp(&mut self);
+    /// host reset: silence at once
+    fn silence(&mut self);
+    /// one mono sample (the slot pans it)
+    fn tick(&mut self) -> f64;
+}
+
+/// Builds the model of an instrument (allocates; call outside the audio thread).
+/// For now every instrument gets the placeholder; the physical models replace it one by one.
+pub fn build(kind: Kind, sr: f64) -> Box<dyn Model> {
+    Box::new(crate::placeholder::Placeholder::new(kind, sr))
+}

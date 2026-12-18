@@ -1,0 +1,211 @@
+//! The rack: up to `MAX_SLOTS` instrument slots in one plugin. Every note goes to each slot whose MIDI channel matches
+//! and whose octave (base note .. base + 11) holds the key; CCs are kept per channel. Output: one stereo pair.
+//! Built (allocates) in `new`; `process` never allocates.
+
+use crate::keymap;
+use crate::kind::Kind;
+use crate::module::{ChannelState, Module, SlotSettings};
+
+pub const MAX_SLOTS: usize = 12;
+const MAX_EVENTS: usize = 2048;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Msg {
+    NoteOn { key: u8, vel: f32 }, // vel 0..1
+    NoteOff { key: u8 },
+    Cc { cc: u8, value: f32 },    // value 0..1
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Event { pub t: u32, pub ch: u8, pub msg: Msg }
+impl Event {
+    /// order within one timestamp: CC, note-off, note-on
+    fn prio(&self) -> u8 { match self.msg { Msg::Cc { .. } => 0, Msg::NoteOff { .. } => 1, Msg::NoteOn { .. } => 2 } }
+}
+
+/// Values for the whole rack, read once per block.
+#[derive(Clone, Copy, Debug)]
+pub struct RackSettings {
+    pub cc_roll_dyn: u8,
+    pub cc_roll_speed: u8,
+    pub tempo_bpm: f64,
+    pub humanize: f64,
+    /// linear
+    pub out_gain: f64,
+}
+impl Default for RackSettings {
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
+}
+
+pub struct Rack {
+    pub slots: Vec<Option<Module>>,
+    chans: [ChannelState; 16],
+    events: Vec<Event>,
+}
+
+/// Constant-power pan, 1 at the centre on both sides.
+fn pan_gains(p: f64) -> (f64, f64) {
+    let a = (p.clamp(-1.0, 1.0) + 1.0) * std::f64::consts::FRAC_PI_4;
+    (a.cos() * std::f64::consts::SQRT_2, a.sin() * std::f64::consts::SQRT_2)
+}
+
+impl Rack {
+    /// `kinds[k]` = the instrument in slot k (None = empty). Allocates.
+    pub fn new(kinds: &[Option<Kind>; MAX_SLOTS], sr: f64) -> Self {
+        Rack { slots: kinds.iter().map(|k| k.map(|k| Module::new(k, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS) }
+    }
+
+    pub fn kinds(&self) -> [Option<Kind>; MAX_SLOTS] {
+        let mut out = [None; MAX_SLOTS];
+        for (o, s) in out.iter_mut().zip(&self.slots) { *o = s.as_ref().map(|m| m.kind); }
+        out
+    }
+
+    pub fn channel_state(&self, ch: u8) -> ChannelState { self.chans[(ch & 15) as usize] }
+
+    pub fn push_event(&mut self, e: Event) { if self.events.len() < MAX_EVENTS { self.events.push(e); } }
+
+    pub fn reset(&mut self) {
+        self.events.clear();
+        for m in self.slots.iter_mut().flatten() { m.reset(); }
+    }
+
+    fn handle(&mut self, e: Event, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS]) {
+        let ci = (e.ch & 15) as usize;
+        match e.msg {
+            Msg::Cc { cc, value } => {
+                let v = value.clamp(0.0, 1.0) as f64;
+                if cc == rs.cc_roll_dyn { self.chans[ci].roll_dyn = Some(v); }
+                if cc == rs.cc_roll_speed {
+                    let n = (v * 127.0).round();
+                    self.chans[ci].roll_speed = if n < 0.5 { None } else { Some((n - 1.0) / 126.0) };
+                }
+            }
+            Msg::NoteOn { key, vel } => {
+                let chs = self.chans[ci];
+                for (m, s) in self.slots.iter_mut().zip(ss) {
+                    let Some(m) = m else { continue };
+                    if s.channel as usize != ci { continue; }
+                    if let Some(off) = keymap::offset(key, s.base) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm, rs.humanize); }
+                }
+            }
+            Msg::NoteOff { key } => {
+                for (m, s) in self.slots.iter_mut().zip(ss) {
+                    let Some(m) = m else { continue };
+                    if s.channel as usize == ci && keymap::offset(key, s.base).is_some() { m.note_off(key); }
+                }
+            }
+        }
+    }
+
+    /// Render one block. `out_l` and `out_r` must have equal length.
+    pub fn process(&mut self, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], out_l: &mut [f32], out_r: &mut [f32]) {
+        let mut ev = std::mem::take(&mut self.events);
+        ev.sort_unstable_by_key(|e| (e.t, e.prio()));
+        let mut gains = [(0.0, 0.0); MAX_SLOTS];
+        for (g, s) in gains.iter_mut().zip(ss) { let (l, r) = pan_gains(s.pan); *g = (l * s.gain * rs.out_gain, r * s.gain * rs.out_gain); }
+        let mut k = 0;
+        for i in 0..out_l.len() {
+            while k < ev.len() && ev[k].t as usize <= i { let e = ev[k]; self.handle(e, rs, ss); k += 1; }
+            let (mut l, mut r) = (0.0, 0.0);
+            for (j, m) in self.slots.iter_mut().enumerate() {
+                let Some(m) = m else { continue };
+                let s = &ss[j];
+                let y = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
+                l += y * gains[j].0; r += y * gains[j].1;
+            }
+            out_l[i] = l as f32; out_r[i] = r as f32;
+        }
+        while k < ev.len() { let e = ev[k]; self.handle(e, rs, ss); k += 1; } // events past the block end
+        ev.clear();
+        self.events = ev;
+    }
+}
+
+/// The default slots: the ten instruments in order, each on its own MIDI channel (1–10), all on the octave C1–B1.
+pub fn default_kinds() -> [Option<Kind>; MAX_SLOTS] {
+    let mut k = [None; MAX_SLOTS];
+    for (i, kind) in crate::kind::ALL.iter().enumerate() { k[i] = Some(*kind); }
+    k
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::module::RollSpeed;
+
+    const SR: f64 = 48000.0;
+
+    fn setup() -> (Rack, RackSettings, [SlotSettings; MAX_SLOTS]) {
+        let rack = Rack::new(&default_kinds(), SR);
+        let mut ss = [SlotSettings::default(); MAX_SLOTS];
+        for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; }
+        (rack, RackSettings { humanize: 0.0, ..Default::default() }, ss)
+    }
+    fn run(rack: &mut Rack, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], n: usize) -> f64 {
+        let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+        rack.process(rs, ss, &mut l, &mut r);
+        l.iter().chain(&r).map(|x| x.abs() as f64).fold(0.0, f64::max)
+    }
+    fn strokes(rack: &Rack, slot: usize) -> u64 { rack.slots[slot].as_ref().unwrap().strokes }
+
+    #[test]
+    fn channel_routing() {
+        let (mut rack, rs, ss) = setup();
+        // C1 on channel 2 (index 1) = Snare only
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 24, vel: 0.8 } });
+        let peak = run(&mut rack, &rs, &ss, 4800);
+        assert!(peak > 1e-3, "no sound");
+        for s in 0..10 { assert_eq!(strokes(&rack, s), if s == 1 { 1 } else { 0 }, "slot {s}"); }
+    }
+
+    #[test]
+    fn one_channel_with_base_notes() {
+        let (mut rack, rs, mut ss) = setup();
+        for (i, s) in ss.iter_mut().enumerate() { s.channel = 0; s.base = 12 * i as u8; }
+        rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 36, vel: 0.8 } }); // slot 3's C
+        run(&mut rack, &rs, &ss, 64);
+        for s in 0..10 { assert_eq!(strokes(&rack, s), if s == 3 { 1 } else { 0 }, "slot {s}"); }
+    }
+
+    #[test]
+    fn roll_runs_while_held_and_follows_cc() {
+        let (mut rack, rs, mut ss) = setup();
+        ss[0].roll_rate = 10.0; ss[0].roll_mode = RollSpeed::Free;
+        rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 25, vel: 0.5 } }); // C#1 = roll
+        run(&mut rack, &rs, &ss, SR as usize); // 1 s at 10/s
+        let n = strokes(&rack, 0);
+        assert!((10..=11).contains(&n), "strokes {n}");
+        assert!((rack.slots[0].as_ref().unwrap().last_vel - 0.5).abs() < 1e-9, "no CC yet: note velocity");
+        rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: 11, value: 0.9 } });
+        run(&mut rack, &rs, &ss, (SR / 5.0) as usize);
+        assert!((rack.slots[0].as_ref().unwrap().last_vel - 0.9).abs() < 1e-6, "CC11 sets the roll strokes");
+        // CC11 on another channel does not touch slot 0
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::Cc { cc: 11, value: 0.1 } });
+        run(&mut rack, &rs, &ss, (SR / 5.0) as usize);
+        assert!((rack.slots[0].as_ref().unwrap().last_vel - 0.9).abs() < 1e-6);
+        rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 25 } });
+        run(&mut rack, &rs, &ss, 64);
+        let n = strokes(&rack, 0);
+        run(&mut rack, &rs, &ss, SR as usize);
+        assert_eq!(strokes(&rack, 0), n, "roll stops at note-off");
+    }
+
+    #[test]
+    fn damp_stops_sound() {
+        let (mut rack, rs, ss) = setup();
+        rack.push_event(Event { t: 0, ch: 6, msg: Msg::NoteOn { key: 24, vel: 1.0 } }); // tamtam
+        let p0 = run(&mut rack, &rs, &ss, 4800);
+        rack.push_event(Event { t: 0, ch: 6, msg: Msg::NoteOn { key: 28, vel: 1.0 } }); // E1 = damp
+        run(&mut rack, &rs, &ss, (SR * 0.5) as usize);
+        let p1 = run(&mut rack, &rs, &ss, 4800);
+        assert!(p1 < p0 * 1e-3, "damped {p1} vs {p0}");
+    }
+
+    #[test]
+    fn spare_key_is_silent() {
+        let (mut rack, rs, ss) = setup();
+        rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 35, vel: 1.0 } }); // B1
+        assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+    }
+}

@@ -1,0 +1,107 @@
+//! Key layout inside one slot's octave (agreed 2026-12-18, docs/SPEC.md §2). The octave starts at the slot's base
+//! note; white keys are single strokes, black keys are rolls of the white key below.
+//!
+//! | offset | key | action |
+//! |---|---|---|
+//! | 0 | C  | hit |
+//! | 1 | C# | roll |
+//! | 2 | D  | muted hit |
+//! | 3 | D# | muted roll |
+//! | 4 | E  | damp (stop the ringing) |
+//! | 5 | F  | articulation 1 |
+//! | 6 | F# | articulation 1 roll |
+//! | 7 | G  | articulation 2 |
+//! | 8 | G# | articulation 2 roll |
+//! | 9 | A  | articulation 3 |
+//! | 10 | A# | articulation 3 roll |
+//! | 11 | B  | spare (nothing) |
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Art {
+    Hit,
+    Muted,
+    /// instrument-specific articulation 0..=2 (keys F, G, A)
+    Extra(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAction {
+    Play { art: Art, roll: bool },
+    Damp,
+    None,
+}
+
+pub const OCTAVE: u8 = 12;
+
+/// Offset of `key` inside the octave starting at `base`, if it is inside.
+pub fn offset(key: u8, base: u8) -> Option<u8> {
+    if key >= base && key < base.saturating_add(OCTAVE) { Some(key - base) } else { None }
+}
+
+pub fn key_action(offset: u8) -> KeyAction {
+    match offset {
+        0 => KeyAction::Play { art: Art::Hit, roll: false },
+        1 => KeyAction::Play { art: Art::Hit, roll: true },
+        2 => KeyAction::Play { art: Art::Muted, roll: false },
+        3 => KeyAction::Play { art: Art::Muted, roll: true },
+        4 => KeyAction::Damp,
+        5 => KeyAction::Play { art: Art::Extra(0), roll: false },
+        6 => KeyAction::Play { art: Art::Extra(0), roll: true },
+        7 => KeyAction::Play { art: Art::Extra(1), roll: false },
+        8 => KeyAction::Play { art: Art::Extra(1), roll: true },
+        9 => KeyAction::Play { art: Art::Extra(2), roll: false },
+        10 => KeyAction::Play { art: Art::Extra(2), roll: true },
+        _ => KeyAction::None,
+    }
+}
+
+const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+/// Note name with C4 = 60 (REAPER's default), e.g. 24 -> "C1".
+pub fn note_name(n: u8) -> String {
+    format!("{}{}", NAMES[(n % 12) as usize], n as i32 / 12 - 1)
+}
+/// Parses "C1", "F#2", "Bb0", "C-1" or a plain number.
+pub fn parse_note(s: &str) -> Option<u8> {
+    let s = s.trim();
+    if let Ok(v) = s.parse::<i32>() { return u8::try_from(v).ok().filter(|v| *v <= 127); }
+    let mut ch = s.chars();
+    let base = match ch.next()?.to_ascii_uppercase() { 'C' => 0, 'D' => 2, 'E' => 4, 'F' => 5, 'G' => 7, 'A' => 9, 'B' => 11, _ => return None };
+    let rest: String = ch.collect();
+    let (acc, oct) = if let Some(r) = rest.strip_prefix('#') { (1, r) } else if let Some(r) = rest.strip_prefix('b') { (-1, r) } else { (0, rest.as_str()) };
+    let oct: i32 = oct.parse().ok()?;
+    u8::try_from((oct + 1) * 12 + base + acc).ok().filter(|v| *v <= 127)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn white_single_black_roll() {
+        for off in 0..12u8 {
+            let black = matches!(off, 1 | 3 | 6 | 8 | 10);
+            match key_action(off) {
+                KeyAction::Play { roll, .. } => assert_eq!(roll, black, "offset {off}"),
+                KeyAction::Damp => assert_eq!(off, 4),
+                KeyAction::None => assert_eq!(off, 11),
+            }
+        }
+    }
+    #[test]
+    fn offsets() {
+        assert_eq!(offset(24, 24), Some(0));
+        assert_eq!(offset(35, 24), Some(11));
+        assert_eq!(offset(36, 24), None);
+        assert_eq!(offset(23, 24), None);
+        assert_eq!(offset(127, 120), Some(7));
+    }
+    #[test]
+    fn names() {
+        assert_eq!(note_name(24), "C1");
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(note_name(0), "C-1");
+        assert_eq!(parse_note("C1"), Some(24));
+        assert_eq!(parse_note("F#2"), Some(42));
+        assert_eq!(parse_note("C-1"), Some(0));
+        assert_eq!(parse_note("36"), Some(36));
+    }
+}
