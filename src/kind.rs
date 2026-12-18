@@ -25,6 +25,16 @@ pub struct Beater {
     pub radius_mm: f64,
 }
 
+/// A size of an instrument (preset). `thickness` is relative to the usual weight (1 = medium; thin < 1 < heavy).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    pub name: &'static str,
+    pub diameter_cm: f64,
+    pub thickness: f64,
+}
+/// Most sizes any instrument has.
+pub const MAX_SIZES: usize = 6;
+
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
@@ -96,6 +106,32 @@ impl Kind {
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
         }
     }
+
+    /// The sizes an instrument comes in (the slot's size parameter; changing it rebuilds the slot). Common sizes,
+    /// values nominal (class D until a model is fitted).
+    pub fn sizes(self) -> &'static [Size] {
+        macro_rules! s { ($n:expr, $d:expr, $t:expr) => { Size { name: $n, diameter_cm: $d, thickness: $t } } }
+        match self {
+            Kind::GranCassa => &[s!("32\"", 81.0, 1.0), s!("36\"", 91.0, 1.0), s!("40\"", 102.0, 1.0)],
+            Kind::Snare => &[s!("14\" x 5\"", 35.6, 1.0), s!("14\" x 6.5\"", 35.6, 1.0)],
+            Kind::Tomtom => &[s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("13\"", 33.0, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
+            Kind::Triangle => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0)],
+            Kind::SuspCymbal => &[s!("16\" thin", 40.6, 0.8), s!("18\" medium", 45.7, 1.0), s!("20\" medium", 50.8, 1.0)],
+            Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
+            Kind::Tamtam => &[s!("28\"", 71.0, 1.0), s!("32\"", 81.0, 1.0), s!("38\"", 96.5, 1.0)],
+            Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
+            Kind::Woodblocks => &[s!("Set of 4", 0.0, 1.0)],
+            Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
+        }
+    }
+    /// The usual size (the default, and the size the placeholder's numbers are for).
+    pub fn default_size(self) -> u8 {
+        match self { Kind::GranCassa | Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam => 1, Kind::Tomtom => 2, _ => 0 }
+    }
+    /// The size at `index` (an index past the list = the last size).
+    pub fn size(self, index: u8) -> Size { let l = self.sizes(); l[(index as usize).min(l.len() - 1)] }
+    /// Metal plates and bars: pitch goes as thickness / size², not 1 / size as for membranes.
+    pub fn is_plate(self) -> bool { matches!(self, Kind::Triangle | Kind::SuspCymbal | Kind::Piatti | Kind::Tamtam) }
 
     /// Whether the D key (muted hit) means something for this instrument. If not, D plays the plain hit.
     pub fn has_muted(self) -> bool {

@@ -43,11 +43,16 @@ pub struct Placeholder {
 fn decay_per_sample(t60: f64, sr: f64) -> f64 { 10f64.powf(-3.0 / (t60.max(1e-3) * sr)) }
 
 impl Placeholder {
-    pub fn new(kind: Kind, sr: f64) -> Self {
+    pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
         let r = recipe(kind);
+        // the recipe is for the usual size; another size only shifts the pitch (crude)
+        let (s0, s) = (kind.size(kind.default_size()), kind.size(size));
+        let fs = if s.diameter_cm <= 0.0 || s0.diameter_cm <= 0.0 { 1.0 }
+            else if kind.is_plate() { (s.thickness / s0.thickness) * (s0.diameter_cm / s.diameter_cm).powi(2) }
+            else { s0.diameter_cm / s.diameter_cm };
         let mut base = [Mode { f: 0.0, t60: 0.0, amp: 0.0 }; MAX_MODES];
         let n = r.modes.len().min(MAX_MODES);
-        for (k, &(f, t60, amp)) in r.modes.iter().take(n).enumerate() { base[k] = Mode { f, t60, amp }; }
+        for (k, &(f, t60, amp)) in r.modes.iter().take(n).enumerate() { base[k] = Mode { f: f * fs, t60, amp }; }
         let mut p = Placeholder { kind, sr, n, base, zr: [0.0; MAX_MODES], zi: [0.0; MAX_MODES], cr: [0.0; MAX_MODES], ci: [0.0; MAX_MODES],
             noise: 0.0, noise_env: 0.0, noise_k: 0.0, noise_lp: r.noise_lp, lp: 0.0, rng: 0x2545F4914F6CDD1D,
             recipe_noise: r.noise, recipe_noise_t60: r.noise_t60 };

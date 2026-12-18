@@ -4,6 +4,9 @@
 
 use crate::keymap;
 use crate::kind::Kind;
+
+/// What a slot holds: an instrument and its size (index into `Kind::sizes()`), or nothing. Changing it rebuilds.
+pub type SlotConfig = Option<(Kind, u8)>;
 use crate::module::{ChannelState, Module, SlotSettings};
 
 pub const MAX_SLOTS: usize = 12;
@@ -54,14 +57,14 @@ fn pan_gains(p: f64) -> (f64, f64) {
 }
 
 impl Rack {
-    /// `kinds[k]` = the instrument in slot k (None = empty). Allocates.
-    pub fn new(kinds: &[Option<Kind>; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: kinds.iter().map(|k| k.map(|k| Module::new(k, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS) }
+    /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
+    pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS) }
     }
 
-    pub fn kinds(&self) -> [Option<Kind>; MAX_SLOTS] {
+    pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
         let mut out = [None; MAX_SLOTS];
-        for (o, s) in out.iter_mut().zip(&self.slots) { *o = s.as_ref().map(|m| m.kind); }
+        for (o, s) in out.iter_mut().zip(&self.slots) { *o = s.as_ref().map(|m| (m.kind, m.size)); }
         out
     }
 
@@ -137,10 +140,11 @@ impl Rack {
     }
 }
 
-/// The default slots: the ten instruments in order, each on its own MIDI channel (1–10), all on the octave C1–B1.
-pub fn default_kinds() -> [Option<Kind>; MAX_SLOTS] {
+/// The default slots: the ten instruments in order at their usual sizes, each on its own MIDI channel (1–10),
+/// all on the octave C1–B1.
+pub fn default_config() -> [SlotConfig; MAX_SLOTS] {
     let mut k = [None; MAX_SLOTS];
-    for (i, kind) in crate::kind::ALL.iter().enumerate() { k[i] = Some(*kind); }
+    for (i, kind) in crate::kind::ALL.iter().enumerate() { k[i] = Some((*kind, kind.default_size())); }
     k
 }
 
@@ -152,7 +156,7 @@ mod tests {
     const SR: f64 = 48000.0;
 
     fn setup() -> (Rack, RackSettings, [SlotSettings; MAX_SLOTS]) {
-        let rack = Rack::new(&default_kinds(), SR);
+        let rack = Rack::new(&default_config(), SR);
         let mut ss = [SlotSettings::default(); MAX_SLOTS];
         for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; }
         (rack, RackSettings { humanize: 0.0, ..Default::default() }, ss)
@@ -264,6 +268,21 @@ mod tests {
         ss[1].beater = 4;
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Brush");
+    }
+
+    #[test]
+    fn two_cymbals_of_different_sizes() {
+        // Bartok: a large and a small suspended cymbal, on channels 1 and 2
+        let mut cfg = [None; MAX_SLOTS];
+        cfg[0] = Some((Kind::SuspCymbal, 2)); cfg[1] = Some((Kind::SuspCymbal, 0));
+        let mut rack = Rack::new(&cfg, SR);
+        assert_eq!(rack.config()[0], Some((Kind::SuspCymbal, 2)));
+        let rs = RackSettings { humanize: 0.0, ..Default::default() };
+        let mut ss = [SlotSettings::default(); MAX_SLOTS];
+        ss[1].channel = 1;
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 24, vel: 0.8 } });
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!((strokes(&rack, 0), strokes(&rack, 1)), (0, 1));
     }
 
     #[test]

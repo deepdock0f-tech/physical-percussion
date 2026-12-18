@@ -78,6 +78,8 @@ struct Roll { key: u8, art: Art, note_vel: f64 }
 
 pub struct Module {
     pub kind: Kind,
+    /// index into `Kind::sizes()`
+    pub size: u8,
     model: Box<dyn Model>,
     sr: f64,
     roll: Option<Roll>,
@@ -97,8 +99,8 @@ pub struct Module {
 
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
-    pub fn new(kind: Kind, sr: f64) -> Self {
-        Module { kind, model: model::build(kind, sr), sr, roll: None, to_next: 0.0, position: 0.5, last_pos_param: None, beater_sel: 0, last_beater_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+    pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, to_next: 0.0, position: 0.5, last_pos_param: None, beater_sel: 0, last_beater_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
