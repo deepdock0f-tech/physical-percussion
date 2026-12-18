@@ -50,8 +50,12 @@ pub struct Params {
     /// D: the damp (both hands, both heads)
     pub damp_radius: f64,
     pub damp_c: f64,
+    /// D: splitting of each degenerate pair (cos/sin, m >= 1) by non-uniform tension: relative spread, 0 = ideal head
+    pub pair_split: f64,
     /// D: r/a of the usual strike spot (strike position 0.5)
     pub r_usual: f64,
+    /// D (fitted to recordings, docs §7.4): the mass that takes part in the impact / the beater preset's mass
+    pub beater_mass_scale: f64,
     /// level only
     pub out_gain: f64,
     pub berger: bool,
@@ -66,7 +70,7 @@ impl Default for Params {
             listener_theta: 60f64.to_radians(), listener_phi: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 4000.0,
             damp_radius: 0.10, damp_c: 300.0,
-            r_usual: 0.5, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.0, r_usual: 0.5, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -240,6 +244,13 @@ impl GranCassa {
         let r_at = |k: usize| k as f64 / (NR - 1) as f64;
         let add = |gc: &mut GranCassa, m: usize, f: f64, gamma_rad: f64, rb: Vec<f64>, rc: Option<Vec<f64>>, kb: f64, kc: f64, keff: f64| {
             for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
+                // non-uniform tension splits the pair: cos down, sin up, by a fixed pseudo-random amount per mode
+                let f = if m > 0 && p.pair_split > 0.0 {
+                    let mut hsh = (m as u64 * 0x9E3779B97F4A7C15) ^ (f.to_bits().wrapping_mul(0xBF58476D1CE4E5B9));
+                    hsh ^= hsh >> 31; hsh = hsh.wrapping_mul(0x94D049BB133111EB); hsh ^= hsh >> 29;
+                    let u = (hsh >> 11) as f64 / (1u64 << 53) as f64;
+                    f * (1.0 + if is_sin { 0.5 } else { -0.5 } * p.pair_split * (0.5 + u))
+                } else { f };
                 let w = 2.0 * PI * f;
                 if w * gc.dt > 0.95 * PI { continue; }
                 let gamma = gamma_rad + p.gamma_int + p.gamma_int_f * (f / 1000.0).powf(p.gamma_int_exp);
@@ -384,7 +395,8 @@ impl Model for GranCassa {
             // a bundle of thin rods: several small contacts spread over the brush's footprint, landing within ~2 ms (D)
             let twigs = 6;
             let tw = Beater { name: "twig", hardness: 0.9, mass_g: s.beater.mass_g / twigs as f64, radius_mm: 1.5 };
-            let c = Contact::from_beater(&tw);
+            let mut c = Contact::from_beater(&tw);
+            c.mass *= self.p.beater_mass_scale;
             let spread = s.beater.radius_mm * 1e-3 / self.radius;
             for _ in 0..twigs {
                 let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
@@ -393,7 +405,9 @@ impl Model for GranCassa {
                 self.launch(c, rr, tt, v * (0.85 + 0.3 * u3), u4 * 0.002 * self.sr);
             }
         } else {
-            self.launch(Contact::from_beater(&s.beater), r, th, v, 0.0);
+            let mut c = Contact::from_beater(&s.beater);
+            c.mass *= self.p.beater_mass_scale;
+            self.launch(c, r, th, v, 0.0);
         }
     }
 

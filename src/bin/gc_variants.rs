@@ -50,12 +50,14 @@ fn spectrum(x: &[f64], from: usize, n: usize) -> Vec<f64> {
 
 fn variants() -> Vec<(&'static str, &'static str, Params)> {
     let a = Params::default();
+    let fit = Params { gamma_int: 2.0, gamma_int_f: 9.5, gamma_int_exp: 0.68, ..a };
     vec![
-        ("A", "default (level raised only)", a),
-        ("B", "usual spot nearer the centre: r/a 0.3 instead of 0.5", Params { r_usual: 0.3, ..a }),
-        ("C", "head losses x3 (a lossier concert head than timpani Mylar; guess)", Params { gamma_int: 3.0 * a.gamma_int, gamma_int_f: 3.0 * a.gamma_int_f, ..a }),
-        ("D", "B + C together", Params { r_usual: 0.3, gamma_int: 3.0 * a.gamma_int, gamma_int_f: 3.0 * a.gamma_int_f, ..a }),
-        ("E", "head losses x6 (guess)", Params { gamma_int: 6.0 * a.gamma_int, gamma_int_f: 6.0 * a.gamma_int_f, ..a }),
+        ("A", "previous default", a),
+        ("H", "head losses fitted to the CC0 recordings' band decays: 2 + 9.5 (f/1kHz)^0.68 /s", fit),
+        ("M", "impact mass 0.1 x the beater preset (fitted to the recordings' spectral balance)", Params { beater_mass_scale: 0.1, ..a }),
+        ("J", "H + M + degenerate pairs split by ~1.2 % (pairs seen in the recordings)", Params { pair_split: 0.012, beater_mass_scale: 0.1, ..fit }),
+        ("K", "J + usual spot slightly off centre (r/a 0.3)", Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, ..fit }),
+        ("L", "K with losses refitted to the later decay: 0.7 + 8 (f/1kHz)^0.8 /s", Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, gamma_int: 0.7, gamma_int_f: 8.0, gamma_int_exp: 0.8, ..a }),
     ]
 }
 
