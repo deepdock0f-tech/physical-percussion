@@ -51,13 +51,12 @@ fn spectrum(x: &[f64], from: usize, n: usize) -> Vec<f64> {
 fn variants() -> Vec<(&'static str, &'static str, Params)> {
     let a = Params::default();
     let fit = Params { gamma_int: 2.0, gamma_int_f: 9.5, gamma_int_exp: 0.68, ..a };
+    let l = Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, gamma_int: 0.7, gamma_int_f: 8.0, gamma_int_exp: 0.8, ..a };
+    let hands = Params { hand_dth: 0.35, strike_jitter: 0.02, ..l };
     vec![
-        ("A", "previous default", a),
-        ("H", "head losses fitted to the CC0 recordings' band decays: 2 + 9.5 (f/1kHz)^0.68 /s", fit),
-        ("M", "impact mass 0.1 x the beater preset (fitted to the recordings' spectral balance)", Params { beater_mass_scale: 0.1, ..a }),
-        ("J", "H + M + degenerate pairs split by ~1.2 % (pairs seen in the recordings)", Params { pair_split: 0.012, beater_mass_scale: 0.1, ..fit }),
-        ("K", "J + usual spot slightly off centre (r/a 0.3)", Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, ..fit }),
-        ("L", "K with losses refitted to the later decay: 0.7 + 8 (f/1kHz)^0.8 /s", Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, gamma_int: 0.7, gamma_int_f: 8.0, gamma_int_exp: 0.8, ..a }),
+        ("L", "previous best: losses fitted to recordings, impact mass 0.1, split pairs, usual spot r/a 0.3", l),
+        ("P", "L + impact mass 0.25 (lower, softer attack) + two mallets 0.7 rad apart with a scattered strike point", Params { beater_mass_scale: 0.25, ..hands }),
+        ("Q", "as P with impact mass 0.4", Params { beater_mass_scale: 0.4, ..hands }),
     ]
 }
 
@@ -95,9 +94,13 @@ fn main() {
         }
         let mut gc = GranCassa::with_params(1, SR, p);
         let mut x = vec![];
-        for k in 0..42 {
-            gc.strike(Stroke { art: Art::Hit, vel: (50.0 + 40.0 * k as f64 / 42.0) / 127.0, in_roll: false, position: 0.8, beater: b[0] });
-            x.extend((0..(SR / 14.0) as usize).map(|_| gc.tick()));
+        let mut rng = 0x1234_5678_9ABC_DEF1u64;
+        let mut rnd = || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5 };
+        // a soft roll that swells: ~20 strokes/s, timing ±8 %, velocity ±10 % (what the slot's humanize does, a bit more), near the rim
+        for k in 0..80 {
+            let base = 35.0 + 35.0 * (k as f64 / 80.0);
+            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.2 * rnd())) / 127.0, in_roll: true, position: 0.8, beater: b[0] });
+            x.extend((0..((SR / 20.0) * (1.0 + 0.16 * rnd())) as usize).map(|_| gc.tick()));
         }
         x.extend((0..(2.0 * SR) as usize).map(|_| gc.tick()));
         write_wav(&format!("{dir}/{name}_roll.wav"), &x);

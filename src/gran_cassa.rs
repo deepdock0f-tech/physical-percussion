@@ -54,6 +54,10 @@ pub struct Params {
     pub pair_split: f64,
     /// D: r/a of the usual strike spot (strike position 0.5)
     pub r_usual: f64,
+    /// D: the two hands strike at θ = ±hand_dth (rolls alternate them)
+    pub hand_dth: f64,
+    /// D: stroke-to-stroke scatter of the strike point (± r/a, ± 2.5× this in θ)
+    pub strike_jitter: f64,
     /// D (fitted to recordings, docs §7.4): the mass that takes part in the impact / the beater preset's mass
     pub beater_mass_scale: f64,
     /// level only
@@ -70,7 +74,7 @@ impl Default for Params {
             listener_theta: 60f64.to_radians(), listener_phi: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.06, mute_rho: 1.0, mute_c: 4000.0,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.0, r_usual: 0.5, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.0, r_usual: 0.5, hand_dth: 0.12, strike_jitter: 0.0, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -388,8 +392,9 @@ impl Model for GranCassa {
         let mute = s.art == Art::Muted;
         if mute != self.mute || self.damped { self.mute = mute; self.damped = false; self.update_coeffs(true); }
         self.hand = !self.hand;
-        let r = position_to_r(s.position, self.p.r_usual);
-        let th = if self.hand { 0.12 } else { -0.12 };
+        let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
+        let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
+        let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
         let v = vel_to_speed(s.vel);
         if s.beater.name == "Rute" {
             // a bundle of thin rods: several small contacts spread over the brush's footprint, landing within ~2 ms (D)
