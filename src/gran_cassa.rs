@@ -19,7 +19,7 @@ use crate::model::{Model, Stroke};
 use std::f64::consts::PI;
 
 const NR: usize = 256;
-pub const MAX_MALLETS: usize = 12;
+pub const MAX_MALLETS: usize = 24;
 /// bending modes per Rute twig
 const TW_MODES: usize = 20;
 /// in-plane bending modes of the hoop (n = 2 ..= HOOP_MODES + 1)
@@ -65,6 +65,12 @@ pub struct Params {
     /// Rute: below the twig's coincidence frequency its bending modes radiate poorly (acoustic short circuit between
     /// neighbouring antinodes); radiation efficiency σ ≈ (f/fc)^exp up to fc (Wallace 1972, baffled beam), D
     pub twig_sigma_exp: f64,
+    /// Rute: later light impacts of single twigs (twigs that land late, bounce, or slap each other): number,
+    /// mean time after the stroke (s, exponential), and speed relative to the stroke (D, fitted to the owner's
+    /// recording: a train of separate clicks over ~70 ms, −12..−25 dB under the first)
+    pub twig_bounces: usize,
+    pub twig_bounce_s: f64,
+    pub twig_bounce_v: f64,
     /// Rute: number of separate contacts (groups of twigs)
     pub twigs: usize,
     /// F/F# (rim): fraction of the force on the hoop that reaches the head at its edge (D)
@@ -74,6 +80,9 @@ pub struct Params {
     /// F/F#: the wooden hoop's in-plane bending modes (ring, n = 2..): radiated gain (D) and loss factor
     pub hoop_gain: f64,
     pub hoop_eta: f64,
+    /// hoop's radial thickness (m, D) and the power of ω in its radiated pressure (3 = like the twigs)
+    pub hoop_h: f64,
+    pub hoop_rad_exp: f64,
     /// Muffle (a cloth or felt pad left on the batter head, per-slot switch): disc at r/a, θ = π, radius (m),
     /// mass per area, damping per area; and the same on the carry head as a fraction (0 = batter only)
     pub muffle: bool,
@@ -120,7 +129,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.006, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0e-7, hoop_eta: 0.01,
+            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 5.0, hoop_eta: 0.01, hoop_h: 0.019, hoop_rad_exp: 1.0, twig_bounces: 18, twig_bounce_s: 0.05, twig_bounce_v: 0.3,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -524,7 +533,7 @@ impl GranCassa {
     /// (D: dimensions of a typical wooden bass-drum hoop). In-plane bending of a thin ring (Rayleigh):
     /// ω_n = n(n²−1)/√(n²+1) · √(EI/(ρA)) / R², modal mass ρA·πR (cos nθ). Radiated ∝ ω · acceleration, as the twigs.
     fn build_hoop(&mut self) {
-        let (e, rho, h, b): (f64, f64, f64, f64) = (12.0e9, 700.0, 0.025, 0.05);
+        let (e, rho, h, b): (f64, f64, f64, f64) = (12.0e9, 700.0, self.p.hoop_h, 0.05);
         let rr = self.radius + 0.02;
         let c = (e * h * h / (12.0 * rho)).sqrt() / (rr * rr);
         let mass = rho * h * b * PI * rr;
@@ -539,7 +548,7 @@ impl GranCassa {
             self.hp_a1[k] = 2.0 * r * (wd * self.dt).cos();
             self.hp_a2[k] = r * r;
             self.hp_b[k] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
-            self.hp_g[k] = w * w * w;
+            self.hp_g[k] = w.powf(self.p.hoop_rad_exp);
         }
     }
 
@@ -612,6 +621,19 @@ impl Model for GranCassa {
                 let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
                 let tt = th + spread * (u2 - 0.5) / rr.max(0.1);
                 let (vv, dl) = (v * (0.85 + 0.3 * u3), u4 * self.p.twig_spread_s * self.sr);
+                let slot = if rim {
+                    let ct = Contact { mass: self.p.rim_tip_mass, ..c };
+                    self.launch_rim(ct, tt, vv, dl)
+                } else { self.launch(c, rr, tt, vv, dl) };
+                self.mallets[slot].twig = true;
+                self.set_twig(slot);
+            }
+            for _ in 0..self.p.twig_bounces.min(MAX_MALLETS - twigs) {
+                let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
+                let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
+                let tt = th + spread * (u2 - 0.5) / rr.max(0.1);
+                let vv = v * self.p.twig_bounce_v * (0.3 + 1.4 * u3);
+                let dl = (-(1.0 - u4).max(1e-6).ln() * self.p.twig_bounce_s).min(0.1) * self.sr;
                 let slot = if rim {
                     let ct = Contact { mass: self.p.rim_tip_mass, ..c };
                     self.launch_rim(ct, tt, vv, dl)
