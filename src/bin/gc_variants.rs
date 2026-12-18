@@ -3,6 +3,7 @@
 //! Each variant changes ONE mechanism against A (the default). Prints, per variant, how much of the ringing
 //! (0.3–2.0 s, 20–400 Hz) sits on the batter's (m,1) series — the near-harmonic series that gives a timpani-like pitch.
 
+use percussion_core::early::{self, Early};
 use percussion_core::gran_cassa::{GranCassa, Params};
 use percussion_core::gran_cassa_table as tab;
 use percussion_core::keymap::Art;
@@ -49,18 +50,35 @@ fn spectrum(x: &[f64], from: usize, n: usize) -> Vec<f64> {
 }
 
 fn variants() -> Vec<(&'static str, &'static str, Params)> {
-    let a = Params::default();
-    let l = Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, gamma_int: 0.7, gamma_int_f: 8.0, gamma_int_exp: 0.8, ..a };
-    // fitted at 32" to the owner's reference recordings (hard.wav, roll.wav; analysis only, docs §7.5): the full beater
-    // mass, two hands with a scattered strike point, a listener 1 m away at 30 deg, losses as L with gamma_int_f 6
-    let n = Params { beater_mass_scale: 1.0, hand_dth: 0.35, strike_jitter: 0.02, listener_theta: 30f64.to_radians(), listener_r: 1.0, gamma_int_f: 6.0, ..l };
-    // N + mode mixing by non-uniform tension (2 %, normalised, |c| <= 0.4) (docs §7.7)
-    let n4 = Params { mix: 0.02, mix_cap: 0.4, ..n };
-    vec![
-        ("L", "previous best (owner: so-so): losses fitted to VSCO, impact mass 0.1, split pairs, usual spot r/a 0.3", l),
-        ("N", "fitted to the owner's 32\" reference: L + full impact mass + two hands + listener 1 m at 30 deg + gamma_int_f 6", n),
-        ("N4", "N + normalised mode mixing (mix 0.02, cap 0.4); hard felt hardness 0.45", n4),
-    ]
+    // N4 is the default since the owner's choice (2026-12-18). Earlier candidates (L, N, N2, N3) are in git history
+    // and docs/GRAN_CASSA.md §7.4–7.8.
+    vec![("N4", "the default (fitted at 32\" to the owner's reference recordings)", Params::default())]
+}
+
+/// The rack's early reflections (slot 0, centre), as the plugin plays them by default: stereo.
+fn with_early(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let mut e = Early::new(1, SR);
+    let (d, r) = early::mix_gains(0.0, e.taps_energy(0));
+    let (mut l, mut rr) = (Vec::with_capacity(x.len()), Vec::with_capacity(x.len()));
+    for &v in x {
+        let (el, er) = e.tick(0, v, 0.0);
+        e.advance();
+        l.push(d * v + r * el); rr.push(d * v + r * er);
+    }
+    (l, rr)
+}
+
+fn write_wav2(path: &str, l: &[f64], r: &[f64]) {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let n = l.len() as u32;
+    let mut h = Vec::new();
+    h.extend_from_slice(b"RIFF"); h.extend_from_slice(&(36 + n * 8).to_le_bytes()); h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes()); h.extend_from_slice(&3u16.to_le_bytes()); h.extend_from_slice(&2u16.to_le_bytes());
+    h.extend_from_slice(&(SR as u32).to_le_bytes()); h.extend_from_slice(&(SR as u32 * 8).to_le_bytes());
+    h.extend_from_slice(&8u16.to_le_bytes()); h.extend_from_slice(&32u16.to_le_bytes());
+    h.extend_from_slice(b"data"); h.extend_from_slice(&(n * 8).to_le_bytes());
+    f.write_all(&h).unwrap();
+    for (a, b) in l.iter().zip(r) { f.write_all(&(*a as f32).to_le_bytes()).unwrap(); f.write_all(&(*b as f32).to_le_bytes()).unwrap(); }
 }
 
 fn main() {
@@ -96,6 +114,8 @@ fn main() {
             println!("  {bn:12} peak {:6.1} dBFS, rms 0-250 ms {:6.1}; ringing 0.3-2 s: (m,1) series {:5.1} %, low m=0 {:5.1} %",
                 20.0 * pk.log10(), 20.0 * rms.log10(), 100.0 * ser / tot, 100.0 * m0 / tot);
             write_wav(&format!("{dir}/{name}_{sname}in_{bn}.wav"), &x);
+            let (l, r) = with_early(&x);
+            write_wav2(&format!("{dir}/{name}er_{sname}in_{bn}.wav"), &l, &r);
         }
         let mut gc = GranCassa::with_params(size, SR, p);
         let mut x = vec![];
@@ -111,6 +131,8 @@ fn main() {
         }
         x.extend((0..(2.0 * SR) as usize).map(|_| gc.tick()));
         write_wav(&format!("{dir}/{name}_{sname}in_roll.wav"), &x);
+        let (l, r) = with_early(&x);
+        write_wav2(&format!("{dir}/{name}er_{sname}in_roll.wav"), &l, &r);
     }
     }
 }

@@ -8,6 +8,7 @@ use crate::kind::Kind;
 /// What a slot holds: an instrument and its size (index into `Kind::sizes()`), or nothing. Changing it rebuilds.
 pub type SlotConfig = Option<(Kind, u8)>;
 use crate::module::{ChannelState, Module, SlotSettings};
+use crate::early::{self, Early};
 
 pub const MAX_SLOTS: usize = 12;
 const MAX_EVENTS: usize = 2048;
@@ -39,15 +40,19 @@ pub struct RackSettings {
     pub humanize: f64,
     /// linear
     pub out_gain: f64,
+    /// early reflections (docs/SPEC.md §4e): on/off and their level in dB against the fitted room (0 dB)
+    pub early_on: bool,
+    pub early_db: f64,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, early_on: true, early_db: 0.0 } }
 }
 
 pub struct Rack {
     pub slots: Vec<Option<Module>>,
     chans: [ChannelState; 16],
     events: Vec<Event>,
+    early: Early,
 }
 
 /// Constant-power pan, 1 at the centre on both sides.
@@ -59,7 +64,7 @@ fn pan_gains(p: f64) -> (f64, f64) {
 impl Rack {
     /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
     pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS) }
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr) }
     }
 
     pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
@@ -75,6 +80,7 @@ impl Rack {
     pub fn reset(&mut self) {
         self.events.clear();
         for m in self.slots.iter_mut().flatten() { m.reset(); }
+        self.early.reset();
     }
 
     fn handle(&mut self, e: Event, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS]) {
@@ -121,7 +127,14 @@ impl Rack {
         let mut ev = std::mem::take(&mut self.events);
         ev.sort_unstable_by_key(|e| (e.t, e.prio()));
         let mut gains = [(0.0, 0.0); MAX_SLOTS];
-        for (g, s) in gains.iter_mut().zip(ss) { let (l, r) = pan_gains(s.pan); *g = (l * s.gain * rs.out_gain, r * s.gain * rs.out_gain); }
+        let mut refl = [0.0; MAX_SLOTS];
+        for (j, s) in ss.iter().enumerate() {
+            let (d, r) = if rs.early_on { early::mix_gains(rs.early_db, self.early.taps_energy(j)) } else { (1.0, 0.0) };
+            let (l, rr) = pan_gains(s.pan);
+            let g = s.gain * rs.out_gain;
+            gains[j] = (l * g * d, rr * g * d);
+            refl[j] = g * r;
+        }
         let mut k = 0;
         for i in 0..out_l.len() {
             while k < ev.len() && ev[k].t as usize <= i { let e = ev[k]; self.handle(e, rs, ss); k += 1; }
@@ -131,7 +144,12 @@ impl Rack {
                 let s = &ss[j];
                 let y = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
                 l += y * gains[j].0; r += y * gains[j].1;
+                if rs.early_on {
+                    let (el, er) = self.early.tick(j, y, s.pan);
+                    l += el * refl[j]; r += er * refl[j];
+                }
             }
+            self.early.advance();
             out_l[i] = l as f32; out_r[i] = r as f32;
         }
         while k < ev.len() { let e = ev[k]; self.handle(e, rs, ss); k += 1; } // events past the block end

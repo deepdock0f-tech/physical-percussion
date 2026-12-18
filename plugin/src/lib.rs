@@ -196,6 +196,11 @@ pub struct PercussionParams {
     pub humanize: FloatParam,
     #[id = "gain"]
     pub gain: FloatParam,
+    /// early reflections (3–30 ms) per slot; no late reverb (docs/SPEC.md §4e)
+    #[id = "er_on"]
+    pub early_on: BoolParam,
+    #[id = "er_lvl"]
+    pub early_level: FloatParam,
 }
 
 impl Default for PercussionParams {
@@ -209,6 +214,8 @@ impl Default for PercussionParams {
             cc_beater: cc_param("CC beater", 21),
             humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            early_on: BoolParam::new("Early reflections", true),
+            early_level: FloatParam::new("Early reflections level", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
         }
     }
 }
@@ -308,6 +315,8 @@ impl Plugin for PhysPercussion {
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
+            early_on: p.early_on.value(),
+            early_db: p.early_level.value() as f64,
         };
         let ss: [SlotSettings; MAX_SLOTS] = std::array::from_fn(|k| p.slots[k].settings());
 
@@ -356,7 +365,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 14 + 6);
+        assert_eq!(ids.len(), MAX_SLOTS * 14 + 8);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

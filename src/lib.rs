@@ -6,9 +6,10 @@
 //!   models exist
 //! - `gran_cassa` (+ `gran_cassa_table`, `bessel`): the Gran Cassa's physical model (docs/GRAN_CASSA.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
-//! - `rack`: all slots, MIDI routing by channel and base note, stereo mix
+//! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
 pub mod bessel;
+pub mod early;
 pub mod gran_cassa;
 pub mod gran_cassa_table;
 pub mod keymap;

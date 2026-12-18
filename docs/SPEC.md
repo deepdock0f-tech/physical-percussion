@@ -140,9 +140,16 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 
 **ポリフォニック・アフタータッチ**は使わない（DAW や鍵盤の対応がまちまちなため。2026-12-18 の相談で決定）。後で「使える人向けのおまけ」として足す余地は残す。
 
+## 4e. 初期反射（決定、2026-12-18）
+
+- 部屋の響きのうち、初めの **3〜30 ms の初期反射だけ**をプラグインに入れる。長い残響は入れず、DAW のリバーブに任せる（持ち主決定）。
+- スロットごとに反射の時刻と左右が違う（部屋の中の置き場所が違う）。反射はスロットのパンの側に少し寄る。
+- 全体のパラメータ: **Early reflections**（オン/オフ、既定オン）と **Early reflections level**（−24〜+12 dB、既定 0 dB）。量を変えても、一打のエネルギーは変わらない（直接音と反射の比だけが変わる）。
+- 理由: 参照録音の立ち上がり（約 8 ms かけて立ち上がる）と「撥が硬く聞こえない」ことは、初期反射で説明できた（docs/GRAN_CASSA.md §7.9）。
+
 ## 5. パラメータ
 
-全体: CC roll dynamics（11）、CC roll speed（19）、CC strike position（20）、CC beater（21）、Humanize、Output。
+全体: CC roll dynamics（11）、CC roll speed（19）、CC strike position（20）、CC beater（21）、Humanize、Early reflections（オン/オフ）、Early reflections level（dB）、Output。
 
 スロットごと（スロット 1〜12）:
 
