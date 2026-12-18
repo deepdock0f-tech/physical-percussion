@@ -50,31 +50,29 @@ fn spectrum(x: &[f64], from: usize, n: usize) -> Vec<f64> {
 
 fn variants() -> Vec<(&'static str, &'static str, Params)> {
     let a = Params::default();
-    let fit = Params { gamma_int: 2.0, gamma_int_f: 9.5, gamma_int_exp: 0.68, ..a };
     let l = Params { pair_split: 0.012, beater_mass_scale: 0.1, r_usual: 0.3, gamma_int: 0.7, gamma_int_f: 8.0, gamma_int_exp: 0.8, ..a };
-    let hands = Params { hand_dth: 0.35, strike_jitter: 0.02, ..l };
-    // fitted to the owner's reference recording (hard.wav, analysis only): ringing led by the 31 Hz translation mode,
-    // which needs a strike near the centre, a heavier impact and a listener nearer the axis and at a finite distance
-    let r = Params { r_usual: 0.15, beater_mass_scale: 0.5, listener_theta: 30f64.to_radians(), listener_r: 1.0, ..hands };
+    // fitted at 32" to the owner's reference recordings (hard.wav, roll.wav; analysis only, docs §7.5): the full beater
+    // mass, two hands with a scattered strike point, a listener 1 m away at 30 deg, losses as L with gamma_int_f 6
+    let n = Params { beater_mass_scale: 1.0, hand_dth: 0.35, strike_jitter: 0.02, listener_theta: 30f64.to_radians(), listener_r: 1.0, gamma_int_f: 6.0, ..l };
     vec![
-        ("L", "previous best: losses fitted to recordings, impact mass 0.1, split pairs, usual spot r/a 0.3", l),
-        ("R", "L + two hands + usual spot r/a 0.15 + impact mass 0.5 + listener 1 m away at 30 deg (near field of the two heads)", r),
-        ("S", "as R with the listener on the axis (0 deg)", Params { listener_theta: 0.0, ..r }),
+        ("L", "previous best (owner: so-so): losses fitted to VSCO, impact mass 0.1, split pairs, usual spot r/a 0.3", l),
+        ("N", "fitted to the owner's 32\" reference: L + full impact mass + two hands + listener 1 m at 30 deg + gamma_int_f 6", n),
     ]
 }
-
 
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or("out/ab".into());
     std::fs::create_dir_all(&dir).unwrap();
     let b = Kind::GranCassa.beaters();
-    // the batter's (m,1) modes of the 36" drum (m = 1..6), from the table
-    let series: Vec<f64> = (1..=6u8).filter_map(|m| tab::SIZES[1].modes.iter().find(|md| md.m == m && md.share_b > 0.5).map(|md| md.f)).collect();
-    println!("batter (m,1) series, 36\": {}", series.iter().map(|f| format!("{f:.1}")).collect::<Vec<_>>().join(", "));
+    for size in [0u8, 2] {
+    let sname = Kind::GranCassa.size(size).name.trim_end_matches('"');
+    // the batter's (m,1) modes (m = 1..6), from the table
+    let series: Vec<f64> = (1..=6u8).filter_map(|m| tab::SIZES[size as usize].modes.iter().find(|md| md.m == m && md.share_b > 0.5).map(|md| md.f)).collect();
+    println!("\n==== {sname}\": batter (m,1) series {}", series.iter().map(|f| format!("{f:.1}")).collect::<Vec<_>>().join(", "));
     for (name, what, p) in variants() {
         println!("\n{name}: {what}");
-        for (bn, bi, vel) in [("felt_mf", 0usize, 70.0), ("felt_f", 0, 90.0), ("hardfelt_ff", 1, 110.0)] {
-            let mut gc = GranCassa::with_params(1, SR, p);
+        for (bn, bi, vel) in [("felt_mf", 0usize, 70.0), ("hardfelt_f", 1, 90.0), ("hardfelt_ff", 1, 110.0)] {
+            let mut gc = GranCassa::with_params(size, SR, p);
             gc.strike(Stroke { art: Art::Hit, vel: vel / 127.0, in_roll: false, position: 0.5, beater: b[bi] });
             let x: Vec<f64> = (0..(4.0 * SR) as usize).map(|_| gc.tick()).collect();
             let n = 1 << 16;
@@ -94,21 +92,22 @@ fn main() {
             print!("  contact {:4.1} ms, centroid 0-85 ms {:4.0} Hz;", gc.max_contact_samples as f64 / SR * 1000.0, cen);
             println!("  {bn:12} peak {:6.1} dBFS, rms 0-250 ms {:6.1}; ringing 0.3-2 s: (m,1) series {:5.1} %, low m=0 {:5.1} %",
                 20.0 * pk.log10(), 20.0 * rms.log10(), 100.0 * ser / tot, 100.0 * m0 / tot);
-            write_wav(&format!("{dir}/{name}_{bn}.wav"), &x);
+            write_wav(&format!("{dir}/{name}_{sname}in_{bn}.wav"), &x);
         }
-        let mut gc = GranCassa::with_params(1, SR, p);
+        let mut gc = GranCassa::with_params(size, SR, p);
         let mut x = vec![];
         let mut rng = 0x1234_5678_9ABC_DEF1u64;
         let mut rnd = || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5 };
         // a roll that swells and fades, as in the owner's reference roll (roll.wav, analysis only): ~25 strokes/s,
-        // timing ±15 %, velocity ±25 %, at the usual spot
+        // timing ±15 %, velocity ±25 %, hard felt, at the usual spot
         for k in 0..100 {
             let u = k as f64 / 100.0;
-            let base = 30.0 + 50.0 * (std::f64::consts::PI * u).sin().powf(0.7);
-            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.5 * rnd())).clamp(5.0, 127.0) / 127.0, in_roll: true, position: 0.5, beater: b[0] });
+            let base = 70.0 * (0.4 + 0.6 * (std::f64::consts::PI * u).sin().powf(0.7));
+            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.5 * rnd())).clamp(5.0, 127.0) / 127.0, in_roll: true, position: 0.5, beater: b[1] });
             x.extend((0..((SR / 25.0) * (1.0 + 0.3 * rnd())) as usize).map(|_| gc.tick()));
         }
         x.extend((0..(2.0 * SR) as usize).map(|_| gc.tick()));
-        write_wav(&format!("{dir}/{name}_roll.wav"), &x);
+        write_wav(&format!("{dir}/{name}_{sname}in_roll.wav"), &x);
+    }
     }
 }
