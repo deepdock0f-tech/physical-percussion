@@ -74,7 +74,8 @@ impl Kind {
             Kind::Piatti => ["Soft clash", "Sizzle (zischend)", "Stick on plate", ""],
             Kind::Tamtam => ["Scrape", "", "", ""],
             Kind::Slapstick => ["Soft", "", "", ""],
-            Kind::Woodblocks => ["Block 2", "Block 3", "Block 4", ""],
+            // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
+            Kind::Woodblocks => ["Low block", "", "", ""],
             Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", ""],
         }
     }
@@ -120,13 +121,13 @@ impl Kind {
             Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
             Kind::Tamtam => &[s!("28\"", 71.0, 1.0), s!("32\"", 81.0, 1.0), s!("38\"", 96.5, 1.0)],
             Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
-            Kind::Woodblocks => &[s!("Set of 4", 0.0, 1.0)],
+            Kind::Woodblocks => &[s!("Small pair", 15.0, 1.0), s!("Medium pair", 18.0, 1.0), s!("Large pair", 21.0, 1.0)],
             Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
         }
     }
     /// The usual size (the default, and the size the placeholder's numbers are for).
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa | Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam => 1, Kind::Tomtom => 2, _ => 0 }
+        match self { Kind::GranCassa | Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 2, _ => 0 }
     }
     /// The size at `index` (an index past the list = the last size).
     pub fn size(self, index: u8) -> Size { let l = self.sizes(); l[(index as usize).min(l.len() - 1)] }
