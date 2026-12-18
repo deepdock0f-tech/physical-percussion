@@ -94,7 +94,7 @@ fn main() {
         println!("\n{name}: {what}");
         for (bn, bi, vel, art) in [("felt_mf", 0usize, 70.0, Art::Hit), ("hardfelt_f", 1, 90.0, Art::Hit), ("hardfelt_ff", 1, 110.0, Art::Hit),
                                    ("muted_felt_mf", 0, 70.0, Art::Muted), ("muted_felt_f", 0, 95.0, Art::Muted), ("muted_felt_ff", 0, 115.0, Art::Muted),
-                                   ("rute_mf", 3, 70.0, Art::Hit), ("rute_f", 3, 100.0, Art::Hit)] {
+                                   ("rute_mf", 3, 70.0, Art::Hit), ("rute_f", 3, 100.0, Art::Hit), ("rute_rim_f", 3, 100.0, Art::Extra(0)), ("wood_rim_f", 2, 100.0, Art::Extra(0))] {
             let mut gc = GranCassa::with_params(size, SR, p);
             gc.strike(Stroke { art, vel: vel / 127.0, in_roll: false, position: 0.5, beater: b[bi] });
             let x: Vec<f64> = (0..(4.0 * SR) as usize).map(|_| gc.tick()).collect();

@@ -20,6 +20,10 @@ use std::f64::consts::PI;
 
 const NR: usize = 256;
 pub const MAX_MALLETS: usize = 12;
+/// bending modes per Rute twig
+const TW_MODES: usize = 20;
+/// in-plane bending modes of the hoop (n = 2 ..= HOOP_MODES + 1)
+const HOOP_MODES: usize = 14;
 const RHO_AIR: f64 = 1.2;
 const C_AIR: f64 = 343.0;
 const DELAY_LEN: usize = 128;
@@ -52,6 +56,24 @@ pub struct Params {
     pub mute_c: f64,
     /// D: stiffness per area of the hand (the hand holds the head back: raises the modes it touches)
     pub mute_k: f64,
+    /// Rute: radiated sound of the twigs' own bending vibration (class D gain; the modes are from beam theory)
+    pub twig_gain: f64,
+    /// Rute: loss factor of the twigs (birch)
+    pub twig_eta: f64,
+    /// Rute: time over which the twigs land (s)
+    pub twig_spread_s: f64,
+    /// Rute: below the twig's coincidence frequency its bending modes radiate poorly (acoustic short circuit between
+    /// neighbouring antinodes); radiation efficiency σ ≈ (f/fc)^exp up to fc (Wallace 1972, baffled beam), D
+    pub twig_sigma_exp: f64,
+    /// Rute: number of separate contacts (groups of twigs)
+    pub twigs: usize,
+    /// F/F# (rim): fraction of the force on the hoop that reaches the head at its edge (D)
+    pub rim_couple: f64,
+    /// F/F# with the Rute: effective mass of a twig's tip on the hoop (kg; ≈ 0.24 × 1.1 g twig)
+    pub rim_tip_mass: f64,
+    /// F/F#: the wooden hoop's in-plane bending modes (ring, n = 2..): radiated gain (D) and loss factor
+    pub hoop_gain: f64,
+    pub hoop_eta: f64,
     /// D: the same patch on the carry head (the knee or the other hand), as a fraction of the batter's
     pub mute_carry: f64,
     /// D: the damp (both hands, both heads)
@@ -90,6 +112,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.4, mute_dth: 0.5, mute_radius: 0.07, mute_rho: 1.0, mute_c: 900.0, mute_k: 3.0e5, mute_carry: 0.6,
+            twig_gain: 6.0e-11, twig_eta: 0.005, twig_spread_s: 0.006, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, rim_tip_mass: 3.0e-5, hoop_gain: 5.0e-7, hoop_eta: 0.01,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -147,6 +170,12 @@ struct Mallet {
     age: u32,
     land_at: u32,
     free_for: u32,
+    /// a Rute twig: its bending modes ring (bank of this slot)
+    twig: bool,
+    /// on the rim (a rigid hoop): the contact does not see the head
+    rigid: bool,
+    /// angle of the stroke (for the hoop's modes)
+    th: f64,
 }
 
 pub struct GranCassa {
@@ -197,6 +226,11 @@ pub struct GranCassa {
     quiet_count: u32,
     pub last_force: f64,
     pub max_contact_samples: u32,
+    // Rute twigs' bending modes, MAX_MALLETS × TW_MODES (one bank per mallet slot)
+    tw_a1: Vec<f64>, tw_a2: Vec<f64>, tw_b: Vec<f64>, tw_q: Vec<f64>, tw_q1: Vec<f64>, tw_g: Vec<f64>,
+    tw_on: bool,
+    hp_a1: [f64; HOOP_MODES], hp_a2: [f64; HOOP_MODES], hp_b: [f64; HOOP_MODES], hp_q: [f64; HOOP_MODES], hp_q1: [f64; HOOP_MODES], hp_g: [f64; HOOP_MODES], hp_n: [f64; HOOP_MODES],
+    hp_on: bool,
     contact_samples: u32,
 }
 
@@ -270,6 +304,8 @@ impl GranCassa {
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
             rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_g: vec![], tw_on: false,
+            hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false,
         };
         let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
         let r_at = |k: usize| k as f64 / (NR - 1) as f64;
@@ -344,7 +380,10 @@ impl GranCassa {
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
         gc.bkb = vec![0.0; n]; gc.bkc = vec![0.0; n];
         let c0 = Contact::from_beater(&crate::kind::Kind::GranCassa.beaters()[0]);
-        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0 }).collect();
+        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0 }).collect();
+        gc.build_hoop();
+        gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
+        gc.tw_q = gc.tw_a1.clone(); gc.tw_q1 = gc.tw_a1.clone(); gc.tw_g = gc.tw_a1.clone();
         gc.update_coeffs(false);
         gc
     }
@@ -442,7 +481,71 @@ impl GranCassa {
         }
     }
 
-    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64, delay: f64) {
+    /// A Rute twig in mallet slot `slot`: a birch rod clamped in the bundle, struck at its free end (cantilever).
+    /// f_n = (β_n L)² / (2π L²) · (d/4) · √(E/ρ), E 13 GPa, ρ 650 kg/m³ (birch, Wood Handbook), length 0.28–0.40 m,
+    /// diameter 2–3 mm (D). Tip force F excites each mode by φ_n(L)·F/m with φ_n(L) = 2 (mass-normalised shapes).
+    /// Radiation of a thin rod (ka ≪ 1, dipole): pressure ∝ ω · acceleration.
+    fn set_twig(&mut self, slot: usize) {
+        self.tw_on = true;
+        let (u1, u2) = (self.rand(), self.rand());
+        let (l, d) = (0.28 + 0.12 * u1, 0.002 + 0.001 * u2);
+        let c = (d / 4.0) * (13.0e9f64 / 650.0).sqrt();
+        let mass = 650.0 * PI * d * d / 4.0 * l;
+        for k in 0..TW_MODES {
+            let bl = match k { 0 => 1.8751, 1 => 4.6941, 2 => 7.8548, 3 => 10.9955, _ => (2 * k + 1) as f64 * PI / 2.0 };
+            let w = bl * bl / (l * l) * c;
+            let i = slot * TW_MODES + k;
+            self.tw_q[i] = 0.0; self.tw_q1[i] = 0.0;
+            if w > 2.0 * PI * 12000.0 || w * self.dt > 0.9 * PI { self.tw_a1[i] = 0.0; self.tw_a2[i] = 0.0; self.tw_b[i] = 0.0; self.tw_g[i] = 0.0; continue; }
+            let g = 0.5 * self.p.twig_eta * w;
+            let r = (-g * self.dt).exp();
+            let wd = (w * w - g * g).max(1e-6).sqrt();
+            self.tw_a1[i] = 2.0 * r * (wd * self.dt).cos();
+            self.tw_a2[i] = r * r;
+            self.tw_b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
+            let fc_w = C_AIR * C_AIR / c; // coincidence (rad/s): bending wave speed √(ω c) = c_air
+            self.tw_g[i] = w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.twig_sigma_exp);
+        }
+    }
+
+    /// The batter hoop: a wooden ring of radius a + 2 cm, section 25 mm (radial) × 50 mm, maple E 12 GPa, ρ 700 kg/m³
+    /// (D: dimensions of a typical wooden bass-drum hoop). In-plane bending of a thin ring (Rayleigh):
+    /// ω_n = n(n²−1)/√(n²+1) · √(EI/(ρA)) / R², modal mass ρA·πR (cos nθ). Radiated ∝ ω · acceleration, as the twigs.
+    fn build_hoop(&mut self) {
+        let (e, rho, h, b): (f64, f64, f64, f64) = (12.0e9, 700.0, 0.025, 0.05);
+        let rr = self.radius + 0.02;
+        let c = (e * h * h / (12.0 * rho)).sqrt() / (rr * rr);
+        let mass = rho * h * b * PI * rr;
+        for k in 0..HOOP_MODES {
+            let n = (k + 2) as f64;
+            let w = n * (n * n - 1.0) / (n * n + 1.0).sqrt() * c;
+            self.hp_n[k] = n;
+            if w * self.dt > 0.9 * PI { continue; }
+            let g = 0.5 * self.p.hoop_eta * w;
+            let r = (-g * self.dt).exp();
+            let wd = (w * w - g * g).max(1e-6).sqrt();
+            self.hp_a1[k] = 2.0 * r * (wd * self.dt).cos();
+            self.hp_a2[k] = r * r;
+            self.hp_b[k] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
+            self.hp_g[k] = w * w * w;
+        }
+    }
+
+    /// A stroke on the hoop: rigid contact; `rim_couple` of the force reaches the head at its edge.
+    fn launch_rim(&mut self, c: Contact, th: f64, v: f64, delay: f64) -> usize {
+        let slot = self.launch(c, 0.97, th, v, delay);
+        let k = self.p.rim_couple;
+        // on the hard hoop the contact is short and set by the twig's tip alone: about a quarter of a twig's mass
+        // (first cantilever mode's effective tip mass 0.24 m); the twig's modes are driven by that force (not coupled back)
+        let m = &mut self.mallets[slot];
+        for w in m.w.iter_mut() { *w *= k; }
+        m.rigid = true;
+        self.hp_on = true;
+        m.y = -(2.0 + delay) * v * self.dt; m.y_prev = m.y - v * self.dt; m.delta_prev = m.y;
+        slot
+    }
+
+    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64, delay: f64) -> usize {
         let slot = match self.mallets.iter().position(|m| !m.active) {
             Some(i) => i,
             None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
@@ -464,9 +567,10 @@ impl GranCassa {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - (2.0 + delay) * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0 };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, th };
         self.sleeping = false;
         self.quiet_count = 0;
+        slot
     }
 }
 
@@ -480,9 +584,11 @@ impl Model for GranCassa {
         let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
         let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
         let v = vel_to_speed(s.vel);
+        let rim = s.art == Art::Extra(0);
         if s.beater.name == "Rute" {
-            // a bundle of thin rods: several small contacts spread over the brush's footprint, landing within ~2 ms (D)
-            let twigs = 6;
+            // a bundle of thin rods: several small contacts spread over the brush's footprint, landing within
+            // `twig_spread_s`; each twig's own bending modes ring (set_twig)
+            let twigs = self.p.twigs.min(MAX_MALLETS);
             let tw = Beater { name: "twig", hardness: 0.9, mass_g: s.beater.mass_g / twigs as f64, radius_mm: 1.5 };
             let mut c = Contact::from_beater(&tw);
             c.mass *= self.p.beater_mass_scale;
@@ -491,12 +597,19 @@ impl Model for GranCassa {
                 let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
                 let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
                 let tt = th + spread * (u2 - 0.5) / rr.max(0.1);
-                self.launch(c, rr, tt, v * (0.85 + 0.3 * u3), u4 * 0.002 * self.sr);
+                let (vv, dl) = (v * (0.85 + 0.3 * u3), u4 * self.p.twig_spread_s * self.sr);
+                let slot = if rim {
+                    let ct = Contact { mass: self.p.rim_tip_mass, ..c };
+                    self.launch_rim(ct, tt, vv, dl)
+                } else { self.launch(c, rr, tt, vv, dl) };
+                self.mallets[slot].twig = true;
+                self.set_twig(slot);
             }
         } else {
             let mut c = Contact::from_beater(&s.beater);
             c.mass *= self.p.beater_mass_scale;
-            self.launch(c, r, th, v, 0.0);
+            let slot = if rim { self.launch_rim(c, th, v, 0.0) } else { self.launch(c, r, th, v, 0.0) };
+            self.mallets[slot].twig = false;
         }
     }
 
@@ -507,6 +620,9 @@ impl Model for GranCassa {
     fn silence(&mut self) {
         for x in self.q.iter_mut().chain(self.q1.iter_mut()).chain(self.delay.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.active = false; }
+        for x in self.tw_q.iter_mut().chain(self.tw_q1.iter_mut()) { *x = 0.0; }
+        self.tw_on = false;
+        self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.hp_on = false;
         self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
     }
 
@@ -526,19 +642,43 @@ impl Model for GranCassa {
                 q[i] = qn;
             }
         }
+        // 1b) Rute twigs' bending modes (free step); the tip deflection 2·Σq enters the contact below
+        if self.tw_on {
+            let mut e = 0.0f64;
+            for k in 0..MAX_MALLETS * TW_MODES {
+                let qn = self.tw_a1[k] * self.tw_q[k] - self.tw_a2[k] * self.tw_q1[k];
+                self.tw_q1[k] = self.tw_q[k]; self.tw_q[k] = qn;
+                e = e.max((self.tw_g[k] * qn).abs());
+            }
+            if e * self.p.twig_gain < 1e-9 && !self.mallets.iter().any(|m| m.active && m.twig) { self.tw_on = false; }
+        }
+        // 1c) the hoop
+        if self.hp_on {
+            let mut e = 0.0f64;
+            for k in 0..HOOP_MODES {
+                let qn = self.hp_a1[k] * self.hp_q[k] - self.hp_a2[k] * self.hp_q1[k];
+                self.hp_q1[k] = self.hp_q[k]; self.hp_q[k] = qn;
+                e = e.max((self.hp_g[k] * qn).abs());
+            }
+            if e * self.p.hoop_gain < 1e-9 && !self.mallets.iter().any(|m| m.active && m.rigid) { self.hp_on = false; }
+        }
         // 2) mallets: implicit Hunt–Crossley contact (δ^{n+1} = δ_free − C F, C = dt²/m + Σ b w²; F by bisection)
         self.last_force = 0.0;
         let mut any = false;
+        
         let retire = (0.005 * self.sr) as u32;
-        for ms in self.mallets.iter_mut().filter(|m| m.active) {
+        for (slot, ms) in self.mallets.iter_mut().enumerate().filter(|(_, m)| m.active) {
             any = true;
             ms.age += 1;
             let yfree = 2.0 * ms.y - ms.y_prev;
             // far above the head (before landing): no need to look at the head yet
-            let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() } else { -1.0 };
+            let k0 = slot * TW_MODES;
+            let (tip, gt) = if ms.twig && !ms.rigid { (2.0 * self.tw_q[k0..k0 + TW_MODES].iter().sum::<f64>(), 4.0 * self.tw_b[k0..k0 + TW_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
+            let head = if ms.rigid { 0.0 } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() };
+            let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - tip - head } else { -1.0 };
             let mut force = 0.0;
             if dfree > 0.0 {
-                let c = dt * dt / ms.c.mass + ms.g_w;
+                let c = dt * dt / ms.c.mass + if ms.rigid { 0.0 } else { ms.g_w } + gt;
                 let (t, dprev) = (ms.c, ms.delta_prev);
                 let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
                     let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
@@ -547,7 +687,7 @@ impl Model for GranCassa {
                 for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
                 force = 0.5 * (lo + hi);
             }
-            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w } else { 0.0 }) * force;
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { (if ms.rigid { 0.0 } else { ms.g_w }) + gt } else { 0.0 }) * force;
             ms.y_prev = ms.y;
             ms.y = yfree - dt * dt * force / ms.c.mass;
             ms.delta_prev = delta;
@@ -556,6 +696,8 @@ impl Model for GranCassa {
                 ms.free_for = 0;
                 for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
                 self.last_force += force;
+                if ms.twig { for k in k0..k0 + TW_MODES { self.tw_q[k] += 2.0 * self.tw_b[k] * force; } }
+                if ms.rigid { for k in 0..HOOP_MODES { self.hp_q[k] += self.hp_b[k] * (self.hp_n[k] * ms.th).cos() * force; } }
             } else if ms.touched { ms.free_for += 1; }
             // the player lifts the beater: 5 ms after it left the head (a stroke that never landed: after 0.5 s)
             if ms.free_for > retire || ms.age as f64 > 0.5 * self.sr { ms.active = false; }
@@ -585,9 +727,20 @@ impl Model for GranCassa {
         let rd = |k: usize| self.delay[(self.delay_pos + DELAY_LEN - k) % DELAY_LEN];
         let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
         self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
-        let y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        let mut y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        // Rute twigs ring on (even after the twig left the head): radiated ∝ ω · acceleration
+        if self.hp_on {
+            let mut ph = 0.0;
+            for k in 0..HOOP_MODES { ph -= self.hp_g[k] * self.hp_q[k]; }
+            y += self.p.hoop_gain * ph;
+        }
+        if self.tw_on {
+            let mut pt = 0.0;
+            for k in 0..MAX_MALLETS * TW_MODES { pt -= self.tw_g[k] * self.tw_q[k]; }
+            y += self.p.twig_gain * pt;
+        }
         // sleep when silent (saves the loops of an idle slot)
-        if !any && big < 1e-20 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
+        if !any && big < 1e-20 && !self.tw_on && !self.hp_on { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
         y
     }
 }

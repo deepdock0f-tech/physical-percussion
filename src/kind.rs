@@ -65,7 +65,8 @@ impl Kind {
         match self {
             // beaters (Rute, wood stick, triangle / cymbal beaters, ...) are chosen with the slot's beater, not with keys;
             // centre / edge with the strike position (2026-12-18)
-            Kind::GranCassa => ["", "", "", ""],
+            // F / F#: on the hoop (rim) with the slot's beater, owner 2026-12-18
+            Kind::GranCassa => ["Rim", "", "", ""],
             // rim only = sul cerchio (stick on the hoop alone), owner 2026-12-18
             Kind::Snare => ["Rimshot", "Rim only (sul cerchio)", "Snares off", "Cross stick"],
             Kind::Tomtom => ["Rimshot", "Shell", "", ""],
