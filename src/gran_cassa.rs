@@ -987,14 +987,22 @@ impl Model for GranCassa {
         for (slot, ms) in self.mallets.iter_mut().enumerate().filter(|(_, m)| m.active) {
             any = true;
             ms.age += 1;
-            let yfree = 2.0 * ms.y - ms.y_prev;
-            // far above the head (before landing): no need to look at the head yet
             let k0 = slot * TW_MODES;
             let (tip, gt) = if ms.twig && !ms.rigid { (2.0 * self.tw_q[k0..k0 + TW_MODES].iter().sum::<f64>(), 4.0 * self.tw_b[k0..k0 + TW_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
             let head = if ms.rigid { 0.0 } else if ms.follow {
                 let wc = 2.0 * PI * self.p.roll_follow_hz;
                 ms.w.iter().zip(&self.q).zip(&self.w0).map(|((a, b), w)| if *w < wc { 0.0 } else { a * b }).sum::<f64>() / ms.g
             } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() / ms.g };
+            // a delayed landing (Rute twigs and their bounces, up to 0.1 s): the head has moved since the launch, so the
+            // beater is put back a few samples above where the head is now, with its speed. Placed at launch only, it
+            // could find the head already far past it (a roll swings the head by millimetres) and land with one huge
+            // force sample (+22 dBFS spikes in Rute rolls, 2026-12-19).
+            if !ms.touched && ms.land_at > 4 && ms.age + 4 == ms.land_at {
+                let vs = ms.y - ms.y_prev;
+                ms.y = head + tip - 6.0 * vs; ms.y_prev = ms.y - vs;
+            }
+            // far above the head (before landing): no need to look at the head yet
+            let yfree = 2.0 * ms.y - ms.y_prev;
             let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - tip - head } else { -1.0 };
             let mut force = 0.0;
             if dfree > 0.0 {
