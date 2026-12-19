@@ -30,6 +30,8 @@ pub trait Model: Send {
     fn silence(&mut self);
     /// one mono sample (the slot pans it)
     fn tick(&mut self) -> f64;
+    /// the listener's distance (m, docs/SPEC.md §4g): a model with a near field changes its sound (no allocation)
+    fn set_distance(&mut self, _d: f64) {}
 }
 
 /// Builds the model of an instrument (allocates; call outside the audio thread).

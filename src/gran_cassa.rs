@@ -28,6 +28,12 @@ const HOOP_MODES: usize = 14;
 const RHO_AIR: f64 = 1.2;
 const C_AIR: f64 = 343.0;
 const DELAY_LEN: usize = 128;
+/// Listener distances (m) at which each mode's near field is computed (docs/SPEC.md §4g); between them, linear.
+const NEAR_D: [f64; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
+/// the distance the sound was fitted at (the owner's close recordings, played at 1 m): its near field is the reference
+const NEAR_FIT: usize = 0;
+/// near field only for modes up to this k_eff·a
+const NEAR_KA_MAX: f64 = 30.0;
 
 /// Values that are not part of the table. Classes as in docs/GRAN_CASSA.md §8.
 #[derive(Clone, Copy, Debug)]
@@ -249,6 +255,7 @@ pub struct GranCassa {
     sr: f64,
     dt: f64,
     radius: f64,
+    depth: f64,
     // per mode (structure of arrays)
     m: Vec<u16>,
     is_sin: Vec<bool>,
@@ -263,6 +270,9 @@ pub struct GranCassa {
     share_b: Vec<f64>,   // the batter's part of each mode (1 for the higher modes, which are the batter's alone)
     mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, mix_d: Vec<f64>, // mode mixing: own weight and sparse rows (empty when mix = 0)
     wtmp: Vec<f64>,
+    // the listener's distance: radiation gains before mixing at the far field (gb_far, gc_far), each mode's near-field
+    // factor at NEAR_D (near: n × NEAR_D.len()), the distance now
+    gb_far: Vec<f64>, gc_far: Vec<f64>, near: Vec<f64>, gtmp: Vec<f64>, dist: f64,
     gc: Vec<f64>,
     mute_p: Vec<f64>,
     muff_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
@@ -313,6 +323,41 @@ pub struct GranCassa {
 fn norm(m: usize, z: f64, a: f64) -> f64 {
     let lam = if m == 0 { 2.0 * PI } else { PI };
     1.0 / (lam * a * a / 2.0 * bessel::jn(m + 1, z).powi(2)).sqrt()
+}
+
+/// Near-field factors of a mode at the listener distances NEAR_D in the listener's direction: |∫ φ e^{−ikR}/R dS| · d
+/// over the same integral's far-field limit (→ 1 far away). The head lies in z = 0, the listener at d·(sinϑ cosφ,
+/// sinϑ sinφ, cosϑ). Grid: 48 radii × 64 angles (B: the Rayleigh integral, as the far field in `hankel`); only for
+/// modes with k_eff·a ≤ NEAR_KA_MAX (finer shapes would need a finer grid; they keep 1). Clamped to 0.05..20 (a mode
+/// with almost no far field in this direction).
+fn near_field(rad: &[f64], m: usize, is_sin: bool, a: f64, k: f64, p: &Params, out: &mut [f64; NEAR_D.len()]) {
+    const NRG: usize = 48; const NTH: usize = 64;
+    let (st, ct) = (p.listener_theta.sin(), p.listener_theta.cos());
+    let (ex, ey, ez) = (st * p.listener_phi.cos(), st * p.listener_phi.sin(), ct);
+    let (mut fr, mut fi) = (0.0, 0.0);
+    let mut nr = [0.0; NEAR_D.len()]; let mut ni = [0.0; NEAR_D.len()];
+    for ir in 0..NRG {
+        let rho = (ir as f64 + 0.5) / NRG as f64;
+        let r = rho * a;
+        let phi_r = interp(rad, rho) * r * (a / NRG as f64) * (2.0 * PI / NTH as f64);
+        for it in 0..NTH {
+            let th = (it as f64 + 0.5) * 2.0 * PI / NTH as f64;
+            let ang = if m == 0 { 1.0 } else if is_sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
+            let (x, y) = (r * th.cos(), r * th.sin());
+            let v = phi_r * ang;
+            // far field: R − d → −(x, y)·ê
+            let (sf, cf) = (-k * (x * ex + y * ey)).sin_cos();
+            fr += v * cf; fi -= v * sf;
+            for (kd, &d) in NEAR_D.iter().enumerate() {
+                let rr = ((d * ex - x).powi(2) + (d * ey - y).powi(2) + (d * ez).powi(2)).sqrt();
+                let (sn, cs) = (k * (rr - d)).sin_cos();
+                nr[kd] += v * cs / rr * d; ni[kd] -= v * sn / rr * d;
+            }
+        }
+    }
+    let far = (fr * fr + fi * fi).sqrt();
+    if far < 1e-30 { return; }
+    for kd in 0..NEAR_D.len() { out[kd] = ((nr[kd] * nr[kd] + ni[kd] * ni[kd]).sqrt() / far).clamp(0.05, 20.0); }
 }
 
 /// 2nd-order Butterworth high-pass (bilinear): [b0, b1, b2, a1, a2].
@@ -393,9 +438,9 @@ impl GranCassa {
             (rc - p.listener_r, p.listener_r / rc)
         } else { (l * cth, 1.0) };
         let mut gc = GranCassa {
-            p, sr, dt: 1.0 / sr, radius: a,
+            p, sr, dt: 1.0 / sr, radius: a, depth: l,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN,
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
@@ -434,6 +479,9 @@ impl GranCassa {
                 gc.m.push(m as u16); gc.is_sin.push(is_sin); gc.w0.push(w); gc.gamma0.push(gamma);
                 gc.kb.push(kb); gc.kc.push(kc); gc.keff.push(keff); gc.radial.extend_from_slice(&rb);
                 gc.pist.push(if m == 0 { disc_mean(&rb) } else { 0.0 });
+                let mut nf = [1.0; NEAR_D.len()];
+                if keff * a <= NEAR_KA_MAX { near_field(&rb, m, is_sin, a, w / C_AIR, &p, &mut nf); }
+                gc.near.extend_from_slice(&nf);
                 gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.muff_p.push(muff); gc.damp_p.push(damp);
             }
         };
@@ -475,6 +523,7 @@ impl GranCassa {
             }
         }
         let n = gc.m.len();
+        gc.gb_far = gc.gb.clone(); gc.gc_far = gc.gc.clone(); gc.gtmp = vec![0.0; n];
         if p.mix > 0.0 { gc.build_mixing(); }
         gc.wtmp = vec![0.0; n];
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
@@ -580,6 +629,41 @@ impl GranCassa {
                 self.gc[i] += self.mix_c[k] * gc0[j];
             }
         }
+    }
+
+    /// The listener's distance (m, 1..10): each mode's radiation is scaled by its near field there against the near
+    /// field at the fitted 1 m (close: the modes with much near field are strong; far: only the radiating part
+    /// remains), and the carry head's extra path and 1/R follow the distance. No allocation.
+    pub fn set_listener_distance(&mut self, d: f64) {
+        let d = d.clamp(NEAR_D[0], NEAR_D[NEAR_D.len() - 1]);
+        if d == self.dist { return; }
+        self.dist = d;
+        let nd = NEAR_D.len();
+        let k = (0..nd - 1).find(|&k| d <= NEAR_D[k + 1]).unwrap_or(nd - 2);
+        let t = (d - NEAR_D[k]) / (NEAR_D[k + 1] - NEAR_D[k]);
+        let n = self.m.len();
+        for i in 0..n {
+            let row = &self.near[i * nd..(i + 1) * nd];
+            let s = ((1.0 - t) * row[k] + t * row[k + 1]) / row[NEAR_FIT];
+            self.wtmp[i] = self.gb_far[i] * s; self.gtmp[i] = self.gc_far[i] * s;
+        }
+        if self.mix_c.is_empty() {
+            self.gb.copy_from_slice(&self.wtmp); self.gc.copy_from_slice(&self.gtmp);
+        } else {
+            for i in 0..n {
+                let (mut b, mut c) = (self.mix_d[i] * self.wtmp[i], self.mix_d[i] * self.gtmp[i]);
+                for kk in self.mix_start[i]..self.mix_start[i + 1] {
+                    let j = self.mix_idx[kk] as usize;
+                    b += self.mix_c[kk] * self.wtmp[j]; c += self.mix_c[kk] * self.gtmp[j];
+                }
+                self.gb[i] = b; self.gc[i] = c;
+            }
+        }
+        // the carry head: its extra path and larger distance (point source per head), as in `with_params`
+        let l = self.depth;
+        let rc = (d * d + l * l + 2.0 * d * l * self.p.listener_theta.cos()).sqrt();
+        self.carry_amp = d / rc;
+        self.delay_samples = ((rc - d) / C_AIR * self.sr).clamp(0.0, (DELAY_LEN - 2) as f64);
     }
 
     /// A Rute twig in mallet slot `slot`: a birch rod clamped in the bundle, struck at its free end (cantilever).
@@ -701,6 +785,7 @@ impl GranCassa {
 }
 
 impl Model for GranCassa {
+    fn set_distance(&mut self, d: f64) { self.set_listener_distance(d); }
     fn strike(&mut self, s: Stroke) {
         // articulation: the hand on the head stays for muted strokes, leaves for the others; a strike ends a damp
         let mute = s.art == Art::Muted;
