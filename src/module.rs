@@ -25,8 +25,11 @@ pub struct SlotSettings {
     pub base: u8,
     /// linear gain
     pub gain: f64,
-    /// -1 (left) ..= 1 (right)
+    /// where the instrument stands across the stage, seen from the audience: -1 (left) ..= 1 (right) = ±3 m
+    /// (as physical-timpani); the direct sound is panned by the angle it is seen at from `distance`
     pub pan: f64,
+    /// listener's distance (m, 0..10; below early::CLOSE_D the close microphone, docs/SPEC.md §4g)
+    pub distance: f64,
     pub roll_mode: RollSpeed,
     /// strokes per second (Free, and Linked at the middle dynamics)
     pub roll_rate: f64,
@@ -41,10 +44,12 @@ pub struct SlotSettings {
     pub custom_hardness: f64,
     pub custom_mass_g: f64,
     pub custom_radius_mm: f64,
+    /// the muffle switch (Gran Cassa: a cloth on the head)
+    pub muffle: bool,
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0 }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false }
     }
 }
 
@@ -123,7 +128,7 @@ impl Module {
         if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
         let beater = self.beater(ss);
-        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater });
+        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater, muffle: ss.muffle });
         self.strokes += 1;
         self.last_vel = vel;
     }
@@ -157,6 +162,7 @@ impl Module {
 
     /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
     pub fn apply_settings(&mut self, ss: &SlotSettings) {
+        self.model.set_distance(ss.distance);
         if self.last_beater_param != Some(ss.beater) { self.beater_sel = ss.beater.min(MAX_BEATERS as u8); self.last_beater_param = Some(ss.beater); }
         if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
     }
