@@ -136,6 +136,18 @@ impl Kind {
         }
     }
     /// The usual size (the default, and the size the placeholder's numbers are for).
+    /// Default position across the stage, seen from the audience (pan units, ±1 = ±3 m; docs/SPEC.md §4f). The bass
+    /// drum and the auxiliary percussion stand stage right (the audience's left) at the back, the timpani in the
+    /// middle (owner 2026-12-19, after https://easystagecraft.com/blog/how-to-lay-out-a-70-player-orchestra). The
+    /// order within the row is an estimate (D): the large instruments outermost.
+    pub fn default_pan(self) -> f64 {
+        match self {
+            Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
+            Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35,
+        }
+    }
+
     pub fn default_size(self) -> u8 {
         match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 2, _ => 0 }
     }

@@ -98,8 +98,12 @@ pub struct SlotParams {
     pub base: IntParam,
     #[id = "gain"]
     pub gain: FloatParam,
+    /// where the instrument stands across the stage (−100 % left .. +100 % right = ±3 m, seen from the audience)
     #[id = "pan"]
     pub pan: FloatParam,
+    /// the listener's distance (m), as physical-timpani's Distance
+    #[id = "dist"]
+    pub distance: FloatParam,
     #[id = "rmode"]
     pub roll_mode: EnumParam<RollModeP>,
     #[id = "rrate"]
@@ -154,7 +158,8 @@ impl SlotParams {
                 .with_value_to_string(Arc::new(|v| keymap::note_name(v as u8)))
                 .with_string_to_value(Arc::new(|s| keymap::parse_note(s).map(|v| (v as i32).min(116)))),
             gain: FloatParam::new(format!("Slot {n} level"), 0.0, FloatRange::Linear { min: -36.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            pan: FloatParam::new(format!("Slot {n} pan"), 0.0, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01),
+            pan: FloatParam::new(format!("Slot {n} pan"), kind.map_or(0.0, |k| k.default_pan()) as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01),
+            distance: FloatParam::new(format!("Slot {n} distance"), percussion_core::early::DEFAULT_DISTANCE as f32, FloatRange::Skewed { min: 1.0, max: 10.0, factor: 0.5 }).with_unit(" m").with_step_size(0.05),
             roll_mode: EnumParam::new(format!("Slot {n} roll speed mode"), RollModeP::Free),
             roll_rate: FloatParam::new(format!("Slot {n} roll speed"), 14.0, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
             roll_div: EnumParam::new(format!("Slot {n} roll sync note"), DivP::D32),
@@ -168,6 +173,7 @@ impl SlotParams {
             base: self.base.value().clamp(0, 116) as u8,
             gain: 10f64.powf(self.gain.value() as f64 / 20.0),
             pan: self.pan.value() as f64,
+            distance: self.distance.value() as f64,
             roll_mode: match self.roll_mode.value() { RollModeP::Free => RollSpeed::Free, RollModeP::Sync => RollSpeed::Sync, RollModeP::Linked => RollSpeed::Linked },
             roll_rate: self.roll_rate.value() as f64,
             roll_per_beat: self.roll_div.value().per_beat(),
@@ -206,6 +212,9 @@ pub struct PercussionParams {
     pub early_on: BoolParam,
     #[id = "er_lvl"]
     pub early_level: FloatParam,
+    /// the distance also lowers the level (1/d), as physical-timpani's "lowers level"
+    #[id = "dist_lvl"]
+    pub distance_level: BoolParam,
 }
 
 impl Default for PercussionParams {
@@ -221,6 +230,7 @@ impl Default for PercussionParams {
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             early_on: BoolParam::new("Early reflections", true),
             early_level: FloatParam::new("Early reflections level", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            distance_level: BoolParam::new("Distance lowers level", false),
         }
     }
 }
@@ -322,6 +332,7 @@ impl Plugin for PhysPercussion {
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
             early_on: p.early_on.value(),
             early_db: p.early_level.value() as f64,
+            distance_level: p.distance_level.value(),
         };
         let ss: [SlotSettings; MAX_SLOTS] = std::array::from_fn(|k| p.slots[k].settings());
 
@@ -363,6 +374,8 @@ mod tests {
         assert_eq!(p.slots[1].settings().channel, 1);
         assert_eq!(p.slots[0].kind.value(), KindP::GranCassa);
         assert_eq!(p.slots[10].kind.value(), KindP::Off);
+        // the bass drum stands stage right (the audience's left), 8 m from the listener
+        assert_eq!((s.pan, s.distance), (-0.8f32 as f64, 8.0));
     }
     #[test]
     fn param_ids_unique() {
@@ -370,7 +383,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 15 + 8);
+        assert_eq!(ids.len(), MAX_SLOTS * 16 + 9);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

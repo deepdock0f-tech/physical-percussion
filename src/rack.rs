@@ -40,12 +40,15 @@ pub struct RackSettings {
     pub humanize: f64,
     /// linear
     pub out_gain: f64,
-    /// early reflections (docs/SPEC.md §4e): on/off and their level in dB against the fitted room (0 dB)
+    /// early reflections (docs/SPEC.md §4e): on/off and their level in dB against the stage's (0 dB)
     pub early_on: bool,
     pub early_db: f64,
+    /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
+    /// and the loudness stays (as physical-timpani's "lowers level" switch)
+    pub distance_level: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, early_on: true, early_db: 0.0 } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, early_on: true, early_db: 0.0, distance_level: false } }
 }
 
 pub struct Rack {
@@ -129,10 +132,18 @@ impl Rack {
         let mut gains = [(0.0, 0.0); MAX_SLOTS];
         let mut refl = [0.0; MAX_SLOTS];
         for (j, s) in ss.iter().enumerate() {
-            let (d, r) = if rs.early_on { early::mix_gains(rs.early_db, self.early.taps_energy(j)) } else { (1.0, 0.0) };
-            let (l, rr) = pan_gains(s.pan);
-            let g = s.gain * rs.out_gain;
-            gains[j] = (l * g * d, rr * g * d);
+            if self.slots[j].is_none() { continue; }
+            let dist = s.distance.clamp(1.0, 10.0);
+            let pan = s.pan.clamp(-1.0, 1.0);
+            self.early.update(j, dist, pan);
+            // reflections at their level; without the 1/d level, direct + reflections together keep the energy the
+            // direct sound alone had (on average over frequency), as physical-timpani
+            let r = if rs.early_on { 10f64.powf(rs.early_db / 20.0) } else { 0.0 };
+            let e = r * r * self.early.energy(j);
+            let (norm, lvl) = if rs.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
+            let (l, rr) = pan_gains(early::direct_pan(pan, dist));
+            let g = s.gain * rs.out_gain * norm * lvl;
+            gains[j] = (l * g, rr * g);
             refl[j] = g * r;
         }
         let mut k = 0;
@@ -145,7 +156,7 @@ impl Rack {
                 let y = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
                 l += y * gains[j].0; r += y * gains[j].1;
                 if rs.early_on {
-                    let (el, er) = self.early.tick(j, y, s.pan);
+                    let (el, er) = self.early.tick(j, y);
                     l += el * refl[j]; r += er * refl[j];
                 }
             }

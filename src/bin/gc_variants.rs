@@ -55,15 +55,20 @@ fn variants() -> Vec<(&'static str, &'static str, Params)> {
     vec![("N4", "the default (fitted at 32\" to the owner's reference recordings)", Params::default())]
 }
 
-/// The rack's early reflections (slot 0, centre), as the plugin plays them by default: stereo.
+/// The rack's direct sound and early reflections as the plugin plays a Gran Cassa slot by default (its stage
+/// position, the default distance, the level kept): stereo.
 fn with_early(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let (pan, dist) = (percussion_core::kind::Kind::GranCassa.default_pan(), early::DEFAULT_DISTANCE);
     let mut e = Early::new(1, SR);
-    let (d, r) = early::mix_gains(0.0, e.taps_energy(0));
+    e.update(0, dist, pan);
+    let norm = (1.0 / (1.0 + e.energy(0))).sqrt();
+    let a = (early::direct_pan(pan, dist) + 1.0) * std::f64::consts::FRAC_PI_4;
+    let (gl, gr) = (a.cos() * std::f64::consts::SQRT_2 * norm, a.sin() * std::f64::consts::SQRT_2 * norm);
     let (mut l, mut rr) = (Vec::with_capacity(x.len()), Vec::with_capacity(x.len()));
     for &v in x {
-        let (el, er) = e.tick(0, v, 0.0);
+        let (el, er) = e.tick(0, v);
         e.advance();
-        l.push(d * v + r * el); rr.push(d * v + r * er);
+        l.push(gl * v + norm * el); rr.push(gr * v + norm * er);
     }
     (l, rr)
 }

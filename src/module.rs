@@ -25,8 +25,11 @@ pub struct SlotSettings {
     pub base: u8,
     /// linear gain
     pub gain: f64,
-    /// -1 (left) ..= 1 (right)
+    /// where the instrument stands across the stage, seen from the audience: -1 (left) ..= 1 (right) = ±3 m
+    /// (as physical-timpani); the direct sound is panned by the angle it is seen at from `distance`
     pub pan: f64,
+    /// listener's distance (m, 1..10, docs/SPEC.md §4f)
+    pub distance: f64,
     pub roll_mode: RollSpeed,
     /// strokes per second (Free, and Linked at the middle dynamics)
     pub roll_rate: f64,
@@ -46,7 +49,7 @@ pub struct SlotSettings {
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false }
     }
 }
 

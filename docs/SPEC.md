@@ -145,8 +145,8 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 ## 4e. 初期反射（決定、2026-12-18）
 
 - 部屋の響きのうち、初めの **3〜30 ms の初期反射だけ**をプラグインに入れる。長い残響は入れず、DAW のリバーブに任せる（持ち主決定）。
-- スロットごとに反射の時刻と左右が違う（部屋の中の置き場所が違う）。反射はスロットのパンの側に少し寄る。
-- 全体のパラメータ: **Early reflections**（オン/オフ、既定オン）と **Early reflections level**（−24〜+12 dB、既定 0 dB）。量を変えても、一打のエネルギーは変わらない（直接音と反射の比だけが変わる）。
+- 2026-12-19 から、反射は physical-timpani の Distance と同じ舞台（幅 20 m・奥行 15 m・高さ 12 m、床・壁・天井の鏡像を3回まで）で計算する（持ち主: 「timpaniは1m〜10mの間で調整できる。それと同じにしないと、馴染まない」）。反射の時刻と左右は、スロットの位置（§4g）と距離で決まる。
+- 全体のパラメータ: **Early reflections**（オン/オフ、既定オン）と **Early reflections level**（−24〜+12 dB、既定 0 dB）。"Distance lowers level" がオフのあいだは、量を変えても一打のエネルギーは変わらない（直接音と反射の比だけが変わる）。
 - 理由: 参照録音の立ち上がり（約 8 ms かけて立ち上がる）と「撥が硬く聞こえない」ことは、初期反射で説明できた（docs/GRAN_CASSA.md §7.9）。
 
 ## 4f. マッフル（決定、2026-12-18）
@@ -154,9 +154,17 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 - Gran Cassa のマッフル（布を膜に載せた状態）は、スロットごとのパラメータ **muffle**（オン/オフ）で切り替える（持ち主決定）。
   オンのあいだは全部の打撃がマッフル付き。D/D# の手のミュートと重ねられる。ほかの楽器では効かない。
 
+## 4g. 位置と距離（決定、2026-12-19）
+
+- **pan** は、楽器が舞台のどこに立つか（客席から見て、−100 % 左 〜 +100 % 右 ＝ 中央から ±3 m、舞台中央が 0 %）。physical-timpani と同じ。直接音の左右は、聴く位置から見た角度で決まる（遠いほど中央に寄る）。
+- **distance**（スロットごと、1〜10 m）: 聴く位置までの距離。physical-timpani の Distance と同じ舞台で、遠いほど初期反射が直接音に対して強くなる。既定 **8 m**（持ち主決定。参照録音は楽器のすぐ近くで録ったもので、客席側の距離の目安にはならない。docs/GRAN_CASSA.md §7.25）。
+- 全体のパラメータ **Distance lowers level**（既定オフ）: オンのとき、直接音と反射の大きさが 1 m / 距離 で下がる。オフのとき、距離では音の感じだけが変わり、大きさは保つ（ティンパニの "lowers level" と同じ）。
+- 既定の位置（持ち主: [舞台配置の解説](https://easystagecraft.com/blog/how-to-lay-out-a-70-player-orchestra) を参考に）: バスドラムと補助の打楽器は stage right（客席から見て左）の後ろ、ティンパニは中央。並びの順は推定（D）で、大きい楽器ほど外側: Tam-tam −100 %、Gran Cassa −80 %、Piatti −70 %、Suspended Cymbal −60 %、Tom-tom −55 %、Snare −50 %、Triangle −45 %、Tambourine・Woodblocks −40 %、Slapstick −35 %。
+- まだやっていないこと: 楽器そのものの音は 1 m で合わせた音のまま（ティンパニのような、近い音から遠い音への変化や空気による高域の減衰は入れていない）。
+
 ## 5. パラメータ
 
-全体: CC roll dynamics（11）、CC roll speed（19）、CC strike position（20）、CC beater（21）、Humanize、Early reflections（オン/オフ）、Early reflections level（dB）、Output。
+全体: CC roll dynamics（11）、CC roll speed（19）、CC strike position（20）、CC beater（21）、Humanize、Early reflections（オン/オフ）、Early reflections level（dB）、Distance lowers level（オン/オフ）、Output。
 
 スロットごと（スロット 1〜12）:
 
@@ -167,7 +175,8 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | MIDI channel | 1〜16 | 不可 |
 | base note | オクターブの最初の鍵（C の位置）。C-1〜G#8 | 不可 |
 | level | dB | 可 |
-| pan | 左右 | 可 |
+| pan | 舞台上の左右の位置（±100 % ＝ ±3 m、§4g） | 可 |
+| distance | 聴く位置までの距離 1〜10 m（§4g） | 可 |
 | roll speed mode | Free / Tempo sync / Linked to dynamics | 可 |
 | roll speed | 打数/秒 | 可 |
 | roll sync note | 1/8〜1/64 | 可 |
