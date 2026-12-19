@@ -28,7 +28,7 @@ pub struct SlotSettings {
     /// where the instrument stands across the stage, seen from the audience: -1 (left) ..= 1 (right) = ±3 m
     /// (as physical-timpani); the direct sound is panned by the angle it is seen at from `distance`
     pub pan: f64,
-    /// listener's distance (m, 1..10, docs/SPEC.md §4f)
+    /// listener's distance (m, 0..10; below early::CLOSE_D the close microphone, docs/SPEC.md §4g)
     pub distance: f64,
     pub roll_mode: RollSpeed,
     /// strokes per second (Free, and Linked at the middle dynamics)

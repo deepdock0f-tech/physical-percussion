@@ -40,15 +40,12 @@ pub struct RackSettings {
     pub humanize: f64,
     /// linear
     pub out_gain: f64,
-    /// early reflections (docs/SPEC.md §4e): on/off and their level in dB against the stage's (0 dB)
-    pub early_on: bool,
-    pub early_db: f64,
     /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
     /// and the loudness stays (as physical-timpani's "lowers level" switch)
     pub distance_level: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, early_on: true, early_db: 0.0, distance_level: false } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false } }
 }
 
 pub struct Rack {
@@ -137,17 +134,22 @@ impl Rack {
         let mut refl = [0.0; MAX_SLOTS];
         for (j, s) in ss.iter().enumerate() {
             if self.slots[j].is_none() { continue; }
-            let dist = s.distance.clamp(1.0, 10.0);
+            // as physical-timpani's Distance: below early::CLOSE_D the close microphone (the sound as fitted at
+            // REF_DIST, no room); else the stage's reflections at that distance, and the sound, the air and the
+            // 1/d level from REF_DIST on
+            let raw = s.distance.clamp(0.0, 10.0);
+            let close = raw < early::CLOSE_D;
+            let dist = raw.max(early::REF_DIST);
             let pan = s.pan.clamp(-1.0, 1.0);
-            self.early.update(j, dist, pan);
-            // reflections at their level; without the 1/d level, direct + reflections together keep the energy the
-            // direct sound alone had (on average over frequency), as physical-timpani
-            let r = if rs.early_on { 10f64.powf(rs.early_db / 20.0) } else { 0.0 };
-            let e = r * r * self.early.energy(j);
+            self.early.update(j, raw.max(early::CLOSE_D), pan);
+            let r = if close { 0.0 } else { 1.0 };
+            // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
+            // average over frequency), as physical-timpani
+            let e = r * self.early.energy(j);
             let (norm, lvl) = if rs.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
             let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
             self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
-            let (l, rr) = pan_gains(early::direct_pan(pan, dist));
+            let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
             let g = s.gain * rs.out_gain * norm * lvl;
             gains[j] = (l * g, rr * g);
             refl[j] = g * r;
@@ -165,7 +167,7 @@ impl Rack {
                 let y = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
                 ap.3 = y0; ap.4 = y;
                 l += y * gains[j].0; r += y * gains[j].1;
-                if rs.early_on {
+                if refl[j] != 0.0 {
                     let (el, er) = self.early.tick(j, y);
                     l += el * refl[j]; r += er * refl[j];
                 }

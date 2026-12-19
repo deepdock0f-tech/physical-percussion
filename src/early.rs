@@ -61,10 +61,13 @@ pub const DEFAULT_DISTANCE: f64 = 8.0;
 /// Distance used for the stereo angle of the nearest listener (m), as physical-timpani's CLOSE_ANGLE_D
 pub const CLOSE_ANGLE_D: f64 = 1.3;
 
+/// Distance below which the slot plays the close microphone (no room), m (physical-timpani: Distance < 0.2).
+pub const CLOSE_D: f64 = 0.2;
+
 /// Stereo pan of the direct sound of an instrument at stage position `pos` (pan units) heard from `dist` m in front:
 /// the angle it is seen at, ±45° = fully left / right (as physical-timpani's `direct_pan`).
 pub fn direct_pan(pos: f64, dist: f64) -> f64 {
-    let d = dist.max(CLOSE_ANGLE_D);
+    let d = if dist < CLOSE_D { CLOSE_ANGLE_D } else { dist.max(CLOSE_ANGLE_D) };
     ((pos * room::PAN_TO_X).atan2(d) / std::f64::consts::FRAC_PI_4).clamp(-1.0, 1.0)
 }
 

@@ -159,7 +159,7 @@ impl SlotParams {
                 .with_string_to_value(Arc::new(|s| keymap::parse_note(s).map(|v| (v as i32).min(116)))),
             gain: FloatParam::new(format!("Slot {n} level"), 0.0, FloatRange::Linear { min: -36.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             pan: FloatParam::new(format!("Slot {n} pan"), kind.map_or(0.0, |k| k.default_pan()) as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01),
-            distance: FloatParam::new(format!("Slot {n} distance"), percussion_core::early::DEFAULT_DISTANCE as f32, FloatRange::Skewed { min: 1.0, max: 10.0, factor: 0.5 }).with_unit(" m").with_step_size(0.05),
+            distance: FloatParam::new(format!("Slot {n} distance"), percussion_core::early::DEFAULT_DISTANCE as f32, FloatRange::Skewed { min: 0.0, max: 10.0, factor: 0.5 }).with_unit(" m").with_step_size(0.05),
             roll_mode: EnumParam::new(format!("Slot {n} roll speed mode"), RollModeP::Free),
             roll_rate: FloatParam::new(format!("Slot {n} roll speed"), 14.0, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
             roll_div: EnumParam::new(format!("Slot {n} roll sync note"), DivP::D32),
@@ -207,11 +207,6 @@ pub struct PercussionParams {
     pub humanize: FloatParam,
     #[id = "gain"]
     pub gain: FloatParam,
-    /// early reflections (3–30 ms) per slot; no late reverb (docs/SPEC.md §4e)
-    #[id = "er_on"]
-    pub early_on: BoolParam,
-    #[id = "er_lvl"]
-    pub early_level: FloatParam,
     /// the distance also lowers the level (1/d), as physical-timpani's "lowers level"
     #[id = "dist_lvl"]
     pub distance_level: BoolParam,
@@ -228,8 +223,6 @@ impl Default for PercussionParams {
             cc_beater: cc_param("CC beater", 21),
             humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            early_on: BoolParam::new("Early reflections", true),
-            early_level: FloatParam::new("Early reflections level", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             distance_level: BoolParam::new("Distance lowers level", false),
         }
     }
@@ -330,8 +323,6 @@ impl Plugin for PhysPercussion {
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
-            early_on: p.early_on.value(),
-            early_db: p.early_level.value() as f64,
             distance_level: p.distance_level.value(),
         };
         let ss: [SlotSettings; MAX_SLOTS] = std::array::from_fn(|k| p.slots[k].settings());
@@ -383,7 +374,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 16 + 9);
+        assert_eq!(ids.len(), MAX_SLOTS * 16 + 7);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal
