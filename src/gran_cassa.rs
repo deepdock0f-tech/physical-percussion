@@ -20,6 +20,8 @@ use std::f64::consts::PI;
 
 const NR: usize = 256;
 pub const MAX_MALLETS: usize = 24;
+/// F/F#: the knock's local modes of the hoop (Hz; from the owner's second recording, D)
+const KNOCK_HZ: [f64; 6] = [520.0, 840.0, 1140.0, 1230.0, 1610.0, 2090.0];
 /// bending modes per Rute twig
 const TW_MODES: usize = 20;
 /// in-plane bending modes of the hoop (n = 2 ..= HOOP_MODES + 1)
@@ -65,6 +67,8 @@ pub struct Params {
     pub twig_eta: f64,
     /// Rute: time over which the twigs land (s)
     pub twig_spread_s: f64,
+    /// the same on the rim (s, D)
+    pub rim_twig_spread_s: f64,
     /// Rute: below the twig's coincidence frequency its bending modes radiate poorly (acoustic short circuit between
     /// neighbouring antinodes); radiation efficiency σ ≈ (f/fc)^exp up to fc (Wallace 1972, baffled beam), D
     pub twig_sigma_exp: f64,
@@ -85,6 +89,10 @@ pub struct Params {
     pub rattle_tau: f64,
     pub rattle_rim: f64,
     pub rattle_head: f64,
+    /// F/F#: most twigs reach the hoop within the first ~10 ms: a dense burst of the same impulses, `rim_burst` ×
+    /// the rattle's size at the start, decaying with `rim_burst_tau` s (D)
+    pub rim_burst: f64,
+    pub rim_burst_tau: f64,
     pub twig_bounce_v: f64,
     /// Rute on the rim: the late impacts' speed falls with this time constant (s); on the head they keep their
     /// speed (D: fitted to the owner's recordings, which show the rim's high band fading smoothly)
@@ -95,6 +103,8 @@ pub struct Params {
     pub rim_couple: f64,
     /// F/F# with the Rute: effective mass of a twig's tip on the hoop (kg; ≈ 0.24 × 1.1 g twig)
     pub rim_tip_mass: f64,
+    /// F/F# with the Rute: hardness (0..1) of a twig's tip on the hoop (D)
+    pub rim_twig_hardness: f64,
     /// F/F#: the wooden hoop's in-plane bending modes (ring, n = 2..): radiated gain (D) and loss factor
     pub hoop_gain: f64,
     pub hoop_eta: f64,
@@ -103,9 +113,13 @@ pub struct Params {
     /// the tension rods and the head hold the hoop: an elastic foundation (Winkler) that lifts the low bending
     /// modes to about this frequency (Hz; D)
     pub hoop_found_hz: f64,
-    /// radiated pressure ∝ ω^hoop_rad_exp · q. 2 (∝ acceleration): the short 1–2 kHz knock of the twigs on the
-    /// wood is heard over the ~300 Hz modes, as in the owner's second recording (D)
+    /// radiated pressure ∝ ω^hoop_rad_exp · q (D)
     pub hoop_rad_exp: f64,
+    /// F/F#: the knock of the stroke on the wood: short, strongly damped local modes of the hoop where it is
+    /// struck, at the frequencies of the owner's second recording's first 25 ms (KNOCK_HZ), loss factor and
+    /// radiated gain (D)
+    pub knock_eta: f64,
+    pub knock_gain: f64,
     /// Muffle (a cloth or felt pad left on the batter head, per-slot switch): disc at r/a, θ = π, radius (m),
     /// mass per area, damping per area; and the same on the carry head as a fraction (0 = batter only)
     pub muffle: bool,
@@ -152,7 +166,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 0.0015, hoop_eta: 0.008, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 2.0, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.07, rattle_rim: 0.06, rattle_head: 0.0, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 3.0, hoop_eta: 0.008, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 1.0, knock_eta: 0.03, knock_gain: 1.0e-4, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -274,8 +288,11 @@ pub struct GranCassa {
     rattle: f64,
     rattle_decay: f64,
     rattle_slots: u32,
+    burst: f64,
+    burst_decay: f64,
     hp_a1: [f64; HOOP_MODES], hp_a2: [f64; HOOP_MODES], hp_b: [f64; HOOP_MODES], hp_q: [f64; HOOP_MODES], hp_q1: [f64; HOOP_MODES], hp_g: [f64; HOOP_MODES], hp_n: [f64; HOOP_MODES],
     hp_on: bool,
+    kn_a1: [f64; 6], kn_a2: [f64; 6], kn_b: [f64; 6], kn_q: [f64; 6], kn_q1: [f64; 6], kn_w2: [f64; 6],
     contact_samples: u32,
 }
 
@@ -349,8 +366,8 @@ impl GranCassa {
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
             rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
-            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_g: vec![], tw_on: false, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0,
-            hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false,
+            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_g: vec![], tw_on: false, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0, burst: 0.0, burst_decay: 0.0,
+            hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false, kn_a1: [0.0; 6], kn_a2: [0.0; 6], kn_b: [0.0; 6], kn_q: [0.0; 6], kn_q1: [0.0; 6], kn_w2: [0.0; 6],
         };
         let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
         let r_at = |k: usize| k as f64 / (NR - 1) as f64;
@@ -581,6 +598,16 @@ impl GranCassa {
             self.hp_b[k] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
             self.hp_g[k] = w.powf(self.p.hoop_rad_exp);
         }
+        for (k, &f) in KNOCK_HZ.iter().enumerate() {
+            let w = 2.0 * PI * f;
+            let g = 0.5 * self.p.knock_eta * w;
+            let r = (-g * self.dt).exp();
+            let wd = (w * w - g * g).max(1e-6).sqrt();
+            self.kn_a1[k] = 2.0 * r * (wd * self.dt).cos();
+            self.kn_a2[k] = r * r;
+            self.kn_b[k] = r * self.dt * (wd * self.dt).sin() / (wd * 0.05);
+            self.kn_w2[k] = w * w;
+        }
     }
 
     /// A stroke on the hoop: rigid contact; `rim_couple` of the force reaches the head at its edge.
@@ -652,9 +679,9 @@ impl Model for GranCassa {
                 let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
                 let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
                 let tt = th + spread * (u2 - 0.5) / rr.max(0.1);
-                let (vv, dl) = (v * (0.85 + 0.3 * u3), u4 * self.p.twig_spread_s * self.sr);
+                let (vv, dl) = (v * (0.85 + 0.3 * u3), u4 * if rim { self.p.rim_twig_spread_s } else { self.p.twig_spread_s } * self.sr);
                 let slot = if rim {
-                    let ct = Contact { mass: self.p.rim_tip_mass, ..c };
+                    let ct = Contact { mass: self.p.rim_tip_mass, ..Contact::from_beater(&Beater { hardness: self.p.rim_twig_hardness, ..tw }) };
                     self.launch_rim(ct, tt, vv, dl)
                 } else { self.launch(c, rr, tt, vv, dl) };
                 self.mallets[slot].twig = true;
@@ -663,6 +690,8 @@ impl Model for GranCassa {
             }
             self.rattle = v * if rim { self.p.rattle_rim } else { self.p.rattle_head };
             self.rattle_decay = (-self.dt / self.p.rattle_tau.max(1e-4)).exp();
+            self.burst = if rim { self.rattle * self.p.rim_burst } else { 0.0 };
+            self.burst_decay = (-self.dt / self.p.rim_burst_tau.max(1e-4)).exp();
             for _ in 0..self.p.twig_bounces.min(MAX_MALLETS - twigs) {
                 let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
                 let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
@@ -671,7 +700,7 @@ impl Model for GranCassa {
                 let vv = v * self.p.twig_bounce_v * (0.3 + 1.4 * u3) * if rim { (-tb / self.p.rim_bounce_tau).exp() } else { 1.0 };
                 let dl = tb * self.sr;
                 let slot = if rim {
-                    let ct = Contact { mass: self.p.rim_tip_mass, ..c };
+                    let ct = Contact { mass: self.p.rim_tip_mass, ..Contact::from_beater(&Beater { hardness: self.p.rim_twig_hardness, ..tw }) };
                     self.launch_rim(ct, tt, vv, dl)
                 } else { self.launch(c, rr, tt, vv, dl) };
                 self.mallets[slot].twig = true;
@@ -693,9 +722,9 @@ impl Model for GranCassa {
         for x in self.q.iter_mut().chain(self.q1.iter_mut()).chain(self.delay.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.active = false; }
         for x in self.tw_q.iter_mut().chain(self.tw_q1.iter_mut()) { *x = 0.0; }
-        self.rattle = 0.0;
+        self.rattle = 0.0; self.burst = 0.0;
         self.tw_on = false;
-        self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.hp_on = false;
+        self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.hp_on = false; self.kn_q = [0.0; 6]; self.kn_q1 = [0.0; 6];
         self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
     }
 
@@ -716,18 +745,19 @@ impl Model for GranCassa {
             }
         }
         // 1a) Rute: twigs slapping each other
-        if self.rattle > 1e-9 && self.rattle_slots != 0 {
+        if (self.rattle > 1e-9 || self.burst > 1e-9) && self.rattle_slots != 0 {
             let (u1, u2, u3) = (self.rand(), self.rand(), self.rand());
             if u1 < self.p.rattle_rate * dt {
                 let n = self.rattle_slots.count_ones();
                 let mut pick = ((u2 * n as f64) as u32).min(n - 1);
                 let mut slot = 0;
                 for sl in 0..MAX_MALLETS { if self.rattle_slots & (1 << sl) != 0 { if pick == 0 { slot = sl; break; } pick -= 1; } }
-                let f = self.rattle * (0.3 + 1.4 * u3);
+                let f = (self.rattle + self.burst) * (0.3 + 1.4 * u3);
                 for k in slot * TW_MODES..(slot + 1) * TW_MODES { self.tw_q[k] += 2.0 * self.tw_b[k] * f; }
                 self.tw_on = true;
             }
             self.rattle *= self.rattle_decay;
+            self.burst *= self.burst_decay;
         }
         // 1b) Rute twigs' bending modes (free step); the tip deflection 2·Σq enters the contact below
         if self.tw_on {
@@ -741,6 +771,10 @@ impl Model for GranCassa {
         }
         // 1c) the hoop
         if self.hp_on {
+            for k in 0..6 {
+                let qn = self.kn_a1[k] * self.kn_q[k] - self.kn_a2[k] * self.kn_q1[k];
+                self.kn_q1[k] = self.kn_q[k]; self.kn_q[k] = qn;
+            }
             let mut e = 0.0f64;
             for k in 0..HOOP_MODES {
                 let qn = self.hp_a1[k] * self.hp_q[k] - self.hp_a2[k] * self.hp_q1[k];
@@ -784,7 +818,10 @@ impl Model for GranCassa {
                 for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
                 self.last_force += force;
                 if ms.twig { for k in k0..k0 + TW_MODES { self.tw_q[k] += 2.0 * self.tw_b[k] * force; } }
-                if ms.rigid { for k in 0..HOOP_MODES { self.hp_q[k] += self.hp_b[k] * (self.hp_n[k] * ms.th).cos() * force; } }
+                if ms.rigid {
+                    for k in 0..HOOP_MODES { self.hp_q[k] += self.hp_b[k] * (self.hp_n[k] * ms.th).cos() * force; }
+                    for k in 0..6 { self.kn_q[k] += self.kn_b[k] * force; }
+                }
             } else if ms.touched { ms.free_for += 1; }
             // the player lifts the beater: 5 ms after it left the head (a stroke that never landed: after 0.5 s)
             if ms.free_for > retire || ms.age as f64 > 0.5 * self.sr { ms.active = false; }
@@ -820,6 +857,9 @@ impl Model for GranCassa {
             let mut ph = 0.0;
             for k in 0..HOOP_MODES { ph -= self.hp_g[k] * self.hp_q[k]; }
             y += self.p.hoop_gain * ph;
+            let mut pk = 0.0;
+            for k in 0..6 { pk -= self.kn_w2[k] * self.kn_q[k]; }
+            y += self.p.knock_gain * pk;
         }
         if self.tw_on {
             let mut pt = 0.0;
