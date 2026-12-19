@@ -33,6 +33,8 @@ const NEAR_D: [f64; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
 /// the distance the sound was fitted at (the owner's close recordings, played at 1 m): its near field is the reference
 const NEAR_FIT: usize = 0;
 /// near field only for modes up to this k_eff·a
+/// The far set is scaled to the 1 m gains' weight of the modes below this (Hz).
+const FAR_NORM_HZ: f64 = 500.0;
 const NEAR_KA_MAX: f64 = 30.0;
 
 /// Values that are not part of the table. Classes as in docs/GRAN_CASSA.md §8.
@@ -273,6 +275,10 @@ pub struct GranCassa {
     // the listener's distance: radiation gains before mixing at the far field (gb_far, gc_far), each mode's near-field
     // factor at NEAR_D (near: n × NEAR_D.len()), the distance now
     gb_far: Vec<f64>, gc_far: Vec<f64>, near: Vec<f64>, gtmp: Vec<f64>, dist: f64,
+    // far away the hall carries what each mode radiates in all directions (physical-timpani's Distance): the gains for
+    // that, from the radiated power over the half space (pb_far, pc_far), scaled by far_norm to the same weight of the
+    // low modes as the gains at 1 m; k0 = the lowest mode's wavenumber (the crossfade, as physical-timpani)
+    pb_far: Vec<f64>, pc_far: Vec<f64>, far_norm: f64, k0: f64,
     gc: Vec<f64>,
     mute_p: Vec<f64>,
     muff_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
@@ -330,6 +336,20 @@ fn norm(m: usize, z: f64, a: f64) -> f64 {
 /// sinϑ sinφ, cosϑ). Grid: 48 radii × 64 angles (B: the Rayleigh integral, as the far field in `hankel`); only for
 /// modes with k_eff·a ≤ NEAR_KA_MAX (finer shapes would need a finer grid; they keep 1). Clamped to 0.05..20 (a mode
 /// with almost no far field in this direction).
+/// RMS over the half space of a mode's far-field directivity |trig(mφ) Ĥ(k sinϑ)| (the radiated power's amplitude):
+/// √(∫_0^{π/2} c_m Ĥ(k sinϑ)² sinϑ dϑ), c_m = 1 for m = 0, ½ for m > 0 (mean of cos² / sin² over φ).
+fn power_dir(rad: &[f64], m: usize, k: f64, a: f64) -> f64 {
+    const NT: usize = 24;
+    let cm = if m == 0 { 1.0 } else { 0.5 };
+    let mut s = 0.0;
+    for it in 0..NT {
+        let th = (it as f64 + 0.5) / NT as f64 * 0.5 * PI;
+        let h = hankel(rad, m, k * th.sin(), a);
+        s += cm * h * h * th.sin();
+    }
+    (s * 0.5 * PI / NT as f64).sqrt()
+}
+
 fn near_field(rad: &[f64], m: usize, is_sin: bool, a: f64, k: f64, p: &Params, out: &mut [f64; NEAR_D.len()]) {
     const NRG: usize = 48; const NTH: usize = 64;
     let (st, ct) = (p.listener_theta.sin(), p.listener_theta.cos());
@@ -440,7 +460,7 @@ impl GranCassa {
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a, depth: l,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN,
+            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0,
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
@@ -482,6 +502,13 @@ impl GranCassa {
                 let mut nf = [1.0; NEAR_D.len()];
                 if keff * a <= NEAR_KA_MAX { near_field(&rb, m, is_sin, a, w / C_AIR, &p, &mut nf); }
                 gc.near.extend_from_slice(&nf);
+                let (mut pbv, mut pcv) = (f64::NAN, f64::NAN); // NaN: the same as at 1 m (set below)
+                if keff * a <= NEAR_KA_MAX {
+                    let sg = |v: f64| if v < 0.0 { -1.0 } else { 1.0 };
+                    pbv = sg(gbv) * RHO_AIR * m0 * power_dir(&rb, m, w / C_AIR, a);
+                    pcv = rc.as_ref().map_or(0.0, |rc| sg(gcv) * RHO_AIR * m0 * power_dir(rc, m, w / C_AIR, a));
+                }
+                gc.pb_far.push(pbv); gc.pc_far.push(pcv);
                 gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.muff_p.push(muff); gc.damp_p.push(damp);
             }
         };
@@ -524,6 +551,11 @@ impl GranCassa {
         }
         let n = gc.m.len();
         gc.gb_far = gc.gb.clone(); gc.gc_far = gc.gc.clone(); gc.gtmp = vec![0.0; n];
+        let (mut sn, mut sf) = (0.0, 0.0);
+        for i in 0..n { if gc.w0[i] < 2.0 * PI * FAR_NORM_HZ && !gc.pb_far[i].is_nan() { sn += gc.gb_far[i].powi(2); sf += gc.pb_far[i].powi(2); } }
+        gc.far_norm = if sf > 1e-30 { (sn / sf).sqrt() } else { 1.0 };
+        gc.k0 = gc.keff.iter().cloned().fold(f64::INFINITY, f64::min);
+        for i in 0..n { if gc.pb_far[i].is_nan() { gc.pb_far[i] = gc.gb_far[i] / gc.far_norm; gc.pc_far[i] = gc.gc_far[i] / gc.far_norm; } }
         if p.mix > 0.0 { gc.build_mixing(); }
         gc.wtmp = vec![0.0; n];
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
@@ -645,7 +677,12 @@ impl GranCassa {
         for i in 0..n {
             let row = &self.near[i * nd..(i + 1) * nd];
             let s = ((1.0 - t) * row[k] + t * row[k + 1]) / row[NEAR_FIT];
-            self.wtmp[i] = self.gb_far[i] * s; self.gtmp[i] = self.gc_far[i] * s;
+            // physical-timpani: e = exp(−(k − k_lowest)(d − d0)) of the sound at the fitted distance, the rest from the
+            // power radiated over all directions
+            let e = (-(self.keff[i] - self.k0).max(0.0) * (d - NEAR_D[NEAR_FIT])).exp();
+            let fe = self.far_norm * (1.0 - e);
+            self.wtmp[i] = self.gb_far[i] * s * e + self.pb_far[i] * fe;
+            self.gtmp[i] = self.gc_far[i] * s * e + self.pc_far[i] * fe;
         }
         if self.mix_c.is_empty() {
             self.gb.copy_from_slice(&self.wtmp); self.gc.copy_from_slice(&self.gtmp);
