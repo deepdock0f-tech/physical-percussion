@@ -1,8 +1,9 @@
 //! Physical Percussion — VST3 wrapper around percussion_core::rack.
 //! The wrapper only converts host events and parameters; all behaviour lives in percussion_core.
-//! No editor yet: the host shows its generic parameter list.
+//! The editor (src/gui.rs) is laid out after physical-timpani's.
 
 use nice_plug::prelude::*;
+use nice_plug_egui::{create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use percussion_core::keymap;
 use percussion_core::kind::{Kind, MAX_BEATERS, MAX_SIZES};
 use percussion_core::module::{RollSpeed, SlotSettings};
@@ -10,6 +11,8 @@ use percussion_core::rack::{self, Event, Msg, Rack, RackSettings, SlotConfig, MA
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+
+mod gui;
 
 #[derive(Enum, PartialEq, Clone, Copy, Debug)]
 pub enum KindP {
@@ -240,12 +243,14 @@ struct PhysPercussion {
     to_retire: Option<Box<Rack>>,
     wanted: [SlotConfig; MAX_SLOTS],
     sr: f32,
+    editor_state: Arc<EguiEditorState>,
 }
 
 impl Default for PhysPercussion {
     fn default() -> Self {
         Self { params: Arc::new(PercussionParams::default()), rack: None, incoming: Arc::new(Mutex::new(None)),
-            retired: Arc::new(Mutex::new(Vec::with_capacity(4))), to_retire: None, wanted: [None; MAX_SLOTS], sr: 48000.0 }
+            retired: Arc::new(Mutex::new(Vec::with_capacity(4))), to_retire: None, wanted: [None; MAX_SLOTS], sr: 48000.0,
+            editor_state: EguiEditorState::from_size(nice_plug::editor::dpi::LogicalSize::new(gui::WINDOW.0 as f64, gui::WINDOW.1 as f64), 1.0) }
     }
 }
 
@@ -270,11 +275,16 @@ impl Plugin for PhysPercussion {
     const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
-    type Editor = ();
+    type Editor = EguiEditor<gui::Gui>;
     type SysExMessage = ();
     type BackgroundTask = Task;
 
     fn params(&self) -> Arc<dyn Params> { self.params.clone() }
+
+    fn editor(&mut self, _ex: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(), EguiNiceSettings::new().with_tile("Physical Percussion"),
+            gui::Gui { params: self.params.clone(), ctx: None, banner: None })
+    }
 
     fn task_executor(&mut self) -> TaskExecutor<Self> {
         let (incoming, retired) = (self.incoming.clone(), self.retired.clone());

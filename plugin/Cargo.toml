@@ -10,4 +10,8 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 percussion_core = { path = ".." }
-nice-plug = { version = "0.4.2", default-features = false, features = ["vst3", "unsafe_flush_denormals"] }
+nice-plug = { version = "0.4.2", default-features = false, features = ["vst3", "unsafe_flush_denormals", "editor"] }
+# the editor, as physical-timpani (nice-plug-egui: ISC; egui and png: MIT OR Apache-2.0)
+nice-plug-egui = "0.6.0"
+png = "0.17"
+egui = { version = "0.37.0", default-features = false, features = ["default_fonts"] }
