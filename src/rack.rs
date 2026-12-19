@@ -342,4 +342,20 @@ mod tests {
         rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 35, vel: 1.0 } }); // B1
         assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
     }
+
+    /// No clipping at the top (owner 2026-12-19: "velocity100もいかないうちにレベル振り切って音割れ"): the bass drum's
+    /// 127 roll with CC11 at 127, close up (the loudest place), with the felt and the Rute, stays under 0 dBFS.
+    #[test]
+    fn loudest_roll_does_not_clip() {
+        for beater in [0u8, 3] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[0].distance = 0.0; ss[0].beater = beater;
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: 11, value: 1.0 } });
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 25, vel: 1.0 } }); // C#1: roll
+            let (mut l, mut r) = (vec![0f32; 2 * SR as usize], vec![0f32; 2 * SR as usize]);
+            for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) { rack.process(&rs, &ss, a, b); }
+            let pk = l.iter().chain(r.iter()).fold(0f32, |m, v| m.max(v.abs()));
+            assert!(pk < 1.0, "beater {beater}: roll peak {:.1} dBFS", 20.0 * pk.log10());
+        }
+    }
 }

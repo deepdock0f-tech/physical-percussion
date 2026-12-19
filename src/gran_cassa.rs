@@ -110,6 +110,11 @@ pub struct Params {
     pub rute_level: f64,
     /// F/F# with a beater (not the Rute): level of the whole stroke (amplitude ×; D: as loud as the Rute at f)
     pub rim_stick_level: f64,
+    /// F/F# (the hoop), every beater: × this on top of rute_level / rim_stick_level. The Rute on the hoop is very
+    /// peaky (crest 25.6 dB, the recordings 22.6–24.5): at the RMS the owner chose (§7.24) its 127 stroke peaked at
+    /// +13.7 dBFS where a felt hit is −2.8. −15.5 dB keeps every key at 127 under 0 dBFS (owner 2026-12-19: no
+    /// clipping); the stick on the hoop keeps its level against the Rute on the hoop. D.
+    pub rim_level: f64,
     /// F/F# (rim): fraction of the force on the hoop that reaches the head at its edge (D)
     pub rim_couple: f64,
     /// Radius (fraction of the head's) at which the hoop's force reaches the head.
@@ -192,9 +197,9 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rute_level: 6.2, rim_stick_level: 0.081, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rute_level: 6.2, rim_stick_level: 0.081, rim_level: 0.168, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, roll_follow_hz: 40.0, roll_max_speed: 4.2, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, roll_follow_hz: 40.0, roll_max_speed: 4.2, out_gain: 1.34e-2, berger: true,
         }
     }
 }
@@ -748,7 +753,7 @@ impl GranCassa {
             self.tw_b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
             let fc_w = C_AIR * C_AIR / c; // coincidence (rad/s): bending wave speed √(ω c) = c_air
             self.tw_g[i] = gain * w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.twig_sigma_exp);
-            self.tw_c[i] = self.p.rute_level * self.tw_g[i] / (w * w) * accel_scale(w, self.dt);
+            self.tw_c[i] = self.mallets[slot].g * self.tw_g[i] / (w * w) * accel_scale(w, self.dt); // the stroke's level (set_gain first)
         }
     }
 
@@ -875,7 +880,7 @@ impl Model for GranCassa {
                     self.launch_rim(ct, tt, vv, dl)
                 } else { self.launch(c, rr, tt, vv, dl) };
                 self.mallets[slot].twig = true;
-                self.set_gain(slot, self.p.rute_level);
+                self.set_gain(slot, self.p.rute_level * if rim { self.p.rim_level } else { 1.0 });
                 self.set_twig(slot);
                 self.rattle_slots |= 1 << slot;
             }
@@ -895,7 +900,7 @@ impl Model for GranCassa {
                     self.launch_rim(ct, tt, vv, dl)
                 } else { self.launch(c, rr, tt, vv, dl) };
                 self.mallets[slot].twig = true;
-                self.set_gain(slot, self.p.rute_level);
+                self.set_gain(slot, self.p.rute_level * if rim { self.p.rim_level } else { 1.0 });
                 self.set_twig(slot);
             }
         } else {
@@ -912,7 +917,7 @@ impl Model for GranCassa {
                 // and the head's give it sees (the implicit contact solve) without them too
                 ms.g_w = (0..self.m.len()).filter(|&i| self.w0[i] >= wc).map(|i| self.b[i] * ms.w[i] * ms.w[i]).sum();
             }
-            if rim { self.set_gain(slot, self.p.rim_stick_level); }
+            if rim { self.set_gain(slot, self.p.rim_stick_level * self.p.rim_level); }
         }
     }
 
