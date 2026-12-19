@@ -30,7 +30,15 @@ fi
 echo "ビルド中（初回は部品のダウンロードで数分かかります）..."
 cargo xtask bundle phys_percussion --release
 
-SRC="target/bundled/Physical Percussion.vst3"
+# the bundle is in cargo's target directory (which CARGO_TARGET_DIR or a cargo config can move)
+TARGET_DIR=$(cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+[ -z "$TARGET_DIR" ] && TARGET_DIR="$(pwd)/target"
+SRC="$TARGET_DIR/bundled/Physical Percussion.vst3"
+if [ ! -d "$SRC" ]; then
+  echo "ビルドしたプラグインが見つかりません: $SRC"
+  echo "このフォルダ: $(pwd)"
+  read -k1 "?何かキーを押すと閉じます"; exit 1
+fi
 # local (ad-hoc) signature on the built bundle itself, so copies carry it
 codesign --force --deep -s - "$SRC" >/dev/null 2>&1 || true
 DEST_DIR="$HOME/Library/Audio/Plug-Ins/VST3"
