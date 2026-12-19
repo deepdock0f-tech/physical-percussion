@@ -65,6 +65,9 @@ pub struct Params {
     pub twig_eta: f64,
     /// Rute: time over which the twigs land (s)
     pub twig_spread_s: f64,
+    /// the same on the rim: the twigs reach the hard hoop over ~10 ms, heard as a short wooden knock (D: fitted
+    /// to the owner's second recording, where 0.5–2 kHz holds for ~20 ms after the first contact)
+    pub rim_twig_spread_s: f64,
     /// Rute: below the twig's coincidence frequency its bending modes radiate poorly (acoustic short circuit between
     /// neighbouring antinodes); radiation efficiency σ ≈ (f/fc)^exp up to fc (Wallace 1972, baffled beam), D
     pub twig_sigma_exp: f64,
@@ -150,7 +153,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 3.0, hoop_eta: 0.008, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 1.0, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.07, rattle_rim: 0.06, rattle_head: 0.0, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.01, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, hoop_gain: 6.0, hoop_eta: 0.008, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 1.0, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.07, rattle_rim: 0.06, rattle_head: 0.0, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -650,7 +653,7 @@ impl Model for GranCassa {
                 let (u1, u2, u3, u4) = (self.rand(), self.rand(), self.rand(), self.rand());
                 let rr = (r + spread * (u1 - 0.5)).clamp(0.0, 0.95);
                 let tt = th + spread * (u2 - 0.5) / rr.max(0.1);
-                let (vv, dl) = (v * (0.85 + 0.3 * u3), u4 * self.p.twig_spread_s * self.sr);
+                let (vv, dl) = (v * (0.85 + 0.3 * u3), u4 * if rim { self.p.rim_twig_spread_s } else { self.p.twig_spread_s } * self.sr);
                 let slot = if rim {
                     let ct = Contact { mass: self.p.rim_tip_mass, ..c };
                     self.launch_rim(ct, tt, vv, dl)
