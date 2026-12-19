@@ -169,6 +169,10 @@ pub struct Params {
     pub strike_jitter: f64,
     /// D (fitted to recordings, docs §7.4): the mass that takes part in the impact / the beater preset's mass
     pub beater_mass_scale: f64,
+    /// C (fitted to roll.wav, §7.31): in a roll (2nd stroke on) the contact does not see the head's motion below this
+    /// frequency (Hz): the hand carries the beater along with the slow swing of the head instead of the beater landing
+    /// on it as a free mass. 0 = off.
+    pub roll_follow_hz: f64,
     /// level only
     pub out_gain: f64,
     pub berger: bool,
@@ -185,7 +189,7 @@ impl Default for Params {
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
             twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rute_level: 6.2, rim_stick_level: 0.081, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
+            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, roll_follow_hz: 40.0, out_gain: 8.0e-2, berger: true,
         }
     }
 }
@@ -250,6 +254,8 @@ struct Mallet {
     g: f64,
     /// angle of the stroke (for the hoop's modes)
     th: f64,
+    /// a roll stroke: the contact ignores the head's modes below `roll_follow_hz`
+    follow: bool,
 }
 
 pub struct GranCassa {
@@ -570,7 +576,7 @@ impl GranCassa {
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
         gc.bkb = vec![0.0; n]; gc.bkc = vec![0.0; n];
         let c0 = Contact::from_beater(&crate::kind::Kind::GranCassa.beaters()[0]);
-        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0, g: 1.0 }).collect();
+        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0, g: 1.0, follow: false }).collect();
         gc.build_hoop();
         gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
         gc.tw_q = gc.tw_a1.clone(); gc.tw_q1 = gc.tw_a1.clone(); gc.tw_q2 = gc.tw_a1.clone(); gc.tw_g = gc.tw_a1.clone(); gc.tw_c = gc.tw_a1.clone();
@@ -823,7 +829,7 @@ impl GranCassa {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - (2.0 + delay) * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, th, g: 1.0 };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, th, g: 1.0, follow: false };
         self.sleeping = false;
         self.quiet_count = 0;
         slot
@@ -891,6 +897,15 @@ impl Model for GranCassa {
             c.mass *= self.p.beater_mass_scale;
             let slot = if rim { self.launch_rim(c, th, v, 0.0) } else { self.launch(c, r, th, v, 0.0) };
             self.mallets[slot].twig = false;
+            if s.in_roll && !rim && self.p.roll_follow_hz > 0.0 {
+                // the beater starts above the head as the contact will see it (without the slow modes)
+                let wc = 2.0 * PI * self.p.roll_follow_hz;
+                let ms = &mut self.mallets[slot];
+                let low: f64 = (0..self.m.len()).filter(|&i| self.w0[i] < wc).map(|i| ms.w[i] * self.q[i]).sum();
+                ms.y -= low; ms.y_prev -= low; ms.follow = true;
+                // and the head's give it sees (the implicit contact solve) without them too
+                ms.g_w = (0..self.m.len()).filter(|&i| self.w0[i] >= wc).map(|i| self.b[i] * ms.w[i] * ms.w[i]).sum();
+            }
             if rim { self.set_gain(slot, self.p.rim_stick_level); }
         }
     }
@@ -976,7 +991,10 @@ impl Model for GranCassa {
             // far above the head (before landing): no need to look at the head yet
             let k0 = slot * TW_MODES;
             let (tip, gt) = if ms.twig && !ms.rigid { (2.0 * self.tw_q[k0..k0 + TW_MODES].iter().sum::<f64>(), 4.0 * self.tw_b[k0..k0 + TW_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
-            let head = if ms.rigid { 0.0 } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() / ms.g };
+            let head = if ms.rigid { 0.0 } else if ms.follow {
+                let wc = 2.0 * PI * self.p.roll_follow_hz;
+                ms.w.iter().zip(&self.q).zip(&self.w0).map(|((a, b), w)| if *w < wc { 0.0 } else { a * b }).sum::<f64>() / ms.g
+            } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() / ms.g };
             let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - tip - head } else { -1.0 };
             let mut force = 0.0;
             if dfree > 0.0 {
