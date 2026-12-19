@@ -56,6 +56,9 @@ pub struct Rack {
     chans: [ChannelState; 16],
     events: Vec<Event>,
     early: Early,
+    /// air absorption per slot: first-order low-pass (b0, b1, a1) and its state (x[n−1], y[n−1])
+    air: [(f64, f64, f64, f64, f64); MAX_SLOTS],
+    sr: f64,
 }
 
 /// Constant-power pan, 1 at the centre on both sides.
@@ -67,7 +70,7 @@ fn pan_gains(p: f64) -> (f64, f64) {
 impl Rack {
     /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
     pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr) }
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], sr }
     }
 
     pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
@@ -84,6 +87,7 @@ impl Rack {
         self.events.clear();
         for m in self.slots.iter_mut().flatten() { m.reset(); }
         self.early.reset();
+        for a in self.air.iter_mut() { a.3 = 0.0; a.4 = 0.0; }
     }
 
     fn handle(&mut self, e: Event, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS]) {
@@ -141,6 +145,8 @@ impl Rack {
             let r = if rs.early_on { 10f64.powf(rs.early_db / 20.0) } else { 0.0 };
             let e = r * r * self.early.energy(j);
             let (norm, lvl) = if rs.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
+            let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
+            self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
             let (l, rr) = pan_gains(early::direct_pan(pan, dist));
             let g = s.gain * rs.out_gain * norm * lvl;
             gains[j] = (l * g, rr * g);
@@ -153,7 +159,11 @@ impl Rack {
             for (j, m) in self.slots.iter_mut().enumerate() {
                 let Some(m) = m else { continue };
                 let s = &ss[j];
-                let y = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
+                let y0 = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
+                // air absorption over the distance (the direct sound and the reflections alike)
+                let ap = &mut self.air[j];
+                let y = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
+                ap.3 = y0; ap.4 = y;
                 l += y * gains[j].0; r += y * gains[j].1;
                 if rs.early_on {
                     let (el, er) = self.early.tick(j, y);

@@ -68,6 +68,17 @@ pub fn direct_pan(pos: f64, dist: f64) -> f64 {
     ((pos * room::PAN_TO_X).atan2(d) / std::f64::consts::FRAC_PI_4).clamp(-1.0, 1.0)
 }
 
+/// Air absorption over `dist` m beyond the fitted `REF_DIST`, as a first-order low-pass (bilinear) that loses exactly
+/// the right amount at 10 kHz: 0.005 dB/m at 1 kHz, ∝ f^1.5 (20 °C, 50 % humidity; the law physical-timpani uses per
+/// mode, after ISO 9613-1; B). Returns (b0, b1, a1) of y = b0 x + b1 x₋₁ − a1 y₋₁; at `REF_DIST` it passes everything.
+pub fn air_lowpass(dist: f64, sr: f64) -> (f64, f64, f64) {
+    let loss_db = 0.005 * 10f64.powf(1.5) * (dist - REF_DIST).max(0.0);
+    if loss_db < 1e-6 { return (1.0, 0.0, 0.0); }
+    let w = (std::f64::consts::PI * 10000.0 / sr).tan();
+    let k = w / (10f64.powf(loss_db / 10.0) - 1.0).sqrt();
+    (k / (1.0 + k), k / (1.0 + k), (k - 1.0) / (1.0 + k))
+}
+
 pub struct Early {
     // per slot: three delay lines (`len` each) of the sound after 1, 2 and 3 bounces' scattering low-passes
     buf: Vec<Vec<f32>>,
@@ -163,6 +174,19 @@ mod tests {
         let mut got = 0.0;
         for _ in 0..(0.03 * 48000.0) as usize { let (l, r) = e.tick(0, 0.0); got += l.abs() + r.abs(); e.advance(); }
         assert!(got > 0.0);
+    }
+
+    #[test]
+    fn air_absorption_at_10_khz() {
+        let sr = 48000.0;
+        assert_eq!(air_lowpass(1.0, sr), (1.0, 0.0, 0.0));
+        let (b0, b1, a1) = air_lowpass(10.0, sr);
+        let w = 2.0 * std::f64::consts::PI * 10000.0 / sr;
+        let (c, s) = (w.cos(), w.sin());
+        let num = ((b0 + b1 * c).powi(2) + (b1 * s).powi(2)).sqrt();
+        let den = ((1.0 + a1 * c).powi(2) + (a1 * s).powi(2)).sqrt();
+        let db = 20.0 * (num / den).log10();
+        assert!((db + 0.005 * 10f64.powf(1.5) * 9.0).abs() < 0.01, "{db}");
     }
 
     #[test]

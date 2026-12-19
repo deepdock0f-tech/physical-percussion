@@ -160,7 +160,8 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 - **distance**（スロットごと、1〜10 m）: 聴く位置までの距離。physical-timpani の Distance と同じ舞台で、遠いほど初期反射が直接音に対して強くなる。既定 **8 m**（持ち主決定。参照録音は楽器のすぐ近くで録ったもので、客席側の距離の目安にはならない。docs/GRAN_CASSA.md §7.25）。
 - 全体のパラメータ **Distance lowers level**（既定オフ）: オンのとき、直接音と反射の大きさが 1 m / 距離 で下がる。オフのとき、距離では音の感じだけが変わり、大きさは保つ（ティンパニの "lowers level" と同じ）。
 - 既定の位置（持ち主: [舞台配置の解説](https://easystagecraft.com/blog/how-to-lay-out-a-70-player-orchestra) を参考に）: バスドラムと補助の打楽器は stage right（客席から見て左）の後ろ、ティンパニは中央。並びの順は推定（D）で、大きい楽器ほど外側: Tam-tam −100 %、Gran Cassa −80 %、Piatti −70 %、Suspended Cymbal −60 %、Tom-tom −55 %、Snare −50 %、Triangle −45 %、Tambourine・Woodblocks −40 %、Slapstick −35 %。
-- まだやっていないこと: 楽器そのものの音は 1 m で合わせた音のまま（ティンパニのような、近い音から遠い音への変化や空気による高域の減衰は入れていない）。
+- 近い音から遠い音への変化: Gran Cassa は膜の放射を距離ごとに計算し直す（近いほど一番低い音が強い）。仮の音の楽器にはない。
+- 空気による高域の減衰: 全楽器、距離に応じて（1 kHz で 0.005 dB/m、周波数の 1.5 乗に比例）。
 
 ## 5. パラメータ
 
