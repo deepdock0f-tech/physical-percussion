@@ -21,7 +21,6 @@ use std::f64::consts::PI;
 const NR: usize = 256;
 pub const MAX_MALLETS: usize = 24;
 /// F/F#: the knock's local modes of the hoop (Hz; from the owner's second recording, D)
-const KNOCK_HZ: [f64; 6] = [460.0, 608.0, 750.0, 1152.0, 1268.0, 1406.0];
 /// bending modes per Rute twig
 const TW_MODES: usize = 20;
 /// in-plane bending modes of the hoop (n = 2 ..= HOOP_MODES + 1)
@@ -120,11 +119,12 @@ pub struct Params {
     pub hoop_found_hz: f64,
     /// radiated pressure ∝ ω^hoop_rad_exp · q (D)
     pub hoop_rad_exp: f64,
-    /// F/F#: the knock of the stroke on the wood: short, strongly damped local modes of the hoop where it is
-    /// struck, at the frequencies of the owner's second recording's first 25 ms (KNOCK_HZ), loss factor and
-    /// radiated gain (D)
+    /// F/F#: the ring of the wood where the hoop is struck: six modes at the lines of the owner's single rim stroke
+    /// that the hoop's own modes do not give (`knock_hz`; 149 Hz and its multiples ring for ~0.4 s, so the source is
+    /// probably more than the struck spot: guess), loss factor and radiated gain (D)
     pub knock_eta: f64,
     pub knock_gain: f64,
+    pub knock_hz: [f64; 6],
     /// Muffle (a cloth or felt pad left on the batter head, per-slot switch): disc at r/a, θ = π, radius (m),
     /// mass per area, damping per area; and the same on the carry head as a fraction (0 = batter only)
     pub muffle: bool,
@@ -171,7 +171,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 2.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 1.0, knock_eta: 0.04, knock_gain: 3.0e-4, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -628,7 +628,7 @@ impl GranCassa {
             self.hp_b[k] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
             self.hp_g[k] = w.powf(self.p.hoop_rad_exp);
         }
-        for (k, &f) in KNOCK_HZ.iter().enumerate() {
+        for (k, &f) in self.p.knock_hz.iter().enumerate() {
             let w = 2.0 * PI * f;
             let g = 0.5 * self.p.knock_eta * w;
             let r = (-g * self.dt).exp();
