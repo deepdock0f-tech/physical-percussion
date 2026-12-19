@@ -2,6 +2,7 @@
 
 ## 未リリース
 
+- Gran Cassa の距離: 遠くの釣り合いに裏の膜の打ち消しを入れた（2枚の膜が打ち消し合うモードが遠くで強くなっていたのを直した。docs/GRAN_CASSA.md §7.28）。
 - 距離の操作を physical-timpani と同じにした（持ち主決定）: distance は 0〜10 m で、0.2 m 未満は近いマイク（初期反射なし）。Early reflections のスイッチと量のパラメータは外した（初期反射は距離だけで決まる）。docs/SPEC.md §4e・§4g。
 - Gran Cassa の距離: physical-timpani と同じく、遠いほど各モードが全方向に放射するパワーの釣り合いへ移るようにした（§7.26 では変化が小さかった。docs/GRAN_CASSA.md §7.27）。
 - 空気による高域の減衰を、スロットの距離に応じて全楽器に入れた（8 m で 10 kHz −1.1 dB）。Gran Cassa は、膜の放射を距離ごとに計算し直して、近い音から遠い音へ変わるようにした（docs/GRAN_CASSA.md §7.26、SPEC §4g）。

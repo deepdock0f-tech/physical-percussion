@@ -278,7 +278,7 @@ pub struct GranCassa {
     // far away the hall carries what each mode radiates in all directions (physical-timpani's Distance): the gains for
     // that, from the radiated power over the half space (pb_far, pc_far), scaled by far_norm to the same weight of the
     // low modes as the gains at 1 m; k0 = the lowest mode's wavenumber (the crossfade, as physical-timpani)
-    pb_far: Vec<f64>, pc_far: Vec<f64>, far_norm: f64, k0: f64,
+    pb_far: Vec<f64>, pc_far: Vec<f64>, far_norm: f64, k0: f64, eff1: Vec<f64>,
     gc: Vec<f64>,
     mute_p: Vec<f64>,
     muff_p: Vec<f64>,    // ∫ over the mute patch of Φ_b²
@@ -336,18 +336,21 @@ fn norm(m: usize, z: f64, a: f64) -> f64 {
 /// sinϑ sinφ, cosϑ). Grid: 48 radii × 64 angles (B: the Rayleigh integral, as the far field in `hankel`); only for
 /// modes with k_eff·a ≤ NEAR_KA_MAX (finer shapes would need a finer grid; they keep 1). Clamped to 0.05..20 (a mode
 /// with almost no far field in this direction).
-/// RMS over the half space of a mode's far-field directivity |trig(mφ) Ĥ(k sinϑ)| (the radiated power's amplitude):
-/// √(∫_0^{π/2} c_m Ĥ(k sinϑ)² sinϑ dϑ), c_m = 1 for m = 0, ½ for m > 0 (mean of cos² / sin² over φ).
-fn power_dir(rad: &[f64], m: usize, k: f64, a: f64) -> f64 {
+/// RMS over all directions of a mode's far field from both heads (the radiated power's amplitude): the carry head
+/// faces the other way and its sound reaches the front L cosϑ later, as the listener's model has it (and the back
+/// alike): √(∫_0^{π/2} c_m |Ĥ_b + Ĥ_c e^{−ikL cosϑ}|² sinϑ dϑ), Ĥ at k sinϑ, c_m = 1 for m = 0, ½ for m > 0.
+fn power_pair(rb: &[f64], rc: Option<&[f64]>, m: usize, k: f64, a: f64, l: f64) -> f64 {
     const NT: usize = 24;
     let cm = if m == 0 { 1.0 } else { 0.5 };
     let mut s = 0.0;
     for it in 0..NT {
         let th = (it as f64 + 0.5) / NT as f64 * 0.5 * PI;
-        let h = hankel(rad, m, k * th.sin(), a);
-        s += cm * h * h * th.sin();
+        let hb = hankel(rb, m, k * th.sin(), a);
+        let hc = rc.map_or(0.0, |rc| hankel(rc, m, k * th.sin(), a));
+        // front and back alike: |H_b + H_c e^{−ikL cosϑ}|²
+        s += cm * (hb * hb + hc * hc + 2.0 * hb * hc * (k * l * th.cos()).cos()) * th.sin();
     }
-    (s * 0.5 * PI / NT as f64).sqrt()
+    (s.max(0.0) * 0.5 * PI / NT as f64).sqrt()
 }
 
 fn near_field(rad: &[f64], m: usize, is_sin: bool, a: f64, k: f64, p: &Params, out: &mut [f64; NEAR_D.len()]) {
@@ -460,7 +463,7 @@ impl GranCassa {
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a, depth: l,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0,
+            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0, eff1: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
@@ -502,13 +505,19 @@ impl GranCassa {
                 let mut nf = [1.0; NEAR_D.len()];
                 if keff * a <= NEAR_KA_MAX { near_field(&rb, m, is_sin, a, w / C_AIR, &p, &mut nf); }
                 gc.near.extend_from_slice(&nf);
-                let (mut pbv, mut pcv) = (f64::NAN, f64::NAN); // NaN: the same as at 1 m (set below)
+                // the far set: both heads together (the carry head's sound reaches the front ~L cos ϑ later, as at the
+                // listener), so a mode whose heads cancel stays weak far away too; NaN: the same as at 1 m (set below)
+                let (mut pbv, mut pcv) = (f64::NAN, f64::NAN);
+                let kw = w / C_AIR;
+                // the mode's gain at the listener (1 m) with the carry head's delay, for the normalisation
+                let rc1 = (1.0 + l * l + 2.0 * l * cth).sqrt();
+                let eff = (gbv * gbv + (gcv / rc1).powi(2) + 2.0 * gbv * gcv / rc1 * (kw * (rc1 - 1.0)).cos()).max(0.0).sqrt();
                 if keff * a <= NEAR_KA_MAX {
-                    let sg = |v: f64| if v < 0.0 { -1.0 } else { 1.0 };
-                    pbv = sg(gbv) * RHO_AIR * m0 * power_dir(&rb, m, w / C_AIR, a);
-                    pcv = rc.as_ref().map_or(0.0, |rc| sg(gcv) * RHO_AIR * m0 * power_dir(rc, m, w / C_AIR, a));
+                    let sg = if gbv + gcv * (kw * l * cth).cos() < 0.0 { -1.0 } else { 1.0 };
+                    pbv = sg * RHO_AIR * m0 * power_pair(&rb, rc.as_deref(), m, kw, a, l);
+                    pcv = 0.0;
                 }
-                gc.pb_far.push(pbv); gc.pc_far.push(pcv);
+                gc.pb_far.push(pbv); gc.pc_far.push(pcv); gc.eff1.push(eff);
                 gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.muff_p.push(muff); gc.damp_p.push(damp);
             }
         };
@@ -552,7 +561,7 @@ impl GranCassa {
         let n = gc.m.len();
         gc.gb_far = gc.gb.clone(); gc.gc_far = gc.gc.clone(); gc.gtmp = vec![0.0; n];
         let (mut sn, mut sf) = (0.0, 0.0);
-        for i in 0..n { if gc.w0[i] < 2.0 * PI * FAR_NORM_HZ && !gc.pb_far[i].is_nan() { sn += gc.gb_far[i].powi(2); sf += gc.pb_far[i].powi(2); } }
+        for i in 0..n { if gc.w0[i] < 2.0 * PI * FAR_NORM_HZ && !gc.pb_far[i].is_nan() { sn += gc.eff1[i].powi(2); sf += gc.pb_far[i].powi(2); } }
         gc.far_norm = if sf > 1e-30 { (sn / sf).sqrt() } else { 1.0 };
         gc.k0 = gc.keff.iter().cloned().fold(f64::INFINITY, f64::min);
         for i in 0..n { if gc.pb_far[i].is_nan() { gc.pb_far[i] = gc.gb_far[i] / gc.far_norm; gc.pc_far[i] = gc.gc_far[i] / gc.far_norm; } }
