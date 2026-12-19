@@ -98,6 +98,10 @@ pub struct Params {
     pub rim_bounce_tau: f64,
     /// Rute: number of separate contacts (groups of twigs)
     pub twigs: usize,
+    /// Rute: level of the whole stroke (amplitude ×; D: owner's choice, a Rute at f about 6 dB below hard felt at f)
+    pub rute_level: f64,
+    /// F/F# with a beater (not the Rute): level of the whole stroke (amplitude ×; D: as loud as the Rute at f)
+    pub rim_stick_level: f64,
     /// F/F# (rim): fraction of the force on the hoop that reaches the head at its edge (D)
     pub rim_couple: f64,
     /// Radius (fraction of the head's) at which the hoop's force reaches the head.
@@ -171,7 +175,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rute_level: 6.2, rim_stick_level: 0.081, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -233,6 +237,9 @@ struct Mallet {
     twig: bool,
     /// on the rim (a rigid hoop): the contact does not see the head
     rigid: bool,
+    /// level: the force reaches the head, hoop and knock × g, and the contact sees the head's motion ÷ g
+    /// (the stroke's sound is scaled by g and keeps its shape; `rute_level`, `rim_stick_level`)
+    g: f64,
     /// angle of the stroke (for the hoop's modes)
     th: f64,
 }
@@ -473,7 +480,7 @@ impl GranCassa {
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
         gc.bkb = vec![0.0; n]; gc.bkc = vec![0.0; n];
         let c0 = Contact::from_beater(&crate::kind::Kind::GranCassa.beaters()[0]);
-        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0 }).collect();
+        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0, g: 1.0 }).collect();
         gc.build_hoop();
         gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
         gc.tw_q = gc.tw_a1.clone(); gc.tw_q1 = gc.tw_a1.clone(); gc.tw_q2 = gc.tw_a1.clone(); gc.tw_g = gc.tw_a1.clone(); gc.tw_c = gc.tw_a1.clone();
@@ -600,7 +607,7 @@ impl GranCassa {
             self.tw_b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
             let fc_w = C_AIR * C_AIR / c; // coincidence (rad/s): bending wave speed √(ω c) = c_air
             self.tw_g[i] = gain * w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.twig_sigma_exp);
-            self.tw_c[i] = self.tw_g[i] / (w * w) * accel_scale(w, self.dt);
+            self.tw_c[i] = self.p.rute_level * self.tw_g[i] / (w * w) * accel_scale(w, self.dt);
         }
     }
 
@@ -640,6 +647,15 @@ impl GranCassa {
         }
     }
 
+    /// Set a just-launched mallet's level g (see `Mallet::g`), keeping its distance to the head.
+    fn set_gain(&mut self, slot: usize, g: f64) {
+        let m = &mut self.mallets[slot];
+        let wh: f64 = if m.rigid { 0.0 } else { m.w.iter().zip(&self.q).map(|(a, b)| a * b).sum() };
+        let shift = wh / g - wh;
+        m.y += shift; m.y_prev += shift;
+        m.g = g;
+    }
+
     /// A stroke on the hoop: rigid contact; `rim_couple` of the force reaches the head at its edge.
     fn launch_rim(&mut self, c: Contact, th: f64, v: f64, delay: f64) -> usize {
         let slot = self.launch(c, self.p.rim_couple_r, th, v, delay);
@@ -677,7 +693,7 @@ impl GranCassa {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - (2.0 + delay) * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, th };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, th, g: 1.0 };
         self.sleeping = false;
         self.quiet_count = 0;
         slot
@@ -716,6 +732,7 @@ impl Model for GranCassa {
                     self.launch_rim(ct, tt, vv, dl)
                 } else { self.launch(c, rr, tt, vv, dl) };
                 self.mallets[slot].twig = true;
+                self.set_gain(slot, self.p.rute_level);
                 self.set_twig(slot);
                 self.rattle_slots |= 1 << slot;
             }
@@ -735,6 +752,7 @@ impl Model for GranCassa {
                     self.launch_rim(ct, tt, vv, dl)
                 } else { self.launch(c, rr, tt, vv, dl) };
                 self.mallets[slot].twig = true;
+                self.set_gain(slot, self.p.rute_level);
                 self.set_twig(slot);
             }
         } else {
@@ -742,6 +760,7 @@ impl Model for GranCassa {
             c.mass *= self.p.beater_mass_scale;
             let slot = if rim { self.launch_rim(c, th, v, 0.0) } else { self.launch(c, r, th, v, 0.0) };
             self.mallets[slot].twig = false;
+            if rim { self.set_gain(slot, self.p.rim_stick_level); }
         }
     }
 
@@ -826,7 +845,7 @@ impl Model for GranCassa {
             // far above the head (before landing): no need to look at the head yet
             let k0 = slot * TW_MODES;
             let (tip, gt) = if ms.twig && !ms.rigid { (2.0 * self.tw_q[k0..k0 + TW_MODES].iter().sum::<f64>(), 4.0 * self.tw_b[k0..k0 + TW_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
-            let head = if ms.rigid { 0.0 } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() };
+            let head = if ms.rigid { 0.0 } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() / ms.g };
             let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - tip - head } else { -1.0 };
             let mut force = 0.0;
             if dfree > 0.0 {
@@ -846,12 +865,13 @@ impl Model for GranCassa {
             if force > 0.0 {
                 ms.touched = true;
                 ms.free_for = 0;
-                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
+                let fg = force * ms.g;
+                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * fg; }
                 self.last_force += force;
                 if ms.twig { for k in k0..k0 + TW_MODES { self.tw_q[k] += 2.0 * self.tw_b[k] * force; } }
                 if ms.rigid {
-                    for k in 0..HOOP_MODES { self.hp_q[k] += self.hp_b[k] * (self.hp_n[k] * ms.th).cos() * force; }
-                    for k in 0..6 { self.kn_q[k] += self.kn_b[k] * force; }
+                    for k in 0..HOOP_MODES { self.hp_q[k] += self.hp_b[k] * (self.hp_n[k] * ms.th).cos() * fg; }
+                    for k in 0..6 { self.kn_q[k] += self.kn_b[k] * fg; }
                 }
             } else if ms.touched { ms.free_for += 1; }
             // the player lifts the beater: 5 ms after it left the head (a stroke that never landed: after 0.5 s)
