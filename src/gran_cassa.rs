@@ -21,7 +21,7 @@ use std::f64::consts::PI;
 const NR: usize = 256;
 pub const MAX_MALLETS: usize = 24;
 /// F/F#: the knock's local modes of the hoop (Hz; from the owner's second recording, D)
-const KNOCK_HZ: [f64; 6] = [520.0, 840.0, 1140.0, 1230.0, 1610.0, 2090.0];
+const KNOCK_HZ: [f64; 6] = [460.0, 608.0, 750.0, 1152.0, 1268.0, 1406.0];
 /// bending modes per Rute twig
 const TW_MODES: usize = 20;
 /// in-plane bending modes of the hoop (n = 2 ..= HOOP_MODES + 1)
@@ -101,6 +101,11 @@ pub struct Params {
     pub twigs: usize,
     /// F/F# (rim): fraction of the force on the hoop that reaches the head at its edge (D)
     pub rim_couple: f64,
+    /// Radius (fraction of the head's) at which the hoop's force reaches the head.
+    pub rim_couple_r: f64,
+    /// A blow on the hoop also moves the head's whole edge (hoop, shell and head move together): the axisymmetric
+    /// modes are driven by their mean over the head, times this (0 = off).
+    pub rim_piston: f64,
     /// F/F# with the Rute: effective mass of a twig's tip on the hoop (kg; ≈ 0.24 × 1.1 g twig)
     pub rim_tip_mass: f64,
     /// F/F# with the Rute: hardness (0..1) of a twig's tip on the hoop (D)
@@ -166,7 +171,7 @@ impl Default for Params {
             e_mod: 4.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
-            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 3.0, hoop_eta: 0.008, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 1.0, knock_eta: 0.03, knock_gain: 1.0e-4, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
+            twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 2.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 300.0, hoop_rad_exp: 1.0, knock_eta: 0.04, knock_gain: 3.0e-4, twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
             pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, out_gain: 8.0e-2, berger: true,
         }
@@ -246,6 +251,7 @@ pub struct GranCassa {
     kc: Vec<f64>,
     keff: Vec<f64>,      // rms wavenumber of the batter part (contact filter)
     radial: Vec<f64>,    // batter radial shape, NR per mode
+    pist: Vec<f64>,      // batter shape's mean over the head (0 unless m = 0): how a moving edge drives the mode
     gb: Vec<f64>,        // far-field pressure per unit acceleration, batter / carry
     share_b: Vec<f64>,   // the batter's part of each mode (1 for the higher modes, which are the batter's alone)
     mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, mix_d: Vec<f64>, // mode mixing: own weight and sparse rows (empty when mix = 0)
@@ -315,6 +321,14 @@ fn accel_scale(w: f64, dt: f64) -> f64 {
     w * w / (4.0 * s * s)
 }
 
+/// Mean of R over the disc: 2 ∫_0^1 R(ρ) ρ dρ on the radial table (trapezoid).
+fn disc_mean(rad: &[f64]) -> f64 {
+    let d = 1.0 / (NR - 1) as f64;
+    let mut s = 0.0;
+    for k in 0..NR { let wgt = if k == 0 || k == NR - 1 { 0.5 } else { 1.0 }; s += wgt * rad[k] * k as f64 * d; }
+    2.0 * s * d
+}
+
 /// ∫_0^a R(r) J_m(κ r) r dr on the radial table (trapezoid).
 fn hankel(rad: &[f64], m: usize, kappa: f64, a: f64) -> f64 {
     let dr = a / (NR - 1) as f64;
@@ -373,7 +387,7 @@ impl GranCassa {
         } else { (l * cth, 1.0) };
         let mut gc = GranCassa {
             p, sr, dt: 1.0 / sr, radius: a,
-            m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
+            m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
             gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl: p.e_mod * tab::H_HEAD / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
@@ -412,6 +426,7 @@ impl GranCassa {
                 if let Some(rc) = rc.as_ref() { damp += patch_integral(rc, m, is_sin, a, 0.6, PI, &dths, p.damp_radius); }
                 gc.m.push(m as u16); gc.is_sin.push(is_sin); gc.w0.push(w); gc.gamma0.push(gamma);
                 gc.kb.push(kb); gc.kc.push(kc); gc.keff.push(keff); gc.radial.extend_from_slice(&rb);
+                gc.pist.push(if m == 0 { disc_mean(&rb) } else { 0.0 });
                 gc.gb.push(gbv); gc.gc.push(gcv); gc.share_b.push(share); gc.mute_p.push(mute); gc.muff_p.push(muff); gc.damp_p.push(damp);
             }
         };
@@ -627,12 +642,13 @@ impl GranCassa {
 
     /// A stroke on the hoop: rigid contact; `rim_couple` of the force reaches the head at its edge.
     fn launch_rim(&mut self, c: Contact, th: f64, v: f64, delay: f64) -> usize {
-        let slot = self.launch(c, 0.97, th, v, delay);
+        let slot = self.launch(c, self.p.rim_couple_r, th, v, delay);
         let k = self.p.rim_couple;
         // on the hard hoop the contact is short and set by the twig's tip alone: about a quarter of a twig's mass
         // (first cantilever mode's effective tip mass 0.24 m); the twig's modes are driven by that force (not coupled back)
         let m = &mut self.mallets[slot];
-        for w in m.w.iter_mut() { *w *= k; }
+        let g = self.p.rim_piston;
+        for (w, p) in m.w.iter_mut().zip(&self.pist) { *w = *w * k + g * p; }
         m.rigid = true;
         self.hp_on = true;
         m.y = -(2.0 + delay) * v * self.dt; m.y_prev = m.y - v * self.dt; m.delta_prev = m.y;
