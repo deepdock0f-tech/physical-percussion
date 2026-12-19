@@ -282,8 +282,9 @@ pub struct GranCassa {
     pub last_force: f64,
     pub max_contact_samples: u32,
     // Rute twigs' bending modes, MAX_MALLETS × TW_MODES (one bank per mallet slot)
-    tw_a1: Vec<f64>, tw_a2: Vec<f64>, tw_b: Vec<f64>, tw_q: Vec<f64>, tw_q1: Vec<f64>, tw_g: Vec<f64>,
+    tw_a1: Vec<f64>, tw_a2: Vec<f64>, tw_b: Vec<f64>, tw_q: Vec<f64>, tw_q1: Vec<f64>, tw_q2: Vec<f64>, tw_g: Vec<f64>, tw_c: Vec<f64>,
     tw_on: bool,
+    tw_hp: [f64; 5], tw_hz: [f64; 4], // 2nd-order high-pass on the twigs' sound (coefficients b0 b1 b2 a1 a2; state)
     /// Rute: twigs slapping each other after the stroke (impulse size now, its decay per sample, twig slots in use)
     rattle: f64,
     rattle_decay: f64,
@@ -292,13 +293,26 @@ pub struct GranCassa {
     burst_decay: f64,
     hp_a1: [f64; HOOP_MODES], hp_a2: [f64; HOOP_MODES], hp_b: [f64; HOOP_MODES], hp_q: [f64; HOOP_MODES], hp_q1: [f64; HOOP_MODES], hp_g: [f64; HOOP_MODES], hp_n: [f64; HOOP_MODES],
     hp_on: bool,
-    kn_a1: [f64; 6], kn_a2: [f64; 6], kn_b: [f64; 6], kn_q: [f64; 6], kn_q1: [f64; 6], kn_w2: [f64; 6],
+    kn_a1: [f64; 6], kn_a2: [f64; 6], kn_b: [f64; 6], kn_q: [f64; 6], kn_q1: [f64; 6], kn_q2: [f64; 6], kn_w2: [f64; 6],
     contact_samples: u32,
 }
 
 fn norm(m: usize, z: f64, a: f64) -> f64 {
     let lam = if m == 0 { 2.0 * PI } else { PI };
     1.0 / (lam * a * a / 2.0 * bessel::jn(m + 1, z).powi(2)).sqrt()
+}
+
+/// 2nd-order Butterworth high-pass (bilinear): [b0, b1, b2, a1, a2].
+fn hp2(fc: f64, sr: f64) -> [f64; 5] {
+    let k = (PI * fc / sr).tan();
+    let n = 1.0 / (1.0 + std::f64::consts::SQRT_2 * k + k * k);
+    [n, -2.0 * n, n, 2.0 * (k * k - 1.0) * n, (1.0 - std::f64::consts::SQRT_2 * k + k * k) * n]
+}
+
+/// Scale that turns the second difference of q into −ω²q at the mode's own frequency (1/dt² · ω²dt² / (4 sin²(ωdt/2))).
+fn accel_scale(w: f64, dt: f64) -> f64 {
+    let s = (0.5 * w * dt).sin();
+    w * w / (4.0 * s * s)
 }
 
 /// ∫_0^a R(r) J_m(κ r) r dr on the radial table (trapezoid).
@@ -366,8 +380,8 @@ impl GranCassa {
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
             rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
-            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_g: vec![], tw_on: false, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0, burst: 0.0, burst_decay: 0.0,
-            hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false, kn_a1: [0.0; 6], kn_a2: [0.0; 6], kn_b: [0.0; 6], kn_q: [0.0; 6], kn_q1: [0.0; 6], kn_w2: [0.0; 6],
+            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_q2: vec![], tw_g: vec![], tw_c: vec![], tw_hp: hp2(150.0, sr), tw_hz: [0.0; 4], tw_on: false, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0, burst: 0.0, burst_decay: 0.0,
+            hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false, kn_a1: [0.0; 6], kn_a2: [0.0; 6], kn_b: [0.0; 6], kn_q: [0.0; 6], kn_q1: [0.0; 6], kn_q2: [0.0; 6], kn_w2: [0.0; 6],
         };
         let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
         let r_at = |k: usize| k as f64 / (NR - 1) as f64;
@@ -447,7 +461,7 @@ impl GranCassa {
         gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0 }).collect();
         gc.build_hoop();
         gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
-        gc.tw_q = gc.tw_a1.clone(); gc.tw_q1 = gc.tw_a1.clone(); gc.tw_g = gc.tw_a1.clone();
+        gc.tw_q = gc.tw_a1.clone(); gc.tw_q1 = gc.tw_a1.clone(); gc.tw_q2 = gc.tw_a1.clone(); gc.tw_g = gc.tw_a1.clone(); gc.tw_c = gc.tw_a1.clone();
         gc.update_coeffs(false);
         gc
     }
@@ -561,8 +575,8 @@ impl GranCassa {
             let bl = match k { 0 => 1.8751, 1 => 4.6941, 2 => 7.8548, 3 => 10.9955, _ => (2 * k + 1) as f64 * PI / 2.0 };
             let w = bl * bl / (l * l) * c;
             let i = slot * TW_MODES + k;
-            self.tw_q[i] = 0.0; self.tw_q1[i] = 0.0;
-            if w > 2.0 * PI * 12000.0 || w * self.dt > 0.9 * PI { self.tw_a1[i] = 0.0; self.tw_a2[i] = 0.0; self.tw_b[i] = 0.0; self.tw_g[i] = 0.0; continue; }
+            self.tw_q[i] = 0.0; self.tw_q1[i] = 0.0; self.tw_q2[i] = 0.0;
+            if w > 2.0 * PI * 12000.0 || w * self.dt > 0.9 * PI { self.tw_a1[i] = 0.0; self.tw_a2[i] = 0.0; self.tw_b[i] = 0.0; self.tw_g[i] = 0.0; self.tw_c[i] = 0.0; continue; }
             let g = 0.5 * self.p.twig_eta * w;
             let r = (-g * self.dt).exp();
             let wd = (w * w - g * g).max(1e-6).sqrt();
@@ -571,6 +585,7 @@ impl GranCassa {
             self.tw_b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
             let fc_w = C_AIR * C_AIR / c; // coincidence (rad/s): bending wave speed √(ω c) = c_air
             self.tw_g[i] = gain * w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.twig_sigma_exp);
+            self.tw_c[i] = self.tw_g[i] / (w * w) * accel_scale(w, self.dt);
         }
     }
 
@@ -606,7 +621,7 @@ impl GranCassa {
             self.kn_a1[k] = 2.0 * r * (wd * self.dt).cos();
             self.kn_a2[k] = r * r;
             self.kn_b[k] = r * self.dt * (wd * self.dt).sin() / (wd * 0.05);
-            self.kn_w2[k] = w * w;
+            self.kn_w2[k] = accel_scale(w, self.dt);
         }
     }
 
@@ -721,10 +736,10 @@ impl Model for GranCassa {
     fn silence(&mut self) {
         for x in self.q.iter_mut().chain(self.q1.iter_mut()).chain(self.delay.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.active = false; }
-        for x in self.tw_q.iter_mut().chain(self.tw_q1.iter_mut()) { *x = 0.0; }
+        for x in self.tw_q.iter_mut().chain(self.tw_q1.iter_mut()).chain(self.tw_q2.iter_mut()) { *x = 0.0; }
         self.rattle = 0.0; self.burst = 0.0;
-        self.tw_on = false;
-        self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.hp_on = false; self.kn_q = [0.0; 6]; self.kn_q1 = [0.0; 6];
+        self.tw_on = false; self.tw_hz = [0.0; 4];
+        self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.hp_on = false; self.kn_q = [0.0; 6]; self.kn_q1 = [0.0; 6]; self.kn_q2 = [0.0; 6];
         self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
     }
 
@@ -764,7 +779,7 @@ impl Model for GranCassa {
             let mut e = 0.0f64;
             for k in 0..MAX_MALLETS * TW_MODES {
                 let qn = self.tw_a1[k] * self.tw_q[k] - self.tw_a2[k] * self.tw_q1[k];
-                self.tw_q1[k] = self.tw_q[k]; self.tw_q[k] = qn;
+                self.tw_q2[k] = self.tw_q1[k]; self.tw_q1[k] = self.tw_q[k]; self.tw_q[k] = qn;
                 e = e.max((self.tw_g[k] * qn).abs());
             }
             if e < 1e-9 && !self.mallets.iter().any(|m| m.active && m.twig) { self.tw_on = false; }
@@ -773,7 +788,7 @@ impl Model for GranCassa {
         if self.hp_on {
             for k in 0..6 {
                 let qn = self.kn_a1[k] * self.kn_q[k] - self.kn_a2[k] * self.kn_q1[k];
-                self.kn_q1[k] = self.kn_q[k]; self.kn_q[k] = qn;
+                self.kn_q2[k] = self.kn_q1[k]; self.kn_q1[k] = self.kn_q[k]; self.kn_q[k] = qn;
             }
             let mut e = 0.0f64;
             for k in 0..HOOP_MODES {
@@ -858,13 +873,21 @@ impl Model for GranCassa {
             for k in 0..HOOP_MODES { ph -= self.hp_g[k] * self.hp_q[k]; }
             y += self.p.hoop_gain * ph;
             let mut pk = 0.0;
-            for k in 0..6 { pk -= self.kn_w2[k] * self.kn_q[k]; }
+            // acceleration as the second difference of q (−ω²q alone would also radiate the slow contact force itself)
+            for k in 0..6 { pk += self.kn_w2[k] * (self.kn_q[k] - 2.0 * self.kn_q1[k] + self.kn_q2[k]); }
             y += self.p.knock_gain * pk;
         }
         if self.tw_on {
             let mut pt = 0.0;
-            for k in 0..MAX_MALLETS * TW_MODES { pt -= self.tw_g[k] * self.tw_q[k]; }
-            y += pt;
+            for k in 0..MAX_MALLETS * TW_MODES { pt += self.tw_c[k] * (self.tw_q[k] - 2.0 * self.tw_q1[k] + self.tw_q2[k]); }
+            // each mode's radiation weight holds at its own frequency; the slow part of the force (the train of
+            // twig slaps is all one sign) would leak through the highest modes, but a thin rod (dipole, ka ≪ 1)
+            // hardly radiates below ~150 Hz (∝ ω³): a 2nd-order high-pass there (B)
+            let [b0, b1, b2, a1, a2] = self.tw_hp;
+            let [x1, x2, y1, y2] = self.tw_hz;
+            let yo = b0 * pt + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            self.tw_hz = [pt, x1, yo, y1];
+            y += yo;
         }
         // sleep when silent (saves the loops of an idle slot)
         if !any && big < 1e-20 && !self.tw_on && !self.hp_on { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
