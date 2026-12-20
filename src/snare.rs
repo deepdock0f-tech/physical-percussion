@@ -768,11 +768,24 @@ impl Model for Snare {
             }
         }
         // 4) far-field pressure, the snare head delayed; strain energies for the next sample's tension
-        let (mut sb, mut sc, mut eb, mut ec) = (0.0, 0.0, 0.0, 0.0);
-        let mut moving = 0.0f64;
+        let (mut sb, mut sc, mut eb, mut ec, mut moving);
         {
             let (q, q1, gb, gc, kb, kc) = (&self.q[..n], &self.q1[..n], &self.gb[..n], &self.gc[..n], &self.kb[..n], &self.kc[..n]);
-            for i in 0..n {
+            // four partial sums per quantity, so the loop vectorizes (the sums differ from a plain loop by rounding only)
+            let mut acc = [[0.0f64; 4]; 5];
+            let n4 = n - n % 4;
+            for i in (0..n4).step_by(4) {
+                for l in 0..4 {
+                    let v = q[i + l] - q1[i + l];
+                    let q2 = q[i + l] * q[i + l];
+                    acc[0][l] += gb[i + l] * v; acc[1][l] += gc[i + l] * v;
+                    acc[2][l] += kb[i + l] * q2; acc[3][l] += kc[i + l] * q2;
+                    acc[4][l] += v * v;
+                }
+            }
+            let red = |a: [f64; 4]| (a[0] + a[1]) + (a[2] + a[3]);
+            sb = red(acc[0]); sc = red(acc[1]); eb = red(acc[2]); ec = red(acc[3]); moving = red(acc[4]);
+            for i in n4..n {
                 let v = q[i] - q1[i];
                 sb += gb[i] * v; sc += gc[i] * v;
                 let q2 = q[i] * q[i];
