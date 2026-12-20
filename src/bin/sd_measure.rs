@@ -2,7 +2,7 @@
 //!
 //!     cargo run --release --bin sd_measure -- [--wav DIR] [--vel V]
 //!
-//! Size index 2 is the piccolo (14" x 3.5") of the table: measured here against the owner's reference, not a slot preset.
+//! Size index 2 is the piccolo (13" x 3.5") of the table: measured here against the owner's reference, not a slot preset.
 
 use percussion_core::keymap::Art;
 use percussion_core::kind::Kind;

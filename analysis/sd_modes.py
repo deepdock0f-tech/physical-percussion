@@ -22,7 +22,8 @@ N_TRACK = 6
 H_B, H_C = 0.254e-3, 0.0762e-3
 SIGMA_B = 1380.0 * H_B + 0.025
 SIGMA_C = 1380.0 * H_C
-A = 0.1778  # 14" head, radius (m)
+A = 0.1778  # 14" head, radius (m); the piccolo of the references is 13" (owner 2026-12-20)
+A13 = 0.1651
 # the exterior air matrices are interpolated on a log grid in frequency: the snare's range
 G.F_GRID = np.geomspace(30.0, 12000.0, 160)
 _CACHE = {}
@@ -38,14 +39,15 @@ def setup(a, m, L):
 # Tuning (class A: the maker's stated tuning of the reference drums, Black Swamp Percussion): the note of each head
 # is taken as its own (1,1) frequency in vacuo, f11 = (3.8317 / 2 pi a) sqrt(T / sigma). This choice is checked, not
 # fitted: with it the lowest coupled mode lands within 1-4 % of the strongest peak of each reference (docs/SNARE.md §3).
-# (name, shell depth m, batter note Hz, snare-head note Hz); sizes in the order of the slot presets (kind.rs)
+# (name, radius m, shell depth m, batter note Hz, snare-head note Hz); sizes in the order of the slot presets (kind.rs).
+# Sizes of the reference drums from the owner (2026-12-20): 14" x 5", 14" x 6.5", piccolo 13" x 3.5"
 SIZES = [
-    ("5in", 0.127, 466.16, 659.26),      # 14" x 5":   B-flat on top, E on the bottom
-    ("6.5in", 0.165, 440.00, 622.25),    # 14" x 6.5": A on top, E-flat on the bottom
-    ("piccolo", 0.0889, 523.25, 739.99), # 14" x 3.5" (depth a guess, D): C on top, F-sharp on the bottom
+    ("5in", A, 0.127, 466.16, 659.26),        # 14" x 5":   B-flat on top, E on the bottom
+    ("6.5in", A, 0.165, 440.00, 622.25),      # 14" x 6.5": A on top, E-flat on the bottom
+    ("piccolo", A13, 0.0889, 523.25, 739.99), # 13" x 3.5": C on top, F-sharp on the bottom
 ]
-def tension(f11, sigma):
-    return sigma * (2 * np.pi * f11 * A / 3.8317) ** 2
+def tension(f11, sigma, a=A):
+    return sigma * (2 * np.pi * f11 * a / 3.8317) ** 2
 
 def solve_m(a, m, L, Tb, Tc, ntrack=2 * N_TRACK, iters=40):
     P = setup(a, m, L); kk = (P['j'] / a) ** 2
@@ -79,12 +81,12 @@ def explore(Tb, Tc, L, mmax=4, ntrack=6):
     return res
 
 def one_size(name):
-    _, L, fb, fc = next(s for s in SIZES if s[0] == name)
-    Tb, Tc = tension(fb, SIGMA_B), tension(fc, SIGMA_C)
+    _, a, L, fb, fc = next(s for s in SIZES if s[0] == name)
+    Tb, Tc = tension(fb, SIGMA_B, a), tension(fc, SIGMA_C, a)
     modes = []
     for m in range(M_MAX + 1):
-        modes += solve_m(A, m, L, Tb, Tc)
-    return dict(name=name, radius=A, depth=L, T_batter=float(Tb), T_carry=float(Tc), note_b=fb, note_c=fc, modes=modes)
+        modes += solve_m(a, m, L, Tb, Tc)
+    return dict(name=name, radius=a, depth=L, T_batter=float(Tb), T_carry=float(Tc), note_b=fb, note_c=fc, modes=modes)
 
 def write():
     out = dict(sigma_b=SIGMA_B, sigma_c=SIGMA_C, h_b=H_B, h_c=H_C, nb=NB, m_max=M_MAX, sizes=[one_size(s[0]) for s in SIZES])
@@ -116,12 +118,12 @@ def write():
 if __name__ == "__main__" and sys.argv[1] == "explore":
     explore(float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]))
 if __name__ == "__main__" and sys.argv[1] == "check":
-    for name, L, fb, fc in SIZES:
-        Tb, Tc = tension(fb, SIGMA_B), tension(fc, SIGMA_C)
-        f0 = min(d['f'] for d in solve_m(A, 0, L, Tb, Tc, ntrack=1))
+    for name, a, L, fb, fc in SIZES:
+        Tb, Tc = tension(fb, SIGMA_B, a), tension(fc, SIGMA_C, a)
+        f0 = min(d['f'] for d in solve_m(a, 0, L, Tb, Tc, ntrack=1))
         print(f"{name}: T_b {Tb:.0f} N/m, T_c {Tc:.0f} N/m, lowest mode {f0:.1f} Hz")
 if __name__ == "__main__" and sys.argv[1] == "write":
     write()
 
 if __name__ == "__main__" and sys.argv[1] == "ext":
-    setup(A, int(sys.argv[2]), 0.127)
+    setup(float(sys.argv[3]) if len(sys.argv) > 3 else A, int(sys.argv[2]), 0.127)
