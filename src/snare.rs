@@ -231,6 +231,14 @@ pub struct Snare {
     node_t: Vec<f64>,
     node_right: Vec<usize>,
     node_ktv: Vec<f64>,
+    // per node, kept in step with cnode (update_coeffs): dt²/m · tension/spacing, the implicit compliance c = dt²/m + cnode,
+    // and 1 + k c (the contact's denominator when wire_lambda = 0); the sample indices with the rim mapped to the zero slot
+    node_kd: Vec<f64>,
+    node_c: Vec<f64>,
+    node_den: Vec<f64>,
+    node_li: Vec<usize>,
+    node_ri: Vec<usize>,
+    // the head at the sampling points, and the forces on them; one more slot at the end that stays 0 (the rim)
     wc: Vec<f64>,
     fc: Vec<f64>,
     wire_end: f64,
@@ -276,7 +284,7 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], wc: vec![], fc: vec![],
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_ri: vec![], wc: vec![], fc: vec![],
             wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
@@ -310,11 +318,14 @@ impl Snare {
                 else { sd.node_left.push(g * ns + sp as usize); sd.node_t.push(sp - sp.floor()); }
             }
         }
-        sd.wc = vec![0.0; samples.len()]; sd.fc = vec![0.0; samples.len()];
+        sd.wc = vec![0.0; samples.len() + 1]; sd.fc = vec![0.0; samples.len() + 1];
         sd.node_right = (0..nodes.len()).map(|j| {
             let (g, l) = (j / nn, sd.node_left[j]);
             if l == usize::MAX { g * ns } else if (l + 1) % ns == 0 { usize::MAX } else { l + 1 }
         }).collect();
+        let pad = samples.len();
+        sd.node_li = sd.node_left.iter().map(|&l| if l == usize::MAX { pad } else { l }).collect();
+        sd.node_ri = sd.node_right.iter().map(|&r| if r == usize::MAX { pad } else { r }).collect();
         let zl = p.wire_zone.max(1).min(nn);
         let zpg = (nn + zl - 1) / zl;
         sd.node_zone = (0..nodes.len()).map(|j| (j / nn) * zpg + (j % nn) / zl).collect();
@@ -509,8 +520,11 @@ impl Snare {
             }
         }
         let nc = self.nc;
-        let ns = self.wc.len();
-        self.cnode = (0..self.u.len()).map(|j| {
+        let ns = self.wc.len().saturating_sub(1);
+        let cnode = std::mem::take(&mut self.cnode);
+        let mut cnode = cnode;
+        cnode.resize(self.u.len(), 0.0);
+        for j in 0..self.u.len() { cnode[j] = {
             let (l, t) = (self.node_left[j], self.node_t[j]);
             let edge = |i: usize| i == usize::MAX || i >= ns;
             let ph = |k: usize, i: usize| if edge(i) { 0.0 } else { self.phi[i * nc + k] };
@@ -518,7 +532,18 @@ impl Snare {
             (0..nc).map(|k| { let v = (1.0 - t) * ph(k, l) + t * ph(k, right); self.b[k] * v * v }).sum::<f64>()
                 // the high modes give way under the node too (their displacement is not fed back, their compliance is)
                 + (0..self.nh).map(|k| self.b[self.nc + k] * self.psi[j * self.nh + k].powi(2)).sum::<f64>()
-        }).collect::<Vec<_>>();
+        }; }
+        self.cnode = cnode;
+        let ddt = self.dt * self.dt / self.node_m.max(1e-30);
+        let kw = self.p.wire_k;
+        let nnodes = self.u.len();
+        self.node_kd.resize(nnodes, 0.0); self.node_c.resize(nnodes, 0.0); self.node_den.resize(nnodes, 0.0);
+        for j in 0..nnodes {
+            self.node_kd[j] = ddt * self.node_ktv[j];
+            let c = ddt + self.cnode[j];
+            self.node_c[j] = c;
+            self.node_den[j] = 1.0 + kw * c;
+        }
     }
 
     fn rand(&mut self) -> f64 {
@@ -669,52 +694,57 @@ impl Model for Snare {
         if nc > 0 && self.snares_on {
             for x in self.fmode.iter_mut().chain(self.zf.iter_mut()).chain(self.fc.iter_mut()) { *x = 0.0; }
             // the head at the sampling points (low modes)
-            let ns = self.wc.len();
+            let ns = self.wc.len() - 1;
             {
                 let q = &self.q[..nc];
                 for i in 0..ns {
                     self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], q);
                 }
             }
-            let (m_node, gam) = (self.node_m, self.p.wire_gamma);
+            let gam = self.p.wire_gamma;
             let damp = (1.0 - gam * dt).max(0.0);
             let (kw, lw) = (self.p.wire_k, self.p.wire_lambda);
             let end = self.wire_end;
-            let ddt = dt * dt / m_node;
+            let ddt = dt * dt / self.node_m;
             let nnodes = self.u.len();
+            let ng = nnodes / nn;
             let (u, u1, dprev, fc, zf) = (&mut self.u, &mut self.u1, &mut self.dprev, &mut self.fc, &mut self.zf);
-            let (wc, nl, nr, nt, ktv, cnode, zone, sign) = (&self.wc, &self.node_left, &self.node_right, &self.node_t, &self.node_ktv, &self.cnode, &self.node_zone, &self.node_sign);
-            let mut uprev_left = end;   // u of the previous node before this step (the string uses the old values)
-            for j in 0..nnodes {
-                let first = j % nn == 0;
-                let last = j % nn == nn - 1;
-                let ul = if first { end } else { uprev_left };
-                let ur = if last { end } else { u[j + 1] };
-                let uj = u[j];
-                let ufree = uj + damp * (uj - u1[j]) + ddt * ktv[j] * (ul - 2.0 * uj + ur);
-                let (l, r, t) = (nl[j], nr[j], nt[j]);
-                let wl = if l == usize::MAX { 0.0 } else { wc[l] };
-                let wr = if r == usize::MAX { 0.0 } else { wc[r] };
-                let dfree = (1.0 - t) * wl + t * wr - ufree;
-                let mut force = 0.0;
-                if dfree > 0.0 {
-                    // linear spring with Hunt–Crossley damping, solved in closed form (the damping factor from the
-                    // predicted rate): d = dfree − c F, F = k h d  →  F = k h dfree / (1 + k h c)
-                    let c = ddt + cnode[j];
-                    let kh = kw * (1.0 + lw * (dfree - dprev[j]) / dt).max(0.0);
-                    force = kh * dfree / (1.0 + kh * c);
-                    dprev[j] = dfree - c * force;
-                    if l != usize::MAX { fc[l] += (1.0 - t) * force; }
-                    if r != usize::MAX { fc[r] += t * force; }
-                    zf[zone[j]] += sign[j] * force;
-                } else { dprev[j] = 0.0; }
-                self.wire_force += force;
-                uprev_left = uj;
-                u1[j] = uj;
-                let un = ufree + ddt * force;
-                u[j] = un;
-                wire_motion = wire_motion.max((un - uj).abs());
+            let (wc, li, ri, nt, kd, cc, den, zone, sign) = (&self.wc, &self.node_li, &self.node_ri, &self.node_t, &self.node_kd, &self.node_c, &self.node_den, &self.node_zone, &self.node_sign);
+            let mut wire_force = 0.0;
+            for g in 0..ng {
+                let base = g * nn;
+                let mut uprev_left = end;   // u of the previous node before this step (the string uses the old values)
+                for k in 0..nn {
+                    let j = base + k;
+                    let ul = uprev_left;
+                    let ur = if k + 1 == nn { end } else { u[j + 1] };
+                    let uj = u[j];
+                    let ufree = uj + damp * (uj - u1[j]) + kd[j] * (ul - 2.0 * uj + ur);
+                    let (l, r, t) = (li[j], ri[j], nt[j]);
+                    let dfree = (1.0 - t) * wc[l] + t * wc[r] - ufree;
+                    let mut force = 0.0;
+                    if dfree > 0.0 {
+                        // linear spring with Hunt–Crossley damping, solved in closed form (the damping factor from the
+                        // predicted rate): d = dfree − c F, F = k h d  →  F = k h dfree / (1 + k h c)
+                        let c = cc[j];
+                        force = if lw == 0.0 { kw * dfree / den[j] } else {
+                            let kh = kw * (1.0 + lw * (dfree - dprev[j]) / dt).max(0.0);
+                            kh * dfree / (1.0 + kh * c)
+                        };
+                        dprev[j] = dfree - c * force;
+                        fc[l] += (1.0 - t) * force;
+                        fc[r] += t * force;
+                        zf[zone[j]] += sign[j] * force;
+                    } else { dprev[j] = 0.0; }
+                    wire_force += force;
+                    uprev_left = uj;
+                    u1[j] = uj;
+                    let un = ufree + ddt * force;
+                    u[j] = un;
+                    wire_motion = wire_motion.max((un - uj).abs());
+                }
             }
+            self.wire_force = wire_force;
             for i in 0..ns {
                 let f = self.fc[i];
                 if f == 0.0 { continue; }
