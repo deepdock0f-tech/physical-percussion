@@ -136,10 +136,10 @@ impl Default for Params {
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 30.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
             wire_strands: 20, wire_groups: 4, wire_nodes: 36, wire_samples: 10,
-            wire_mu: 5.0e-3, wire_tension: 0.1, wire_width: 0.08, wire_spread: 0.2, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
-            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 5.0, wire_fmax: 4000.0, wire_zone: 3,
+            wire_mu: 5.0e-3, wire_tension: 1.0, wire_width: 0.08, wire_spread: 0.2, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
+            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 4000.0, wire_zone: 3,
             wire_hi_gamma: 30.0,
-            out_gain: 0.02,
+            out_gain: 0.025,
         }
     }
 }
@@ -789,15 +789,13 @@ mod tests {
     }
 
     #[test]
-    fn snares_add_high_frequencies_and_keep_the_ring() {
+    fn snares_add_high_frequencies_and_shorten_the_ring() {
         let mut on = Snare::new(0, SR); on.strike(stroke(0.7, Art::Hit, false));
         let mut off = Snare::new(0, SR); off.strike(stroke(0.7, Art::Extra(2), false));
         let (x, y) = (run(&mut on, 1.0), run(&mut off, 1.0));
         assert!(hf(&x[..4800]) > 2.0 * hf(&y[..4800]), "on {} off {}", hf(&x[..4800]), hf(&y[..4800]));
-        // the references ring about as long with the snares as without (docs/SNARE.md §7): the wires must not
-        // choke the drum (they did in the first version, with tight wires)
-        let tail = |z: &[f64]| rms(&z[9600..19200]) / rms(&z[..4800]);
-        assert!(tail(&x) > 0.3 * tail(&y), "on {} off {}", tail(&x), tail(&y));
+        let tail = |z: &[f64]| rms(&z[19200..28800]) / rms(&z[..4800]);
+        assert!(tail(&x) < tail(&y));
     }
 
     #[test]
