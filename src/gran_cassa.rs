@@ -18,7 +18,7 @@ use crate::kind::Beater;
 use crate::model::{Model, Stroke};
 use std::f64::consts::PI;
 
-const NR: usize = 256;
+pub(crate) const NR: usize = 256;
 pub const MAX_MALLETS: usize = 24;
 /// F/F#: the knock's local modes of the hoop (Hz; from the owner's second recording, D)
 /// bending modes per Rute twig
@@ -357,7 +357,7 @@ pub struct GranCassa {
     contact_samples: u32,
 }
 
-fn norm(m: usize, z: f64, a: f64) -> f64 {
+pub(crate) fn norm(m: usize, z: f64, a: f64) -> f64 {
     let lam = if m == 0 { 2.0 * PI } else { PI };
     1.0 / (lam * a * a / 2.0 * bessel::jn(m + 1, z).powi(2)).sqrt()
 }
@@ -415,7 +415,7 @@ fn near_field(rad: &[f64], m: usize, is_sin: bool, a: f64, k: f64, p: &Params, o
 }
 
 /// 2nd-order Butterworth high-pass (bilinear): [b0, b1, b2, a1, a2].
-fn hp2(fc: f64, sr: f64) -> [f64; 5] {
+pub(crate) fn hp2(fc: f64, sr: f64) -> [f64; 5] {
     let k = (PI * fc / sr).tan();
     let n = 1.0 / (1.0 + std::f64::consts::SQRT_2 * k + k * k);
     [n, -2.0 * n, n, 2.0 * (k * k - 1.0) * n, (1.0 - std::f64::consts::SQRT_2 * k + k * k) * n]
@@ -436,7 +436,7 @@ fn disc_mean(rad: &[f64]) -> f64 {
 }
 
 /// ∫_0^a R(r) J_m(κ r) r dr on the radial table (trapezoid).
-fn hankel(rad: &[f64], m: usize, kappa: f64, a: f64) -> f64 {
+pub(crate) fn hankel(rad: &[f64], m: usize, kappa: f64, a: f64) -> f64 {
     let dr = a / (NR - 1) as f64;
     let mut s = 0.0;
     for k in 0..NR {
@@ -448,7 +448,7 @@ fn hankel(rad: &[f64], m: usize, kappa: f64, a: f64) -> f64 {
 }
 
 /// ∫ over discs (centre r0·a, θ0 ± dθ, radius rp) of (R(r) trig(mθ))², by a polar grid in each disc.
-fn patch_integral(rad: &[f64], m: usize, is_sin: bool, a: f64, r0: f64, th0: f64, dth: &[f64], rp: f64) -> f64 {
+pub(crate) fn patch_integral(rad: &[f64], m: usize, is_sin: bool, a: f64, r0: f64, th0: f64, dth: &[f64], rp: f64) -> f64 {
     const NRING: usize = 5; const NANG: usize = 12;
     let mut s = 0.0;
     for &d in dth {
@@ -470,7 +470,7 @@ fn patch_integral(rad: &[f64], m: usize, is_sin: bool, a: f64, r0: f64, th0: f64
     s
 }
 
-fn interp(rad: &[f64], r: f64) -> f64 {
+pub(crate) fn interp(rad: &[f64], r: f64) -> f64 {
     let x = r.clamp(0.0, 1.0) * (NR - 1) as f64;
     let i = (x as usize).min(NR - 2);
     let f = x - i as f64;
