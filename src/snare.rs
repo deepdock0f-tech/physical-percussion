@@ -21,6 +21,8 @@ use crate::snare_table::{self as tab, TabSize, NB};
 use std::f64::consts::PI;
 
 pub const MAX_MALLETS: usize = 8;
+/// bending modes of the stick (one bank per mallet slot)
+const ST_MODES: usize = 20;
 
 /// Dot product with four partial sums (lets the compiler use SIMD; the order of the additions differs from a plain loop)
 #[inline]
@@ -129,6 +131,19 @@ pub struct Params {
     pub sizzle_tau: f64,
     pub sizzle_hp: f64,
     pub sizzle_lp: f64,
+    /// B/C: the stick's own bending vibration (its "click"), as the Gran Cassa's and Tomtom's `stick_*` (docs/SNARE.md
+    /// §5.1): a free–free hickory rod of length `stick_len`, diameter `stick_d`, E `stick_e`, ρ `stick_rho` (Wood
+    /// Handbook, A), loss factor `stick_eta` (the hand, C at the Tomtom), struck at its tip; its tip's motion enters the
+    /// contact, and its radiation (∝ ω³ below the rod's coincidence, `stick_sigma_exp`) is added at `stick_gain`
+    /// (0 = off). Modes above `stick_f_max` (Hz) are left out
+    pub stick_gain: f64,
+    pub stick_len: f64,
+    pub stick_d: f64,
+    pub stick_e: f64,
+    pub stick_rho: f64,
+    pub stick_eta: f64,
+    pub stick_f_max: f64,
+    pub stick_sigma_exp: f64,
 }
 
 impl Params {
@@ -161,6 +176,8 @@ impl Default for Params {
             wire_hi_gamma: 30.0,
             out_gain: 0.02,
             sizzle_gain: 0.06, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
+            stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
+            stick_f_max: 16000.0, stick_sigma_exp: 2.0,
         }
     }
 }
@@ -177,6 +194,8 @@ struct Mallet {
     touched: bool,
     age: u32,
     free_for: u32,
+    /// the stick's own modes ring (bank of this slot)
+    stick: bool,
 }
 
 /// Radiation loss (1/s, amplitude) of a mode of unit modal mass radiating from one side of a baffled head (Rayleigh
@@ -287,6 +306,10 @@ pub struct Snare {
     sz_rng: u64,
     sz_hp: Biquad,
     sz_lp: Biquad,
+    // the stick's bending modes (MAX_MALLETS × ST_MODES): recursion, force input, radiation weight, state; output high-pass
+    st_a1: Vec<f64>, st_a2: Vec<f64>, st_b: Vec<f64>, st_c: Vec<f64>, st_q: Vec<f64>, st_q1: Vec<f64>, st_q2: Vec<f64>,
+    st_on: bool,
+    st_hp: Biquad,
     sleeping: bool,
     quiet_count: u32,
     pub last_force: f64,
@@ -317,7 +340,7 @@ impl Snare {
             wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
-            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
         let jb_max = jmax(ts.t_batter, ts.sigma_b, p.batter_fmax);
@@ -491,7 +514,7 @@ impl Snare {
         }).collect();
         sd.node_ktv = (0..nnodes).map(|j| sd.node_kt[j / nn]).collect();
         let c0 = Contact::from_beater(&crate::kind::Kind::Snare.beaters()[0]);
-        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0 }).collect();
+        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, stick: false }).collect();
         sd.update_coeffs(false);
         // settle the wires against the head (static deflection), with extra damping, then keep that as the rest state
         let keep = sd.gamma0.clone();
@@ -585,7 +608,7 @@ impl Snare {
         (self.rng >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64) {
+    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64) -> usize {
         let slot = match self.mallets.iter().position(|m| !m.active) {
             Some(i) => i,
             None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
@@ -602,9 +625,37 @@ impl Snare {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - 2.0 * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0 };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, stick: false };
         self.sleeping = false;
         self.quiet_count = 0;
+        slot
+    }
+
+    /// The stick's own bending modes for mallet slot `slot` (as the Gran Cassa's `set_stick`): a free–free rod struck at
+    /// its tip, modal mass = the rod's mass, tip shape 2 (so the tip's deflection is 2 Σ q and a tip force F enters as 2F)
+    fn set_stick(&mut self, slot: usize) {
+        self.mallets[slot].stick = true;
+        self.st_on = true;
+        let (l, d) = (self.p.stick_len, self.p.stick_d);
+        let c = (d / 4.0) * (self.p.stick_e / self.p.stick_rho).sqrt();
+        let mass = self.p.stick_rho * PI * d * d / 4.0 * l;
+        let fc_w = C_AIR * C_AIR / c;
+        for k in 0..ST_MODES {
+            let bl = match k { 0 => 4.7300, 1 => 7.8532, 2 => 10.9956, 3 => 14.1372, _ => (2 * k + 3) as f64 * PI / 2.0 };
+            let w = bl * bl / (l * l) * c;
+            let i = slot * ST_MODES + k;
+            self.st_q[i] = 0.0; self.st_q1[i] = 0.0; self.st_q2[i] = 0.0;
+            if w > 2.0 * PI * self.p.stick_f_max || w * self.dt > 0.9 * PI { self.st_a1[i] = 0.0; self.st_a2[i] = 0.0; self.st_b[i] = 0.0; self.st_c[i] = 0.0; continue; }
+            let g = 0.5 * self.p.stick_eta * w;
+            let r = (-g * self.dt).exp();
+            let wd = (w * w - g * g).max(1e-6).sqrt();
+            self.st_a1[i] = 2.0 * r * (wd * self.dt).cos();
+            self.st_a2[i] = r * r;
+            self.st_b[i] = r * self.dt * (wd * self.dt).sin() / (wd * mass);
+            let s = (0.5 * w * self.dt).sin();
+            let accel = w * w / (4.0 * s * s);
+            self.st_c[i] = self.p.stick_gain * w * w * w * (w / fc_w).min(1.0).powf(0.5 * self.p.stick_sigma_exp) / (w * w) * accel;
+        }
     }
 
     fn set_snares(&mut self, on: bool) {
@@ -638,7 +689,8 @@ impl Model for Snare {
         let mut c = Contact::from_beater(&s.beater);
         c.mass *= self.p.beater_mass_scale;
         c.k_c *= self.p.stick_k_scale;
-        self.launch(c, r, th, v);
+        let slot = self.launch(c, r, th, v);
+        if self.p.stick_gain > 0.0 && s.beater.name == "Stick" { self.set_stick(slot); }
     }
 
     fn damp(&mut self) {
@@ -657,6 +709,9 @@ impl Model for Snare {
         for m in self.mallets.iter_mut() { m.active = false; }
         for x in self.fprev.iter_mut() { *x = 0.0; }
         self.sz_exc = 0.0; self.sz_env = 0.0; self.sz_hp.reset(); self.sz_lp.reset();
+        for x in self.st_q.iter_mut().chain(self.st_q1.iter_mut()).chain(self.st_q2.iter_mut()) { *x = 0.0; }
+        for m in self.mallets.iter_mut() { m.stick = false; }
+        self.st_on = false; self.st_hp.reset();
         self.sb_prev = 0.0; self.sc_prev = 0.0;
         // the strain energies of the rest state (the static tension the wires add)
         let (mut eb, mut ec) = (0.0, 0.0);
@@ -685,19 +740,31 @@ impl Model for Snare {
                 q[i] = qn;
             }
         }
+        // 1b) the stick's own modes (free step); the tip's deflection 2 Σ q enters the contact below
+        if self.st_on {
+            let mut e = 0.0f64;
+            for k in 0..MAX_MALLETS * ST_MODES {
+                let qn = self.st_a1[k] * self.st_q[k] - self.st_a2[k] * self.st_q1[k];
+                self.st_q2[k] = self.st_q1[k]; self.st_q1[k] = self.st_q[k]; self.st_q[k] = qn;
+                e = e.max((self.st_c[k] * qn).abs());
+            }
+            if e < 1e-12 && !self.mallets.iter().any(|m| m.active && m.stick) { self.st_on = false; }
+        }
         // 2) stick: implicit Hunt–Crossley contact (as the Gran Cassa)
         self.last_force = 0.0;
         let mut any = false;
         let retire = (0.005 * self.sr) as u32;
-        for ms in self.mallets.iter_mut().filter(|m| m.active) {
+        for (slot, ms) in self.mallets.iter_mut().enumerate().filter(|(_, m)| m.active) {
             any = true;
             ms.age += 1;
+            let k0 = slot * ST_MODES;
+            let (tip, gt) = if ms.stick { (2.0 * self.st_q[k0..k0 + ST_MODES].iter().sum::<f64>(), 4.0 * self.st_b[k0..k0 + ST_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
             let head = dot(&ms.w, &self.q);
             let yfree = 2.0 * ms.y - ms.y_prev;
-            let dfree = yfree - head;
+            let dfree = yfree - tip - head;
             let mut force = 0.0;
             if dfree > 0.0 {
-                let c = dt * dt / ms.c.mass + ms.g_w;
+                let c = dt * dt / ms.c.mass + ms.g_w + gt;
                 let (t, dprev) = (ms.c, ms.delta_prev);
                 let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
                     let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
@@ -706,7 +773,7 @@ impl Model for Snare {
                 for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
                 force = 0.5 * (lo + hi);
             }
-            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w } else { 0.0 }) * force;
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w + gt } else { 0.0 }) * force;
             ms.y_prev = ms.y;
             ms.y = yfree - dt * dt * force / ms.c.mass;
             ms.delta_prev = delta;
@@ -714,6 +781,7 @@ impl Model for Snare {
                 ms.touched = true;
                 ms.free_for = 0;
                 for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
+                if ms.stick { for k in k0..k0 + ST_MODES { self.st_q[k] += 2.0 * self.st_b[k] * force; } }
                 self.last_force += force;
             } else if ms.touched { ms.free_for += 1; }
             if ms.free_for > retire || ms.age as f64 > 0.5 * self.sr { ms.active = false; }
@@ -846,7 +914,14 @@ impl Model for Snare {
             let z = self.sz_lp.tick(self.sz_hp.tick(noise * self.sz_env));
             y += self.p.out_gain * self.p.sizzle_gain * z;
         }
-        if !any && !self.rest_q.is_empty() && moving < 1e-20 && wire_motion < 1e-11 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
+        if self.st_on {
+            // the stick's sound: −ω² q of each mode (second difference, scaled), a 2nd-order high-pass at 150 Hz (a thin
+            // rod hardly radiates below it, ∝ ω³; as the Gran Cassa)
+            let mut pt = 0.0;
+            for k in 0..MAX_MALLETS * ST_MODES { pt += self.st_c[k] * (self.st_q[k] - 2.0 * self.st_q1[k] + self.st_q2[k]); }
+            y += self.st_hp.tick(pt);
+        }
+        if !any && !self.st_on && !self.rest_q.is_empty() && moving < 1e-20 && wire_motion < 1e-11 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
         y
     }
 }
