@@ -1,0 +1,74 @@
+//! Measurements of the snare drum model (docs/SNARE.md §7): modes, single strokes with the snares off and on, CPU.
+//!
+//!     cargo run --release --bin sd_measure -- [--wav DIR] [--vel V]
+//!
+//! Size index 2 is the piccolo (14" x 3.5") of the table: measured here against the owner's reference, not a slot preset.
+
+use percussion_core::keymap::Art;
+use percussion_core::kind::Kind;
+use percussion_core::model::{Model, Stroke};
+use percussion_core::snare::{Params, Snare};
+use std::io::Write;
+
+const SR: f64 = 48000.0;
+
+fn write_wav(path: &str, x: &[f64]) {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let n = x.len() as u32;
+    let mut h = Vec::new();
+    h.extend_from_slice(b"RIFF"); h.extend_from_slice(&(36 + n * 4).to_le_bytes()); h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes()); h.extend_from_slice(&3u16.to_le_bytes()); h.extend_from_slice(&1u16.to_le_bytes());
+    h.extend_from_slice(&(SR as u32).to_le_bytes()); h.extend_from_slice(&(SR as u32 * 4).to_le_bytes());
+    h.extend_from_slice(&4u16.to_le_bytes()); h.extend_from_slice(&32u16.to_le_bytes());
+    h.extend_from_slice(b"data"); h.extend_from_slice(&(n * 4).to_le_bytes());
+    f.write_all(&h).unwrap();
+    for &v in x { f.write_all(&(v as f32).to_le_bytes()).unwrap(); }
+}
+
+fn stroke(vel: f64, art: Art) -> Stroke {
+    Stroke { art, vel, in_roll: false, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
+}
+
+/// Params from the environment for trials: SD_<NAME>=value for a few fields
+fn params() -> Params {
+    let mut p = Params::default();
+    let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
+    macro_rules! set { ($($f:ident),*) => { $( if let Some(v) = get(&format!("SD_{}", stringify!($f).to_uppercase())) { p.$f = v as _; } )* } }
+    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod);
+    if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
+    if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
+    if let Some(v) = get("SD_WIRE_ZONE") { p.wire_zone = v as usize; }
+    if let Some(v) = get("SD_WIRE_SAMPLES") { p.wire_samples = v as usize; }
+    p
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let dir = args.iter().position(|a| a == "--wav").map(|i| args[i + 1].clone());
+    let vel = args.iter().position(|a| a == "--vel").map(|i| args[i + 1].parse::<f64>().unwrap()).unwrap_or(90.0) / 127.0;
+    let names = ["5in", "6.5in", "piccolo"];
+    let only = std::env::var("SD_ONLY").ok();
+    for (s, name) in names.iter().enumerate() {
+        if let Some(o) = &only { if !o.split(',').any(|x| x == *name) { continue; } }
+        let t0 = std::time::Instant::now();
+        let sd = Snare::with_params(s as u8, SR, params());
+        let build = t0.elapsed().as_secs_f64();
+        println!("{name}: {} modes ({} seen by the wires, {} driven by them), build {:.2} s", sd.n_modes(), sd.n_contact_modes(), sd.n_high_modes(), build);
+        let mut low: Vec<(u16, f64, f64)> = (0..sd.n_modes()).map(|i| sd.mode_info(i)).collect();
+        low.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        if std::env::var("SD_MODES").is_ok() {
+            for (m, f, t) in low.iter().filter(|x| x.1 > 300.0 && x.1 < 3000.0).step_by(7) { println!("    m{m} {f:.0} Hz T60 {t:.2}"); }
+        }
+        println!("  lowest: {}", low.iter().take(8).map(|(m, f, t)| format!("m{m} {f:.0} Hz T60 {t:.2}s")).collect::<Vec<_>>().join(", "));
+        for (tag, art) in [("off", Art::Extra(2)), ("on", Art::Hit)] {
+            let mut sd = Snare::with_params(s as u8, SR, params());
+            sd.strike(stroke(vel, art));
+            let t1 = std::time::Instant::now();
+            let x: Vec<f64> = (0..(1.0 * SR) as usize).map(|_| sd.tick()).collect();
+            let cpu = t1.elapsed().as_secs_f64();
+            let pk = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            println!("  snares {tag}: peak {:.1} dBFS, contact {:.2} ms, CPU {:.0} % of real time, finite {}", 20.0 * pk.log10(), sd.max_contact_samples as f64 / SR * 1e3, cpu * 100.0, x.iter().all(|v| v.is_finite()));
+            if let Some(d) = &dir { std::fs::create_dir_all(d).unwrap(); write_wav(&format!("{d}/sd_{name}_{tag}.wav"), &x); }
+        }
+    }
+}

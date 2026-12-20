@@ -1,0 +1,832 @@
+//! Snare drum: physical model by modal synthesis, after the Gran Cassa (src/gran_cassa.rs). Every equation and value
+//! is explained, with its source and class (A physical / A' numerical / B from a physical model / C owner's ear /
+//! D provisional / F fitted to a reference), in docs/SNARE.md.
+//!
+//! - Low modes (m <= M_MAX): the coupled modes of batter head + snare head + the air inside the shell and outside,
+//!   from the zero-fit model analysis/sd_modes.py (table `snare_table`), as the Gran Cassa's.
+//! - Higher modes: each head alone, ideal membrane modes with the evanescent air mass on both sides.
+//! - Stick: implicit Hunt–Crossley contact with a Hertz contact filter (as the Gran Cassa).
+//! - Snares: the wires are strings (a few groups of strands, each a chain of point masses under tension) pressed
+//!   against the outside of the snare head. Each node meets the head through a one-sided contact (penalty, implicit
+//!   per node); the head's modes up to `wire_fmax` see the contact forces. The buzz is these repeated collisions.
+//! - Tension modulation (Berger) per head. Output: far-field pressure of the two heads, the snare head delayed.
+//!
+//! `new` allocates; `strike` / `damp` / `tick` never allocate or lock.
+
+use crate::bessel;
+use crate::gran_cassa::{hankel, hertz_filter, interp, norm, patch_integral, position_to_r, vel_to_speed, Contact, NR};
+use crate::keymap::Art;
+use crate::model::{Model, Stroke};
+use crate::snare_table::{self as tab, TabSize, NB};
+use std::f64::consts::PI;
+
+pub const MAX_MALLETS: usize = 8;
+
+/// Dot product with four partial sums (lets the compiler use SIMD; the order of the additions differs from a plain loop)
+#[inline]
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let mut s = [0.0f64; 4];
+    let (ca, cb) = (a.chunks_exact(4), b.chunks_exact(4));
+    let (ra, rb) = (ca.remainder(), cb.remainder());
+    for (x, y) in ca.zip(cb) { for l in 0..4 { s[l] += x[l] * y[l]; } }
+    let mut t = (s[0] + s[1]) + (s[2] + s[3]);
+    for (x, y) in ra.iter().zip(rb) { t += x * y; }
+    t
+}
+const RHO_AIR: f64 = 1.2;
+const C_AIR: f64 = 343.0;
+const DELAY_LEN: usize = 64;
+
+/// Values that are not part of the table. Classes as in docs/SNARE.md.
+#[derive(Clone, Copy, Debug)]
+pub struct Params {
+    /// A': higher batter / snare-head modes up to these frequencies (Hz)
+    pub batter_fmax: f64,
+    pub carry_fmax: f64,
+    /// A': highest angular order of the higher modes
+    pub m_hi: usize,
+    /// D: internal loss γ_int + γ_f (f/1 kHz)^p, 1/s (physical-timpani's form)
+    pub gamma_int: f64,
+    pub gamma_int_f: f64,
+    pub gamma_int_exp: f64,
+    /// D (fitted to the snares-off references' lowest mode, §7): real part of the mobility (s/kg) of the shell on
+    /// its stand at 200 Hz. The axisymmetric modes pull the rim along the axis with the net force of both heads'
+    /// tensions, F = −T_b ∮∂w_b/∂r + T_c ∮∂w_c/∂r; the shell moves and the stand takes the energy: γ = Re(Y) F² / 2
+    /// per mode. A heavy shell on a soft, lossy stand: Re(Y) falls as 1/f² above the stand's resonance
+    pub shell_mobility: f64,
+    /// D: effective in-plane stiffness of the heads for the tension modulation
+    pub e_mod: f64,
+    pub poisson: f64,
+    pub berger: bool,
+    /// D: listener direction from the batter head's axis, azimuth (rad), distance (m)
+    pub listener_theta: f64,
+    pub listener_phi: f64,
+    pub listener_r: f64,
+    /// D: the hand on the batter head (muted strokes): a disc at r/a, θ = π, radius (m), mass, damping, stiffness per area
+    pub mute_r: f64,
+    pub mute_radius: f64,
+    pub mute_rho: f64,
+    pub mute_c: f64,
+    pub mute_k: f64,
+    /// D: the damp (a hand on the batter head, larger)
+    pub damp_radius: f64,
+    pub damp_c: f64,
+    /// D: splitting of each degenerate pair (cos/sin) by non-uniform tension
+    pub pair_split: f64,
+    /// D: r/a of the usual strike spot (strike position 0.5); the hands at θ = ±hand_dth; scatter of the spot
+    pub r_usual: f64,
+    pub hand_dth: f64,
+    pub strike_jitter: f64,
+    /// D: the mass that takes part in the impact / the stick's mass (the stick pivots in the hand)
+    pub beater_mass_scale: f64,
+    /// D: the stick's contact is stiffer than the Gran Cassa's beater mapping gives (wood tip on a tight head): k ×
+    pub stick_k_scale: f64,
+    /// D: the fff stroke's speed (m/s), as the Gran Cassa's max_speed
+    pub max_speed: f64,
+    /// D: roll strokes at this × a single stroke's speed, at most roll_max_speed (m/s)
+    pub roll_speed_scale: f64,
+    pub roll_max_speed: f64,
+    // --- the snares (docs/SNARE.md §5) ---
+    /// number of strands (A: a common orchestral set has 20), grouped into `wire_groups` strings of `wire_nodes` nodes
+    /// (A': the wire is continuous; the high band converges at about 36 nodes, §7). The head's low modes are sampled
+    /// at `wire_samples` points along each string and interpolated to the nodes (their shapes are smooth there)
+    pub wire_strands: usize,
+    pub wire_groups: usize,
+    pub wire_nodes: usize,
+    pub wire_samples: usize,
+    /// A/D: mass per length of one strand (kg/m) and its tension (N)
+    pub wire_mu: f64,
+    pub wire_tension: f64,
+    /// D: the strands of a set are not all equally tight: the groups' tensions spread over ± half this fraction
+    pub wire_spread: f64,
+    /// D: width of the set across the head (m)
+    pub wire_width: f64,
+    /// D: the ends (at the snare beds) sit this far inside the head's plane (m): sets how hard the wires press
+    pub wire_preload: f64,
+    /// D: snares off: the ends this far outside the head's plane (m)
+    pub wire_gap_off: f64,
+    /// D: contact law of a node against the head: F = k δ (1 + λ δ̇) (linear: the coil gives locally)
+    pub wire_k: f64,
+    pub wire_lambda: f64,
+    /// D: damping of the wires' own motion (1/s)
+    pub wire_gamma: f64,
+    /// A': the snare head's modes below this frequency see the wires (Hz)
+    pub wire_fmax: f64,
+    /// A'/B: the high modes are driven by zones of this many neighbouring nodes: the zone's middle node's shape, the
+    /// nodes' forces summed with fixed random signs (their high-frequency parts are uncorrelated; §5.3). 1 = exact
+    pub wire_zone: usize,
+    /// D: extra loss of the snare head's high modes (above wire_fmax) while the snares lie on it (1/s): the wires
+    /// damp them, and their motion is not fed back to the contact that would do it (§5.3)
+    pub wire_hi_gamma: f64,
+    /// level only: velocity 127 peaks below −1 dBFS in every size, snares on or off (as the Gran Cassa)
+    pub out_gain: f64,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params {
+            batter_fmax: 10000.0, carry_fmax: 12000.0, m_hi: 30,
+            gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 1.0, shell_mobility: 6.0e-11,
+            e_mod: 1.5e9, poisson: 0.38, berger: true,
+            listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
+            mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
+            damp_radius: 0.08, damp_c: 600.0,
+            pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
+            beater_mass_scale: 0.5, stick_k_scale: 30.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
+            wire_strands: 20, wire_groups: 4, wire_nodes: 36, wire_samples: 10,
+            wire_mu: 5.0e-3, wire_tension: 1.0, wire_width: 0.08, wire_spread: 0.2, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
+            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
+            wire_hi_gamma: 150.0,
+            out_gain: 0.025,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Mallet {
+    active: bool,
+    c: Contact,
+    w: Vec<f64>,
+    g_w: f64,
+    y: f64,
+    y_prev: f64,
+    delta_prev: f64,
+    touched: bool,
+    age: u32,
+    free_for: u32,
+}
+
+/// Radiation loss (1/s, amplitude) of a mode of unit modal mass radiating from one side of a baffled head (Rayleigh
+/// integral): γ = (ω² ρ / 2c) · c_φ · ∫_0^{π/2} Ĥ(k sinϑ)² sinϑ dϑ, c_φ = 2π (m = 0) or π. For the modes above the table.
+fn rad_gamma(rad: &[f64], m: usize, w: f64, a: f64) -> f64 {
+    const NT: usize = 16;
+    let k = w / C_AIR;
+    let mut s = 0.0;
+    for it in 0..NT {
+        let th = (it as f64 + 0.5) / NT as f64 * 0.5 * PI;
+        let h = hankel(rad, m, k * th.sin(), a);
+        s += h * h * th.sin();
+    }
+    s *= 0.5 * PI / NT as f64;
+    let cphi = if m == 0 { 2.0 * PI } else { PI };
+    w * w * RHO_AIR / (2.0 * C_AIR) * cphi * s
+}
+
+pub struct Snare {
+    pub p: Params,
+    sr: f64,
+    dt: f64,
+    radius: f64,
+    // per mode
+    m: Vec<u16>,
+    is_sin: Vec<bool>,
+    w0: Vec<f64>,
+    gamma0: Vec<f64>,
+    kb: Vec<f64>,
+    kc: Vec<f64>,
+    keff: Vec<f64>,
+    radial: Vec<f64>, // batter radial shape, NR per mode
+    gb: Vec<f64>,
+    gc: Vec<f64>,
+    mute_p: Vec<f64>,
+    damp_p: Vec<f64>,
+    wtmp: Vec<f64>,
+    q: Vec<f64>,
+    q1: Vec<f64>,
+    a1: Vec<f64>,
+    a2: Vec<f64>,
+    b: Vec<f64>,
+    bkb: Vec<f64>,
+    bkc: Vec<f64>,
+    c_nl_b: f64,
+    c_nl_c: f64,
+    eb: f64,
+    ec: f64,
+    // wires: the snare head's modes they see (cidx), each node's shape values on those (phi, node-major) and its
+    // implicit compliance through the head (cnode); node state u (outward from the shell, as the head), neighbours
+    cidx: Vec<u32>,
+    // the snare head's modes above wire_fmax: driven by each node's force, their displacement not fed back to the
+    // contact (only their compliance, in cnode; docs/SNARE.md §5.3). Modes are ordered [contact | high | the rest]
+    nc: usize,
+    nh: usize,
+    hidx: Vec<u32>,
+    psi: Vec<f64>,       // node-major: psi[j * nh + k], node j's shape value on high mode k
+    zf: Vec<f64>,        // each zone's force this sample
+    zpsi: Vec<f64>,      // zone-major shape values on the high modes
+    node_zone: Vec<usize>,
+    node_sign: Vec<f64>,
+    phi: Vec<f64>,
+    cnode: Vec<f64>,
+    fmode: Vec<f64>,
+    u: Vec<f64>,
+    u1: Vec<f64>,
+    dprev: Vec<f64>,
+    node_m: f64,
+    node_kt: Vec<f64>, // tension / spacing per group
+    // the sampling points of the low modes (per group: wire_samples points; phi is point-major) and, per node, the
+    // sample to its left (usize::MAX = the rim) and the weight of the one to its right
+    node_left: Vec<usize>,
+    node_t: Vec<f64>,
+    node_right: Vec<usize>,
+    node_ktv: Vec<f64>,
+    wc: Vec<f64>,
+    fc: Vec<f64>,
+    wire_end: f64,
+    snares_on: bool,
+    pub wire_force: f64,
+    // rest state with the snares on (the heads pressed by the wires), to return to on silence
+    rest_q: Vec<f64>,
+    rest_u: Vec<f64>,
+    mallets: Vec<Mallet>,
+    mute: bool,
+    damped: bool,
+    hand: bool,
+    sb_prev: f64,
+    sc_prev: f64,
+    delay: Vec<f64>,
+    delay_pos: usize,
+    delay_samples: f64,
+    carry_amp: f64,
+    rng: u64,
+    sleeping: bool,
+    quiet_count: u32,
+    pub last_force: f64,
+    pub max_contact_samples: u32,
+    contact_samples: u32,
+}
+
+impl Snare {
+    pub fn new(size: u8, sr: f64) -> Self { Self::with_params(size, sr, Params::default()) }
+
+    pub fn with_params(size: u8, sr: f64, p: Params) -> Self {
+        let ts: &TabSize = &tab::SIZES[(size as usize).min(tab::SIZES.len() - 1)];
+        let a = ts.radius;
+        let l = ts.depth;
+        let (sth, cth) = (p.listener_theta.sin(), p.listener_theta.cos());
+        let (extra, carry_amp) = if p.listener_r > 0.0 {
+            let rc = (p.listener_r * p.listener_r + l * l + 2.0 * p.listener_r * l * cth).sqrt();
+            (rc - p.listener_r, p.listener_r / rc)
+        } else { (l * cth, 1.0) };
+        let c_nl = |h: f64| p.e_mod * h / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a);
+        let mut sd = Snare {
+            p, sr, dt: 1.0 / sr, radius: a,
+            m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
+            q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
+            c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], wc: vec![], fc: vec![],
+            wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
+            mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
+            delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
+            rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+        };
+        let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
+        let jb_max = jmax(ts.t_batter, ts.sigma_b, p.batter_fmax);
+        let jc_max = jmax(ts.t_carry, ts.sigma_c, p.carry_fmax);
+        let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, jb_max.max(jc_max) + 1.0)).collect();
+        let r_at = |k: usize| k as f64 / (NR - 1) as f64;
+        // wire nodes on the snare head: groups side by side across the set, nodes along the wires
+        let (ng, nn, ns) = (p.wire_groups.max(1), p.wire_nodes.max(1), p.wire_samples.max(2));
+        // each string spans the chord of the head at its offset y, fixed at the rim (the snare beds); nodes evenly
+        // inside, the low modes' sampling points evenly inside too (the rim itself is a point where the head is still)
+        let h = 2.0 * a / (nn + 1) as f64;
+        let mut nodes = vec![];
+        let mut samples = vec![];
+        for g in 0..ng {
+            let y = if ng == 1 { 0.0 } else { (g as f64 / (ng - 1) as f64 - 0.5) * p.wire_width };
+            let xe = (a * a - y * y).sqrt();
+            let hs = 2.0 * xe / (ns + 1) as f64;
+            for k in 0..ns { samples.push((-xe + hs * (k + 1) as f64, y)); }
+            let hn = 2.0 * xe / (nn + 1) as f64;
+            for j in 0..nn {
+                let x = -xe + hn * (j + 1) as f64;
+                nodes.push((x, y));
+                // position among the samples: s = (x + xe) / hs − 1 → left sample floor(s), weight frac(s)
+                let sp = (x + xe) / hs - 1.0;
+                if sp < 0.0 { sd.node_left.push(usize::MAX); sd.node_t.push(sp + 1.0); }
+                else if sp >= (ns - 1) as f64 { sd.node_left.push(g * ns + ns - 1); sd.node_t.push(sp - (ns - 1) as f64); }
+                else { sd.node_left.push(g * ns + sp as usize); sd.node_t.push(sp - sp.floor()); }
+            }
+        }
+        sd.wc = vec![0.0; samples.len()]; sd.fc = vec![0.0; samples.len()];
+        sd.node_right = (0..nodes.len()).map(|j| {
+            let (g, l) = (j / nn, sd.node_left[j]);
+            if l == usize::MAX { g * ns } else if (l + 1) % ns == 0 { usize::MAX } else { l + 1 }
+        }).collect();
+        let zl = p.wire_zone.max(1).min(nn);
+        let zpg = (nn + zl - 1) / zl;
+        sd.node_zone = (0..nodes.len()).map(|j| (j / nn) * zpg + (j % nn) / zl).collect();
+        let mut hs: u64 = 0x9E3779B97F4A7C15;
+        sd.node_sign = (0..nodes.len()).map(|_| { if zl == 1 { return 1.0; } hs ^= hs << 13; hs ^= hs >> 7; hs ^= hs << 17; if hs & 1 == 0 { 1.0 } else { -1.0 } }).collect();
+        // each zone's middle node
+        let zone_mid: Vec<usize> = (0..ng * zpg).map(|z| { let (g, k) = (z / zpg, z % zpg); g * nn + (k * zl + zl / 2).min(nn - 1) }).collect();
+        sd.zf = vec![0.0; ng * zpg];
+        let mut psi_rows: Vec<Vec<f64>> = vec![vec![]; nodes.len()];
+        let mut phi_rows: Vec<Vec<f64>> = vec![vec![]; samples.len()];
+        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64| {
+            for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
+                let f = if m > 0 && p.pair_split > 0.0 {
+                    let mut hsh = (m as u64 * 0x9E3779B97F4A7C15) ^ (f.to_bits().wrapping_mul(0xBF58476D1CE4E5B9));
+                    hsh ^= hsh >> 31; hsh = hsh.wrapping_mul(0x94D049BB133111EB); hsh ^= hsh >> 29;
+                    let u = (hsh >> 11) as f64 / (1u64 << 53) as f64;
+                    f * (1.0 + if is_sin { 0.5 } else { -0.5 } * p.pair_split * (0.5 + u))
+                } else { f };
+                let w = 2.0 * PI * f;
+                if w * sd.dt > 0.95 * PI { continue; }
+                let mut gamma = gamma_rad + p.gamma_int + p.gamma_int_f * (f / 1000.0).powf(p.gamma_int_exp);
+                if m == 0 && p.shell_mobility > 0.0 {
+                    let dr = a / (NR - 1) as f64;
+                    let edge = |r: &[f64]| 2.0 * PI * a * (r[NR - 1] - r[NR - 2]) / dr;
+                    let fnet = -ts.t_batter * edge(rb) + rc.map_or(0.0, |rc| ts.t_carry * edge(rc));
+                    gamma += p.shell_mobility * (200.0 / f).powi(2) * fnet * fnet / 2.0;
+                }
+                let kap = w / C_AIR * sth;
+                let trig = |th: f64| if m == 0 { 1.0 } else if is_sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
+                let m0 = if m == 0 { 0.5 } else { 1.0 };
+                let gbv = RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a);
+                let gcv = rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a));
+                let mute = patch_integral(rb, m, is_sin, a, p.mute_r, PI, &[0.0], p.mute_radius);
+                let damp = patch_integral(rb, m, is_sin, a, 0.5, PI, &[0.0], p.damp_radius);
+                let idx = sd.m.len();
+                if let Some(rc) = rc {
+                    if f < p.wire_fmax {
+                        sd.cidx.push(idx as u32);
+                        for (k, &(x, y)) in samples.iter().enumerate() {
+                            let r = (x * x + y * y).sqrt() / a;
+                            phi_rows[k].push(interp(rc, r) * trig(y.atan2(x)));
+                        }
+                    } else {
+                        sd.hidx.push(idx as u32);
+                        for (k, &(x, y)) in nodes.iter().enumerate() {
+                            let r = (x * x + y * y).sqrt() / a;
+                            psi_rows[k].push(interp(rc, r) * trig(y.atan2(x)));
+                        }
+                    }
+                }
+                sd.m.push(m as u16); sd.is_sin.push(is_sin); sd.w0.push(w); sd.gamma0.push(gamma);
+                sd.kb.push(kb); sd.kc.push(kc); sd.keff.push(keff); sd.radial.extend_from_slice(rb);
+                sd.gb.push(gbv); sd.gc.push(gcv); sd.mute_p.push(mute); sd.damp_p.push(damp);
+            }
+        };
+        let shape = |m: usize, z: &[f64], c: &[f64]| -> (Vec<f64>, f64) {
+            let mut r = vec![0.0; NR]; let mut kk = 0.0;
+            for j in 0..NB.min(z.len()) {
+                let nj = norm(m, z[j], a); let kj = z[j] / a;
+                kk += kj * kj * c[j] * c[j];
+                for k in 0..NR { r[k] += c[j] * nj * bessel::jn(m, z[j] * r_at(k)); }
+            }
+            (r, kk)
+        };
+        // 1) coupled low modes
+        let mut covered_b = vec![0usize; tab::M_MAX + 1];
+        let mut covered_c = vec![0usize; tab::M_MAX + 1];
+        for md in ts.modes {
+            let m = md.m as usize;
+            let z = &zeros[m];
+            let (rb, kb) = shape(m, z, &md.cb);
+            let (rc, kc) = shape(m, z, &md.cc);
+            let eb: f64 = md.cb.iter().map(|x| x * x).sum();
+            let ec: f64 = md.cc.iter().map(|x| x * x).sum();
+            let keff = if eb > 1e-30 { (kb / eb).sqrt() } else { (kc / ec.max(1e-30)).sqrt() };
+            if md.share_b > 0.5 { covered_b[m] += 1; } else { covered_c[m] += 1; }
+            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad, &rb, Some(&rc), kb, kc, keff);
+        }
+        // 2) higher modes of each head alone
+        for m in 0..=p.m_hi {
+            for (n, &z) in zeros[m].iter().enumerate() {
+                let k = z / a;
+                let air = RHO_AIR / k + RHO_AIR / ((k * l).tanh() * k);
+                if z < jb_max && !(m <= tab::M_MAX && n < covered_b[m]) {
+                    let mass = ts.sigma_b + air;
+                    let f = (ts.t_batter * k * k / mass).sqrt() / (2.0 * PI);
+                    let c = 1.0 / mass.sqrt();
+                    let nj = norm(m, z, a);
+                    let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
+                    let g = rad_gamma(&rb, m, 2.0 * PI * f, a);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k);
+                }
+                if z < jc_max && !(m <= tab::M_MAX && n < covered_c[m]) {
+                    let mass = ts.sigma_c + air;
+                    let f = (ts.t_carry * k * k / mass).sqrt() / (2.0 * PI);
+                    let c = 1.0 / mass.sqrt();
+                    let nj = norm(m, z, a);
+                    let rc: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
+                    let zero = vec![0.0; NR];
+                    let g = rad_gamma(&rc, m, 2.0 * PI * f, a);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k);
+                }
+            }
+        }
+        // order the modes [contact | high | the rest] so that the wire loops run over contiguous memory
+        let n = sd.m.len();
+        let mut perm: Vec<usize> = sd.cidx.iter().chain(sd.hidx.iter()).map(|&i| i as usize).collect();
+        let mut used = vec![false; n];
+        for &i in &perm { used[i] = true; }
+        perm.extend((0..n).filter(|&i| !used[i]));
+        fn pm<T: Copy>(v: &mut Vec<T>, perm: &[usize]) { let o = v.clone(); *v = perm.iter().map(|&i| o[i]).collect(); }
+        pm(&mut sd.m, &perm); pm(&mut sd.is_sin, &perm); pm(&mut sd.w0, &perm); pm(&mut sd.gamma0, &perm);
+        pm(&mut sd.kb, &perm); pm(&mut sd.kc, &perm); pm(&mut sd.keff, &perm); pm(&mut sd.gb, &perm); pm(&mut sd.gc, &perm);
+        pm(&mut sd.mute_p, &perm); pm(&mut sd.damp_p, &perm);
+        let rad = sd.radial.clone();
+        sd.radial = perm.iter().flat_map(|&i| rad[i * NR..(i + 1) * NR].iter().cloned()).collect();
+        sd.nc = sd.cidx.len(); sd.nh = sd.hidx.len();
+        sd.zpsi = zone_mid.iter().flat_map(|&j| psi_rows[j].iter().cloned()).collect();
+        sd.psi = psi_rows.into_iter().flatten().collect();
+        sd.wtmp = vec![0.0; n];
+        sd.q = vec![0.0; n]; sd.q1 = vec![0.0; n]; sd.a1 = vec![0.0; n]; sd.a2 = vec![0.0; n]; sd.b = vec![0.0; n];
+        sd.bkb = vec![0.0; n]; sd.bkc = vec![0.0; n];
+        sd.phi = phi_rows.into_iter().flatten().collect();
+        sd.fmode = vec![0.0; sd.cidx.len()];
+        let nnodes = nodes.len();
+        sd.u = vec![sd.wire_end; nnodes]; sd.u1 = sd.u.clone(); sd.dprev = vec![0.0; nnodes];
+        let strands_per = p.wire_strands as f64 / ng as f64;
+        sd.node_m = p.wire_mu * strands_per * h;
+        sd.node_kt = (0..ng).map(|g| {
+            // the strands of a set are not all equally tight (D); the groups in a shuffled order across the set
+            let gg = (g * 5 + 3) % ng;
+            let spread = if ng == 1 { 0.0 } else { p.wire_spread * (gg as f64 / (ng - 1) as f64 - 0.5) };
+            p.wire_tension * strands_per * (1.0 + spread) / h
+        }).collect();
+        sd.node_ktv = (0..nnodes).map(|j| sd.node_kt[j / nn]).collect();
+        let c0 = Contact::from_beater(&crate::kind::Kind::Snare.beaters()[0]);
+        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0 }).collect();
+        sd.update_coeffs(false);
+        // settle the wires against the head (static deflection), with extra damping, then keep that as the rest state
+        let keep = sd.gamma0.clone();
+        for g in sd.gamma0.iter_mut() { *g = g.max(300.0); }
+        sd.update_coeffs(false);
+        sd.sleeping = false;
+        let gw = sd.p.wire_gamma; sd.p.wire_gamma = 3000.0;
+        for _ in 0..(0.15 * sr) as usize { sd.tick(); }
+        sd.p.wire_gamma = gw;
+        sd.gamma0 = keep;
+        sd.update_coeffs(false);
+        for i in 0..n { sd.q1[i] = sd.q[i]; }
+        sd.u1.copy_from_slice(&sd.u.clone());
+        sd.rest_q = sd.q.clone(); sd.rest_u = sd.u.clone();
+        sd.sb_prev = 0.0; sd.sc_prev = 0.0;
+        sd.silence();
+        sd
+    }
+
+    pub fn n_modes(&self) -> usize { self.m.len() }
+    pub fn n_contact_modes(&self) -> usize { self.nc }
+    pub fn n_high_modes(&self) -> usize { self.nh }
+    /// (m, f Hz, T60 s) of each mode at rest
+    pub fn mode_info(&self, i: usize) -> (u16, f64, f64) { (self.m[i], self.w0[i] / (2.0 * PI), 6.91 / self.gamma0[i]) }
+    pub fn radius(&self) -> f64 { self.radius }
+
+    fn update_coeffs(&mut self, keep_state: bool) {
+        let mute = if self.mute { 1.0 } else { 0.0 };
+        let damp = if self.damped { 1.0 } else { 0.0 };
+        let dt = self.dt;
+        for i in 0..self.m.len() {
+            let old = if keep_state && self.a2[i] > 0.0 {
+                let r = self.a2[i].sqrt();
+                let th = (self.a1[i] / (2.0 * r)).clamp(-1.0, 1.0).acos();
+                let (g, wd) = (-r.ln() / dt, th / dt);
+                let x = self.q[i];
+                let y = (r * self.q1[i] - x * th.cos()) / th.sin().max(1e-12);
+                Some((x, -g * x - wd * y))
+            } else { None };
+            let mass = 1.0 + mute * self.p.mute_rho * self.mute_p[i];
+            let hi = if self.snares_on && i >= self.nc && i < self.nc + self.nh { self.p.wire_hi_gamma } else { 0.0 };
+            let gamma = self.gamma0[i] + hi + (mute * self.p.mute_c * self.mute_p[i] + damp * self.p.damp_c * self.damp_p[i]) / (2.0 * mass);
+            let w2 = (self.w0[i] * self.w0[i] + mute * self.p.mute_k * self.mute_p[i]) / mass;
+            let wd = (w2 - gamma * gamma).max(1e-6).sqrt();
+            let r = (-gamma * dt).exp();
+            self.a1[i] = 2.0 * r * (wd * dt).cos();
+            self.a2[i] = r * r;
+            self.b[i] = r * dt * (wd * dt).sin() / (wd * mass);
+            self.bkb[i] = self.b[i] * self.kb[i];
+            self.bkc[i] = self.b[i] * self.kc[i];
+            if let Some((x, v)) = old {
+                let th = wd * dt;
+                let y = -(v + gamma * x) / wd;
+                self.q1[i] = (x * th.cos() + y * th.sin()) / r;
+            }
+        }
+        let nc = self.nc;
+        let ns = self.wc.len();
+        self.cnode = (0..self.u.len()).map(|j| {
+            let (l, t) = (self.node_left[j], self.node_t[j]);
+            let edge = |i: usize| i == usize::MAX || i >= ns;
+            let ph = |k: usize, i: usize| if edge(i) { 0.0 } else { self.phi[i * nc + k] };
+            let right = self.node_right[j];
+            (0..nc).map(|k| { let v = (1.0 - t) * ph(k, l) + t * ph(k, right); self.b[k] * v * v }).sum::<f64>()
+                // the high modes give way under the node too (their displacement is not fed back, their compliance is)
+                + (0..self.nh).map(|k| self.b[self.nc + k] * self.psi[j * self.nh + k].powi(2)).sum::<f64>()
+        }).collect::<Vec<_>>();
+    }
+
+    fn rand(&mut self) -> f64 {
+        self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
+        (self.rng >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64) {
+        let slot = match self.mallets.iter().position(|m| !m.active) {
+            Some(i) => i,
+            None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
+        };
+        let n = self.m.len();
+        let mut w = std::mem::take(&mut self.mallets[slot].w);
+        let (mut wh, mut g_w) = (0.0, 0.0);
+        for i in 0..n {
+            let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
+            let mm = self.m[i] as f64;
+            let trig = if self.is_sin[i] { (mm * th).sin() } else { (mm * th).cos() };
+            w[i] = rv * trig * hertz_filter(self.keff[i] * c.r_c);
+            wh += w[i] * self.q[i];
+            g_w += self.b[i] * w[i] * w[i];
+        }
+        let y = wh - 2.0 * v * self.dt;
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0 };
+        self.sleeping = false;
+        self.quiet_count = 0;
+    }
+
+    fn set_snares(&mut self, on: bool) {
+        if on != self.snares_on {
+            self.snares_on = on;
+            self.wire_end = if on { -self.p.wire_preload } else { self.p.wire_gap_off };
+            self.update_coeffs(true);
+            if !on {
+                // the throw-off lifts the wires clear of the head (they are held by the strainer, not left to fall)
+                for j in 0..self.u.len() { let d = self.wire_end - self.u[j]; self.u[j] += d; self.u1[j] += d; }
+            }
+        }
+    }
+}
+
+impl Model for Snare {
+    fn strike(&mut self, s: Stroke) {
+        let mute = s.art == Art::Muted;
+        if mute != self.mute || self.damped {
+            self.mute = mute; self.damped = false; self.update_coeffs(true);
+        }
+        // A (Extra 2): snares off; every other key plays with the snares on
+        self.set_snares(s.art != Art::Extra(2));
+        self.hand = !self.hand;
+        let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
+        let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
+        let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
+        let v = vel_to_speed(s.vel);
+        let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
+        let v = if s.in_roll { (v * self.p.roll_speed_scale).min(self.p.roll_max_speed) } else { v };
+        let mut c = Contact::from_beater(&s.beater);
+        c.mass *= self.p.beater_mass_scale;
+        c.k_c *= self.p.stick_k_scale;
+        self.launch(c, r, th, v);
+    }
+
+    fn damp(&mut self) {
+        if !self.damped { self.damped = true; self.update_coeffs(true); }
+    }
+
+    fn silence(&mut self) {
+        if self.snares_on && !self.rest_q.is_empty() {
+            self.q.copy_from_slice(&self.rest_q); self.q1.copy_from_slice(&self.rest_q);
+            self.u.copy_from_slice(&self.rest_u); self.u1.copy_from_slice(&self.rest_u);
+        } else {
+            for x in self.q.iter_mut().chain(self.q1.iter_mut()) { *x = 0.0; }
+            for j in 0..self.u.len() { self.u[j] = self.wire_end; self.u1[j] = self.wire_end; }
+        }
+        for x in self.delay.iter_mut().chain(self.dprev.iter_mut()) { *x = 0.0; }
+        for m in self.mallets.iter_mut() { m.active = false; }
+        self.sb_prev = 0.0; self.sc_prev = 0.0;
+        // the strain energies of the rest state (the static tension the wires add)
+        let (mut eb, mut ec) = (0.0, 0.0);
+        for i in 0..self.q.len() { let q2 = self.q[i] * self.q[i]; eb += self.kb[i] * q2; ec += self.kc[i] * q2; }
+        self.eb = eb; self.ec = ec;
+        // first output after waking must not see a jump in Σ g v
+        let n = self.q.len();
+        let (mut sb, mut sc) = (0.0, 0.0);
+        for i in 0..n { let v = self.q[i] - self.q1[i]; sb += self.gb[i] * v; sc += self.gc[i] * v; }
+        self.sb_prev = sb; self.sc_prev = sc;
+        self.sleeping = true;
+    }
+
+    fn tick(&mut self) -> f64 {
+        if self.sleeping { return 0.0; }
+        let n = self.m.len();
+        let dt = self.dt;
+        // 1) resonators with the Berger tension of each head
+        let (dtb, dtc) = if self.p.berger { (self.c_nl_b * self.eb, self.c_nl_c * self.ec) } else { (0.0, 0.0) };
+        {
+            let (q, q1, a1, a2, bkb, bkc) = (&mut self.q[..n], &mut self.q1[..n], &self.a1[..n], &self.a2[..n], &self.bkb[..n], &self.bkc[..n]);
+            for i in 0..n {
+                let qi = q[i];
+                let qn = a1[i] * qi - a2[i] * q1[i] - (bkb[i] * dtb + bkc[i] * dtc) * qi;
+                q1[i] = qi;
+                q[i] = qn;
+            }
+        }
+        // 2) stick: implicit Hunt–Crossley contact (as the Gran Cassa)
+        self.last_force = 0.0;
+        let mut any = false;
+        let retire = (0.005 * self.sr) as u32;
+        for ms in self.mallets.iter_mut().filter(|m| m.active) {
+            any = true;
+            ms.age += 1;
+            let head = dot(&ms.w, &self.q);
+            let yfree = 2.0 * ms.y - ms.y_prev;
+            let dfree = yfree - head;
+            let mut force = 0.0;
+            if dfree > 0.0 {
+                let c = dt * dt / ms.c.mass + ms.g_w;
+                let (t, dprev) = (ms.c, ms.delta_prev);
+                let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
+                    let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
+                    t.k_c * d.powf(t.alpha) * u } };
+                let (mut lo, mut hi) = (0.0, dfree / c);
+                for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
+                force = 0.5 * (lo + hi);
+            }
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w } else { 0.0 }) * force;
+            ms.y_prev = ms.y;
+            ms.y = yfree - dt * dt * force / ms.c.mass;
+            ms.delta_prev = delta;
+            if force > 0.0 {
+                ms.touched = true;
+                ms.free_for = 0;
+                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
+                self.last_force += force;
+            } else if ms.touched { ms.free_for += 1; }
+            if ms.free_for > retire || ms.age as f64 > 0.5 * self.sr { ms.active = false; }
+        }
+        if self.last_force > 0.0 { self.contact_samples += 1; self.max_contact_samples = self.max_contact_samples.max(self.contact_samples); }
+        else { self.contact_samples = 0; }
+        // 3) the snares: each node a point mass on a string, one-sided contact with the snare head (outward = +):
+        //    penetration δ = w_head − u; F pushes the node out and the head in. Implicit per node (Jacobi over nodes).
+        let (nc, nh) = (self.nc, self.nh);
+        let nn = self.p.wire_nodes.max(1);
+        let mut wire_motion = 0.0f64;
+        self.wire_force = 0.0;
+        // snares off: the strainer holds the wires clear of the head (a 6 mm gap): nothing to do
+        if nc > 0 && self.snares_on {
+            for x in self.fmode.iter_mut().chain(self.zf.iter_mut()).chain(self.fc.iter_mut()) { *x = 0.0; }
+            // the head at the sampling points (low modes)
+            let ns = self.wc.len();
+            {
+                let q = &self.q[..nc];
+                for i in 0..ns {
+                    self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], q);
+                }
+            }
+            let (m_node, gam) = (self.node_m, self.p.wire_gamma);
+            let damp = (1.0 - gam * dt).max(0.0);
+            let (kw, lw) = (self.p.wire_k, self.p.wire_lambda);
+            let end = self.wire_end;
+            let ddt = dt * dt / m_node;
+            let nnodes = self.u.len();
+            let (u, u1, dprev, fc, zf) = (&mut self.u, &mut self.u1, &mut self.dprev, &mut self.fc, &mut self.zf);
+            let (wc, nl, nr, nt, ktv, cnode, zone, sign) = (&self.wc, &self.node_left, &self.node_right, &self.node_t, &self.node_ktv, &self.cnode, &self.node_zone, &self.node_sign);
+            let mut uprev_left = end;   // u of the previous node before this step (the string uses the old values)
+            for j in 0..nnodes {
+                let first = j % nn == 0;
+                let last = j % nn == nn - 1;
+                let ul = if first { end } else { uprev_left };
+                let ur = if last { end } else { u[j + 1] };
+                let uj = u[j];
+                let ufree = uj + damp * (uj - u1[j]) + ddt * ktv[j] * (ul - 2.0 * uj + ur);
+                let (l, r, t) = (nl[j], nr[j], nt[j]);
+                let wl = if l == usize::MAX { 0.0 } else { wc[l] };
+                let wr = if r == usize::MAX { 0.0 } else { wc[r] };
+                let dfree = (1.0 - t) * wl + t * wr - ufree;
+                let mut force = 0.0;
+                if dfree > 0.0 {
+                    // linear spring with Hunt–Crossley damping, solved in closed form (the damping factor from the
+                    // predicted rate): d = dfree − c F, F = k h d  →  F = k h dfree / (1 + k h c)
+                    let c = ddt + cnode[j];
+                    let kh = kw * (1.0 + lw * (dfree - dprev[j]) / dt).max(0.0);
+                    force = kh * dfree / (1.0 + kh * c);
+                    dprev[j] = dfree - c * force;
+                    if l != usize::MAX { fc[l] += (1.0 - t) * force; }
+                    if r != usize::MAX { fc[r] += t * force; }
+                    zf[zone[j]] += sign[j] * force;
+                } else { dprev[j] = 0.0; }
+                self.wire_force += force;
+                uprev_left = uj;
+                u1[j] = uj;
+                let un = ufree + ddt * force;
+                u[j] = un;
+                wire_motion = wire_motion.max((un - uj).abs());
+            }
+            for i in 0..ns {
+                let f = self.fc[i];
+                if f == 0.0 { continue; }
+                let row = &self.phi[i * nc..(i + 1) * nc];
+                let fm = &mut self.fmode[..nc];
+                for k in 0..nc { fm[k] += row[k] * f; }
+            }
+            for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
+            for z in 0..self.zf.len() {
+                let fz = self.zf[z];
+                if fz == 0.0 { continue; }
+                let row = &self.zpsi[z * nh..(z + 1) * nh];
+                let (q, b) = (&mut self.q[nc..nc + nh], &self.b[nc..nc + nh]);
+                for k in 0..nh { q[k] -= b[k] * row[k] * fz; }
+            }
+        }
+        // 4) far-field pressure, the snare head delayed; strain energies for the next sample's tension
+        let (mut sb, mut sc, mut eb, mut ec) = (0.0, 0.0, 0.0, 0.0);
+        let mut moving = 0.0f64;
+        {
+            let (q, q1, gb, gc, kb, kc) = (&self.q[..n], &self.q1[..n], &self.gb[..n], &self.gc[..n], &self.kb[..n], &self.kc[..n]);
+            for i in 0..n {
+                let v = q[i] - q1[i];
+                sb += gb[i] * v; sc += gc[i] * v;
+                let q2 = q[i] * q[i];
+                eb += kb[i] * q2; ec += kc[i] * q2;
+                moving += v * v;
+            }
+        }
+        self.eb = eb; self.ec = ec;
+        let ab = sb - self.sb_prev; let ac = sc - self.sc_prev;
+        self.sb_prev = sb; self.sc_prev = sc;
+        self.delay[self.delay_pos] = ac;
+        let x = self.delay_samples;
+        let i0 = x as usize; let fr = x - i0 as f64;
+        let rd = |k: usize| self.delay[(self.delay_pos + DELAY_LEN - k) % DELAY_LEN];
+        let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
+        self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
+        let y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        if !any && !self.rest_q.is_empty() && moving < 1e-20 && wire_motion < 1e-11 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
+        y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kind::Kind;
+    const SR: f64 = 48000.0;
+    fn stroke(vel: f64, art: Art, in_roll: bool) -> Stroke {
+        Stroke { art, vel, in_roll, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
+    }
+    fn run(sd: &mut Snare, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| sd.tick()).collect() }
+    fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }
+    /// energy above 4 kHz relative to all (first difference as a crude high-pass)
+    fn hf(x: &[f64]) -> f64 { let d: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect(); rms(&d) / rms(x).max(1e-30) }
+
+    #[test]
+    fn louder_strokes_are_louder_and_nothing_clips() {
+        for size in 0..2u8 {
+            let mut last = 0.0;
+            for v in [0.3, 0.6, 1.0] {
+                let mut sd = Snare::new(size, SR);
+                sd.strike(stroke(v, Art::Hit, false));
+                let x = run(&mut sd, 0.5);
+                assert!(x.iter().all(|v| v.is_finite()));
+                let pk = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+                assert!(pk > last && pk < 0.95, "size {size} vel {v}: peak {pk}");
+                last = pk;
+            }
+        }
+    }
+
+    #[test]
+    fn snares_add_high_frequencies_and_shorten_the_ring() {
+        let mut on = Snare::new(0, SR); on.strike(stroke(0.7, Art::Hit, false));
+        let mut off = Snare::new(0, SR); off.strike(stroke(0.7, Art::Extra(2), false));
+        let (x, y) = (run(&mut on, 1.0), run(&mut off, 1.0));
+        assert!(hf(&x[..4800]) > 2.0 * hf(&y[..4800]), "on {} off {}", hf(&x[..4800]), hf(&y[..4800]));
+        let tail = |z: &[f64]| rms(&z[19200..28800]) / rms(&z[..4800]);
+        assert!(tail(&x) < tail(&y));
+    }
+
+    #[test]
+    fn damp_shortens_the_sound_and_silence_returns_to_rest() {
+        let mut a = Snare::new(1, SR); a.strike(stroke(0.8, Art::Extra(2), false));
+        let mut b = Snare::new(1, SR); b.strike(stroke(0.8, Art::Extra(2), false));
+        run(&mut a, 0.05); run(&mut b, 0.05);
+        b.damp();
+        assert!(rms(&run(&mut b, 0.3)) < 0.5 * rms(&run(&mut a, 0.3)));
+        b.silence();
+        assert_eq!(b.tick(), 0.0);
+    }
+
+    #[test]
+    fn roll_is_stable() {
+        let mut sd = Snare::new(1, SR);
+        let mut peak = 0.0f64;
+        for k in 0..60 {
+            sd.strike(stroke(1.0, Art::Hit, k > 0));
+            for v in run(&mut sd, 1.0 / 20.0) { assert!(v.is_finite()); peak = peak.max(v.abs()); }
+        }
+        assert!(peak < 1.0, "roll peak {peak}");
+    }
+
+    #[test]
+    fn lowest_mode_matches_the_references() {
+        // the strongest peak of each snares-off reference (docs/SNARE.md §3): 236, 222, 262 Hz
+        for (size, f_ref) in [(0u8, 236.0), (1, 222.0), (2, 262.0)] {
+            let sd = Snare::new(size, SR);
+            let f0 = (0..sd.n_modes()).map(|i| sd.mode_info(i).1).fold(f64::INFINITY, f64::min);
+            assert!((f0 / f_ref - 1.0).abs() < 0.04, "size {size}: {f0} Hz");
+        }
+    }
+}
