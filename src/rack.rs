@@ -181,7 +181,7 @@ impl Rack {
     }
 }
 
-/// The default slots: the ten instruments in order at their usual sizes, each on its own MIDI channel (1–10),
+/// The default slots: the eleven instruments in order at their usual sizes, each on its own MIDI channel (1–11),
 /// all on the octave C1–B1.
 pub fn default_config() -> [SlotConfig; MAX_SLOTS] {
     let mut k = [None; MAX_SLOTS];
@@ -334,6 +334,23 @@ mod tests {
         rack.push_event(Event { t: 0, ch: 9, msg: Msg::NoteOn { key: 30, vel: 0.8 } }); // F#1: thumb roll
         run(&mut rack, &rs, &ss, 4800);
         assert!(rack.slots[9].as_ref().unwrap().is_rolling());
+    }
+
+    /// The hammer (slot 11, channel 11): C and D (= C) sound, C# and D# (rolls) and F–B are silent; no clipping at 127.
+    #[test]
+    fn hammer_single_blows_only() {
+        for (key, sounds) in [(24u8, true), (25, false), (26, true), (27, false), (29, false), (30, false), (35, false)] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[10].distance = 0.0;
+            for b in 0..2u8 {
+                ss[10].beater = b;
+                rack.push_event(Event { t: 0, ch: 10, msg: Msg::NoteOn { key, vel: 1.0 } });
+                let pk = run(&mut rack, &rs, &ss, 9600);
+                assert_eq!(pk > 0.0, sounds, "key {key} beater {b}");
+                assert!(pk < 1.0, "key {key} beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
+            }
+            assert!(!rack.slots[10].as_ref().unwrap().is_rolling());
+        }
     }
 
     #[test]
