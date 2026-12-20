@@ -220,12 +220,18 @@ impl Contact {
 }
 
 /// Stroke speed (m/s) from velocity 0..1: physical-timpani's curve (fitted there to timpani recordings, 40/70/90/110/120
-/// → 0.90/1.24/3.09/4.39/9.45 m/s, log-linear between). Class D here.
+/// → 0.90/1.24/3.09/4.39/9.45 m/s, log-linear between; above 120 held). Below 40 it goes on with the 40–70 slope in
+/// log-log, as physical-timpani's `vel_to_speed_at` (before 2026-12-20 it went on log-linear in velocity, so velocity 1
+/// was still 0.59 m/s and the softest stroke only 10 dB under velocity 76; the timpani's is 53 dB). Class D here.
 pub fn vel_to_speed(vel: f64) -> f64 {
     const P: [(f64, f64); 5] = [(40.0, 0.90), (70.0, 1.24), (90.0, 3.09), (110.0, 4.39), (120.0, 9.45)];
     let x = vel.clamp(0.0, 1.0) * 127.0;
     if x >= P[4].0 { return P[4].1; }
-    let k = if x <= P[1].0 { 0 } else { (0..4).find(|&k| x <= P[k + 1].0).unwrap() };
+    if x <= P[0].0 {
+        let b = (P[1].1 / P[0].1).ln() / (P[1].0 / P[0].0).ln();
+        return (P[0].1 * (x.max(0.127) / P[0].0).powf(b)).max(0.05);
+    }
+    let k = (0..4).find(|&k| x <= P[k + 1].0).unwrap();
     let (x0, y0) = P[k]; let (x1, y1) = P[k + 1];
     (y0.ln() + (y1.ln() - y0.ln()) * (x - x0) / (x1 - x0)).exp().max(0.05)
 }
