@@ -205,17 +205,18 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 
 - できる: 上の鍵の割り当て、チャンネルと基準ノートによる振り分け、ロール（強さ・速さの3方式・CC）、ダンプ、スロットごとの音量とパン、VST3 として読み込める。
 - Gran Cassa は物理モデル（docs/GRAN_CASSA.md、持ち主の試聴待ち）。ほかの楽器の**音は仮のもの**（`src/placeholder.rs`）。各楽器に数個の減衰する正弦波と雑音を当てただけで、物理モデルではない。鍵や振り分けを DAW で試すためだけのもの。
-- 専用の画面（GUI、physical-timpani と同じ見た目。持ち主 2026-12-19）:
-  - Instruments: 12 スロットを1行ずつ（楽器、大きさ、MIDI チャンネル、鍵の範囲＝基準ノートから1オクターブ、音量）。番号を押すと、そのスロットの設定を下に出す。
-  - Playing — 選んだスロット: 撥（楽器のプリセット＋Custom）、Muffle（Gran Cassa）、ロールの速さの方式（Free / Tempo sync / Linked、Tempo sync では音符）、つまみ Position・Roll speed・Pan・Distance（下に全体の lowers level）。区切りの後に全体の Humanize・Output。Custom のときは硬さ・質量・半径のつまみ。
-  - More settings: CC の番号。
+- 専用の画面（GUI、physical-timpani と同じ色とつまみ。2026-12-20 に持ち主のイメージ図に合わせて左右2列に組み替え）:
+  - 上にバナー。左の列 Instruments: 使っているスロットの一覧（番号、楽器、MIDI チャンネルと鍵の範囲）。押すと右にそのスロットを出す。「+ Add instrument」で楽器を選ぶと、空いている（Off の）一番若いスロットに入る（そのスロットのチャンネルがほかで使われていれば、空いているチャンネルに）。
+  - 右の列: スロット番号と楽器名、Duplicate（空いているスロットに丸ごと写す。チャンネルは空いているもの）と Remove（そのスロットを Off にする）。その下に楽器・大きさ・MIDI チャンネル・鍵の範囲。
+  - タブ Playing: 撥（楽器のプリセット＋Custom、Custom のときは硬さ・質量・半径のつまみ）、Muffle（Gran Cassa）、ロールの速さの方式（Free / Tempo sync / Linked、Tempo sync では音符）、つまみ Position・Roll speed・Level。区切りの後に全体の Humanize・Output。右に Pan と Distance の値と Spatial タブへの近道。
+  - タブ Spatial: Pan・Distance（下に全体の lowers level）。タブ Advanced: CC の番号と鍵の割り当ての説明。
   - 画面で楽器を変えると、大きさは楽器の普通の大きさ、撥は最初のもの、置き場所（pan）は楽器の既定に戻る（DAW のパラメータで変えたときは戻らない）。
-  - スロットの追加・削除はない（12 スロット固定、Off で使わない）。
+  - スロットは今も 12 個固定。追加・削除は画面の上だけのことで、中身は Off への切り替え（DAW のパラメータの並びは変わらない）。
 
 ## 8. この先（提案する順番）
 
 1. §3 の奏法を持ち主と確定する。
 2. 物理モデルを楽器ごとに作る。ティンパニ版の膜モデル（モード合成、Hunt–Crossley 接触、手ミュート）を流用しやすい膜の楽器（Gran Cassa、Tomtom、Snare Drum）から始める案。金属（Triangle、シンバル類、Tamtam）は板・棒のモードと非線形（von Kármán）が要るので後。
-3. （済み）GUI。スロットの追加・削除は未定。
+3. （済み）GUI。スロットの追加・削除は画面の上で Off と切り替える形にした（2026-12-20）。
 4. マニュアル（docs/manual）。
 5. 将来の候補: 弓奏（arco）。入れるなら「押している間鳴り続ける」鍵にする。
