@@ -375,4 +375,17 @@ mod tests {
             assert!(pk < 1.0, "beater {beater}: roll peak {:.1} dBFS", 20.0 * pk.log10());
         }
     }
+
+    /// The Tomtom (slot 2, 12"): every key at 127, close up, with the stick, stays under 0 dBFS (docs/TOMTOM.md §9).
+    #[test]
+    fn tomtom_keys_do_not_clip() {
+        for key in [0u8, 1, 2, 5, 7] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[2].distance = 0.0;
+            rack.push_event(Event { t: 0, ch: 2, msg: Msg::Cc { cc: 11, value: 1.0 } });
+            rack.push_event(Event { t: 0, ch: 2, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } });
+            let pk = run(&mut rack, &rs, &ss, SR as usize);
+            assert!(pk > 0.01 && pk < 1.0, "key {key}: peak {:.1} dBFS", 20.0 * pk.log10());
+        }
+    }
 }

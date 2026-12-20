@@ -133,7 +133,8 @@ impl Kind {
         match self {
             Kind::GranCassa => &[s!("32\"", 81.0, 1.0), s!("34\"", 86.4, 1.0), s!("36\"", 91.0, 1.0), s!("38\"", 96.5, 1.0), s!("40\"", 102.0, 1.0), s!("42\"", 106.7, 1.0)],
             Kind::Snare => &[s!("14\" x 5\"", 35.6, 1.0), s!("14\" x 6.5\"", 35.6, 1.0)],
-            Kind::Tomtom => &[s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("13\"", 33.0, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
+            // even sizes 6–16" (owner 2026-12-20); the shells' depths are in analysis/tom_modes.py
+            Kind::Tomtom => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
             Kind::Triangle => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0)],
             Kind::SuspCymbal => &[s!("16\" thin", 40.6, 0.8), s!("18\" medium", 45.7, 1.0), s!("20\" medium", 50.8, 1.0)],
             Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
@@ -159,7 +160,7 @@ impl Kind {
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 2, Kind::Hammer => 1, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
     }
     /// The size at `index` (an index past the list = the last size).
     pub fn size(self, index: u8) -> Size { let l = self.sizes(); l[(index as usize).min(l.len() - 1)] }
