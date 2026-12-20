@@ -37,6 +37,7 @@ fn params() -> Params {
     set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp);
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
+    if let Some(v) = get("SD_WIRE_STRANDS") { p.wire_strands = v as usize; }
     if let Some(v) = get("SD_WIRE_ZONE") { p.wire_zone = v as usize; }
     if let Some(v) = get("SD_WIRE_SAMPLES") { p.wire_samples = v as usize; }
     p
@@ -64,7 +65,16 @@ fn main() {
             let mut sd = Snare::with_params(s as u8, SR, params());
             sd.strike(stroke(vel, art));
             let t1 = std::time::Instant::now();
-            let x: Vec<f64> = (0..(1.0 * SR) as usize).map(|_| sd.tick()).collect();
+            let trace = std::env::var("SD_TRACE").is_ok() && tag == "on";
+            let mut wf = Vec::new();
+            let x: Vec<f64> = (0..(1.0 * SR) as usize).map(|_| { let y = sd.tick(); if trace { wf.push((sd.wire_force, sd.last_force)); } y }).collect();
+            if trace {
+                let n = (0.0005 * SR) as usize;
+                for (k, c) in wf.chunks(n).take(80).enumerate() {
+                    let w = c.iter().map(|v| v.0).fold(0.0f64, f64::max); let f = c.iter().map(|v| v.1).fold(0.0f64, f64::max);
+                    println!("    t {:4.1} ms  wire force max {:8.3} N  stick {:7.2} N", k as f64 * 0.5, w, f);
+                }
+            }
             let cpu = t1.elapsed().as_secs_f64();
             let pk = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
             println!("  snares {tag}: peak {:.1} dBFS, contact {:.2} ms, CPU {:.0} % of real time, finite {}", 20.0 * pk.log10(), sd.max_contact_samples as f64 / SR * 1e3, cpu * 100.0, x.iter().all(|v| v.is_finite()));
