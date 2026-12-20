@@ -1,8 +1,9 @@
 //! Physical Percussion — VST3 wrapper around percussion_core::rack.
 //! The wrapper only converts host events and parameters; all behaviour lives in percussion_core.
-//! No editor yet: the host shows its generic parameter list.
+//! The editor (src/gui.rs) is laid out after physical-timpani's.
 
 use nice_plug::prelude::*;
+use nice_plug_egui::{create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use percussion_core::keymap;
 use percussion_core::kind::{Kind, MAX_BEATERS, MAX_SIZES};
 use percussion_core::module::{RollSpeed, SlotSettings};
@@ -10,6 +11,8 @@ use percussion_core::rack::{self, Event, Msg, Rack, RackSettings, SlotConfig, MA
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+
+mod gui;
 
 #[derive(Enum, PartialEq, Clone, Copy, Debug)]
 pub enum KindP {
@@ -24,9 +27,10 @@ pub enum KindP {
     Slapstick,
     Woodblocks,
     Tambourine,
+    Hammer,
 }
-const KIND_P: [KindP; 11] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
-    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine];
+const KIND_P: [KindP; 12] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -41,6 +45,7 @@ impl KindP {
             KindP::Slapstick => Some(Kind::Slapstick),
             KindP::Woodblocks => Some(Kind::Woodblocks),
             KindP::Tambourine => Some(Kind::Tambourine),
+            KindP::Hammer => Some(Kind::Hammer),
         }
     }
     fn from_kind(k: Option<Kind>) -> Self {
@@ -56,6 +61,7 @@ impl KindP {
             Some(Kind::Slapstick) => KindP::Slapstick,
             Some(Kind::Woodblocks) => KindP::Woodblocks,
             Some(Kind::Tambourine) => KindP::Tambourine,
+            Some(Kind::Hammer) => KindP::Hammer,
         }
     }
 }
@@ -98,8 +104,12 @@ pub struct SlotParams {
     pub base: IntParam,
     #[id = "gain"]
     pub gain: FloatParam,
+    /// where the instrument stands across the stage (−100 % left .. +100 % right = ±3 m, seen from the audience)
     #[id = "pan"]
     pub pan: FloatParam,
+    /// the listener's distance (m), as physical-timpani's Distance
+    #[id = "dist"]
+    pub distance: FloatParam,
     #[id = "rmode"]
     pub roll_mode: EnumParam<RollModeP>,
     #[id = "rrate"]
@@ -117,6 +127,9 @@ pub struct SlotParams {
     pub custom_mass: FloatParam,
     #[id = "brad"]
     pub custom_radius: FloatParam,
+    /// a cloth on the head (Gran Cassa)
+    #[id = "muffle"]
+    pub muffle: BoolParam,
 }
 impl SlotParams {
     fn new(k: usize, cfg: SlotConfig) -> Self {
@@ -144,13 +157,15 @@ impl SlotParams {
             custom_hardness: FloatParam::new(format!("Slot {n} custom beater hardness"), 0.5, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01),
             custom_mass: FloatParam::new(format!("Slot {n} custom beater mass"), 60.0, FloatRange::Skewed { min: 5.0, max: 2000.0, factor: 0.3 }).with_unit(" g").with_step_size(1.0),
             custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
+            muffle: BoolParam::new(format!("Slot {n} muffle"), false),
             channel: IntParam::new(format!("Slot {n} MIDI channel"), (n as i32).min(16), IntRange::Linear { min: 1, max: 16 }).non_automatable(),
             // the octave base .. base + 11 must stay inside 0..127
             base: IntParam::new(format!("Slot {n} base note"), 24, IntRange::Linear { min: 0, max: 116 }).non_automatable()
                 .with_value_to_string(Arc::new(|v| keymap::note_name(v as u8)))
                 .with_string_to_value(Arc::new(|s| keymap::parse_note(s).map(|v| (v as i32).min(116)))),
             gain: FloatParam::new(format!("Slot {n} level"), 0.0, FloatRange::Linear { min: -36.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            pan: FloatParam::new(format!("Slot {n} pan"), 0.0, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01),
+            pan: FloatParam::new(format!("Slot {n} pan"), kind.map_or(0.0, |k| k.default_pan()) as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01),
+            distance: FloatParam::new(format!("Slot {n} distance"), percussion_core::early::DEFAULT_DISTANCE as f32, FloatRange::Skewed { min: 0.0, max: 10.0, factor: 0.5 }).with_unit(" m").with_step_size(0.05),
             roll_mode: EnumParam::new(format!("Slot {n} roll speed mode"), RollModeP::Free),
             roll_rate: FloatParam::new(format!("Slot {n} roll speed"), 14.0, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
             roll_div: EnumParam::new(format!("Slot {n} roll sync note"), DivP::D32),
@@ -164,6 +179,7 @@ impl SlotParams {
             base: self.base.value().clamp(0, 116) as u8,
             gain: 10f64.powf(self.gain.value() as f64 / 20.0),
             pan: self.pan.value() as f64,
+            distance: self.distance.value() as f64,
             roll_mode: match self.roll_mode.value() { RollModeP::Free => RollSpeed::Free, RollModeP::Sync => RollSpeed::Sync, RollModeP::Linked => RollSpeed::Linked },
             roll_rate: self.roll_rate.value() as f64,
             roll_per_beat: self.roll_div.value().per_beat(),
@@ -172,6 +188,7 @@ impl SlotParams {
             custom_hardness: self.custom_hardness.value() as f64,
             custom_mass_g: self.custom_mass.value() as f64,
             custom_radius_mm: self.custom_radius.value() as f64,
+            muffle: self.muffle.value(),
         }
     }
 }
@@ -196,6 +213,9 @@ pub struct PercussionParams {
     pub humanize: FloatParam,
     #[id = "gain"]
     pub gain: FloatParam,
+    /// the distance also lowers the level (1/d), as physical-timpani's "lowers level"
+    #[id = "dist_lvl"]
+    pub distance_level: BoolParam,
 }
 
 impl Default for PercussionParams {
@@ -209,6 +229,7 @@ impl Default for PercussionParams {
             cc_beater: cc_param("CC beater", 21),
             humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
+            distance_level: BoolParam::new("Distance lowers level", false),
         }
     }
 }
@@ -225,12 +246,14 @@ struct PhysPercussion {
     to_retire: Option<Box<Rack>>,
     wanted: [SlotConfig; MAX_SLOTS],
     sr: f32,
+    editor_state: Arc<EguiEditorState>,
 }
 
 impl Default for PhysPercussion {
     fn default() -> Self {
         Self { params: Arc::new(PercussionParams::default()), rack: None, incoming: Arc::new(Mutex::new(None)),
-            retired: Arc::new(Mutex::new(Vec::with_capacity(4))), to_retire: None, wanted: [None; MAX_SLOTS], sr: 48000.0 }
+            retired: Arc::new(Mutex::new(Vec::with_capacity(4))), to_retire: None, wanted: [None; MAX_SLOTS], sr: 48000.0,
+            editor_state: EguiEditorState::from_size(nice_plug::editor::dpi::LogicalSize::new(gui::WINDOW.0 as f64, gui::WINDOW.1 as f64), 1.0) }
     }
 }
 
@@ -255,11 +278,16 @@ impl Plugin for PhysPercussion {
     const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
-    type Editor = ();
+    type Editor = EguiEditor<gui::Gui>;
     type SysExMessage = ();
     type BackgroundTask = Task;
 
     fn params(&self) -> Arc<dyn Params> { self.params.clone() }
+
+    fn editor(&mut self, _ex: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(), EguiNiceSettings::new().with_tile("Physical Percussion"),
+            gui::Gui { params: self.params.clone(), ctx: None, banner: None })
+    }
 
     fn task_executor(&mut self) -> TaskExecutor<Self> {
         let (incoming, retired) = (self.incoming.clone(), self.retired.clone());
@@ -308,6 +336,7 @@ impl Plugin for PhysPercussion {
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
+            distance_level: p.distance_level.value(),
         };
         let ss: [SlotSettings; MAX_SLOTS] = std::array::from_fn(|k| p.slots[k].settings());
 
@@ -348,7 +377,10 @@ mod tests {
         assert_eq!((s.channel, s.base), (0, 24));
         assert_eq!(p.slots[1].settings().channel, 1);
         assert_eq!(p.slots[0].kind.value(), KindP::GranCassa);
-        assert_eq!(p.slots[10].kind.value(), KindP::Off);
+        assert_eq!(p.slots[10].kind.value(), KindP::Hammer);
+        assert_eq!(p.slots[11].kind.value(), KindP::Off);
+        // the bass drum stands stage right (the audience's left), 8 m from the listener
+        assert_eq!((s.pan, s.distance), (-0.8f32 as f64, 8.0));
     }
     #[test]
     fn param_ids_unique() {
@@ -356,7 +388,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 14 + 6);
+        assert_eq!(ids.len(), MAX_SLOTS * 16 + 7);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

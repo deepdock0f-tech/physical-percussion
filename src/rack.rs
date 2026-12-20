@@ -8,6 +8,7 @@ use crate::kind::Kind;
 /// What a slot holds: an instrument and its size (index into `Kind::sizes()`), or nothing. Changing it rebuilds.
 pub type SlotConfig = Option<(Kind, u8)>;
 use crate::module::{ChannelState, Module, SlotSettings};
+use crate::early::{self, Early};
 
 pub const MAX_SLOTS: usize = 12;
 const MAX_EVENTS: usize = 2048;
@@ -39,15 +40,22 @@ pub struct RackSettings {
     pub humanize: f64,
     /// linear
     pub out_gain: f64,
+    /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
+    /// and the loudness stays (as physical-timpani's "lowers level" switch)
+    pub distance_level: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0 } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false } }
 }
 
 pub struct Rack {
     pub slots: Vec<Option<Module>>,
     chans: [ChannelState; 16],
     events: Vec<Event>,
+    early: Early,
+    /// air absorption per slot: first-order low-pass (b0, b1, a1) and its state (x[n−1], y[n−1])
+    air: [(f64, f64, f64, f64, f64); MAX_SLOTS],
+    sr: f64,
 }
 
 /// Constant-power pan, 1 at the centre on both sides.
@@ -59,7 +67,7 @@ fn pan_gains(p: f64) -> (f64, f64) {
 impl Rack {
     /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
     pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS) }
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], sr }
     }
 
     pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
@@ -75,6 +83,8 @@ impl Rack {
     pub fn reset(&mut self) {
         self.events.clear();
         for m in self.slots.iter_mut().flatten() { m.reset(); }
+        self.early.reset();
+        for a in self.air.iter_mut() { a.3 = 0.0; a.4 = 0.0; }
     }
 
     fn handle(&mut self, e: Event, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS]) {
@@ -121,7 +131,29 @@ impl Rack {
         let mut ev = std::mem::take(&mut self.events);
         ev.sort_unstable_by_key(|e| (e.t, e.prio()));
         let mut gains = [(0.0, 0.0); MAX_SLOTS];
-        for (g, s) in gains.iter_mut().zip(ss) { let (l, r) = pan_gains(s.pan); *g = (l * s.gain * rs.out_gain, r * s.gain * rs.out_gain); }
+        let mut refl = [0.0; MAX_SLOTS];
+        for (j, s) in ss.iter().enumerate() {
+            if self.slots[j].is_none() { continue; }
+            // as physical-timpani's Distance: below early::CLOSE_D the close microphone (the sound as fitted at
+            // REF_DIST, no room); else the stage's reflections at that distance, and the sound, the air and the
+            // 1/d level from REF_DIST on
+            let raw = s.distance.clamp(0.0, 10.0);
+            let close = raw < early::CLOSE_D;
+            let dist = raw.max(early::REF_DIST);
+            let pan = s.pan.clamp(-1.0, 1.0);
+            self.early.update(j, raw.max(early::CLOSE_D), pan);
+            let r = if close { 0.0 } else { 1.0 };
+            // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
+            // average over frequency), as physical-timpani
+            let e = r * self.early.energy(j);
+            let (norm, lvl) = if rs.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
+            let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
+            self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
+            let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
+            let g = s.gain * rs.out_gain * norm * lvl;
+            gains[j] = (l * g, rr * g);
+            refl[j] = g * r;
+        }
         let mut k = 0;
         for i in 0..out_l.len() {
             while k < ev.len() && ev[k].t as usize <= i { let e = ev[k]; self.handle(e, rs, ss); k += 1; }
@@ -129,9 +161,18 @@ impl Rack {
             for (j, m) in self.slots.iter_mut().enumerate() {
                 let Some(m) = m else { continue };
                 let s = &ss[j];
-                let y = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
+                let y0 = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
+                // air absorption over the distance (the direct sound and the reflections alike)
+                let ap = &mut self.air[j];
+                let y = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
+                ap.3 = y0; ap.4 = y;
                 l += y * gains[j].0; r += y * gains[j].1;
+                if refl[j] != 0.0 {
+                    let (el, er) = self.early.tick(j, y);
+                    l += el * refl[j]; r += er * refl[j];
+                }
             }
+            self.early.advance();
             out_l[i] = l as f32; out_r[i] = r as f32;
         }
         while k < ev.len() { let e = ev[k]; self.handle(e, rs, ss); k += 1; } // events past the block end
@@ -140,7 +181,7 @@ impl Rack {
     }
 }
 
-/// The default slots: the ten instruments in order at their usual sizes, each on its own MIDI channel (1–10),
+/// The default slots: the eleven instruments in order at their usual sizes, each on its own MIDI channel (1–11),
 /// all on the octave C1–B1.
 pub fn default_config() -> [SlotConfig; MAX_SLOTS] {
     let mut k = [None; MAX_SLOTS];
@@ -295,10 +336,43 @@ mod tests {
         assert!(rack.slots[9].as_ref().unwrap().is_rolling());
     }
 
+    /// The hammer (slot 11, channel 11): C and D (= C) sound, C# and D# (rolls) and F–B are silent; no clipping at 127.
+    #[test]
+    fn hammer_single_blows_only() {
+        for (key, sounds) in [(24u8, true), (25, false), (26, true), (27, false), (29, false), (30, false), (35, false)] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[10].distance = 0.0;
+            for b in 0..2u8 {
+                ss[10].beater = b;
+                rack.push_event(Event { t: 0, ch: 10, msg: Msg::NoteOn { key, vel: 1.0 } });
+                let pk = run(&mut rack, &rs, &ss, 9600);
+                assert_eq!(pk > 0.0, sounds, "key {key} beater {b}");
+                assert!(pk < 1.0, "key {key} beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
+            }
+            assert!(!rack.slots[10].as_ref().unwrap().is_rolling());
+        }
+    }
+
     #[test]
     fn spare_key_is_silent() {
         let (mut rack, rs, ss) = setup();
         rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 35, vel: 1.0 } }); // B1
         assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+    }
+
+    /// No clipping at the top (owner 2026-12-19: "velocity100もいかないうちにレベル振り切って音割れ"): the bass drum's
+    /// 127 roll with CC11 at 127, close up (the loudest place), with the felt and the Rute, stays under 0 dBFS.
+    #[test]
+    fn loudest_roll_does_not_clip() {
+        for beater in [0u8, 3] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[0].distance = 0.0; ss[0].beater = beater;
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: 11, value: 1.0 } });
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 25, vel: 1.0 } }); // C#1: roll
+            let (mut l, mut r) = (vec![0f32; 2 * SR as usize], vec![0f32; 2 * SR as usize]);
+            for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) { rack.process(&rs, &ss, a, b); }
+            let pk = l.iter().chain(r.iter()).fold(0f32, |m, v| m.max(v.abs()));
+            assert!(pk < 1.0, "beater {beater}: roll peak {:.1} dBFS", 20.0 * pk.log10());
+        }
     }
 }
