@@ -4,7 +4,7 @@
 use percussion_core::keymap::Art;
 use percussion_core::kind::Kind;
 use percussion_core::model::{Model, Stroke};
-use percussion_core::snare::Snare;
+use percussion_core::snare::{Params, Snare};
 use std::io::Write;
 const SR: f64 = 48000.0;
 fn stroke(vel: f64, art: Art, in_roll: bool) -> Stroke {
@@ -21,7 +21,7 @@ fn main() {
             let mut best = f64::MAX;
             let mut x = Vec::new();
             for _ in 0..reps {
-                let mut sd = Snare::new(s as u8, SR);
+                let mut sd = Snare::with_params(s as u8, SR, if std::env::var("SD_FULL").is_ok() { Params::full() } else { Params::default() });
                 let n = (secs * SR) as usize;
                 let every = (SR / 20.0) as usize;
                 let mut y = Vec::with_capacity(n);

@@ -131,6 +131,19 @@ pub struct Params {
     pub sizzle_lp: f64,
 }
 
+impl Params {
+    /// The full physical model (docs/SNARE.md §7.7): the heads' modes to 10 / 12 kHz, the wires at about one node per
+    /// coil turn, no noise rattle. Slow (about 6 times the default); the references are matched with this first, and
+    /// what is learned is carried over to the light default afterwards (the owner's order of work, 2026-12-20)
+    pub fn full() -> Self {
+        Params {
+            batter_fmax: 10000.0, carry_fmax: 12000.0, wire_nodes: 288, wire_samples: 10, wire_fmax: 4000.0,
+            sizzle_gain: 0.0, out_gain: 0.02,
+            ..Params::default()
+        }
+    }
+}
+
 impl Default for Params {
     fn default() -> Self {
         Params {
