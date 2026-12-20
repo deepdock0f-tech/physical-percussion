@@ -701,6 +701,15 @@ impl GranCassa {
                 self.gc[i] += self.mix_c[k] * gc0[j];
             }
         }
+        // a mode that borrows another's radiation also loses energy by it: the radiation loss is mixed with the same
+        // weights (Σ of the squared coefficients is 1), the internal loss stays the mode's own (docs §7.41)
+        let gint = |w: f64| self.p.gamma_int + self.p.gamma_int_f * (w / (2.0 * PI * 1000.0)).powf(self.p.gamma_int_exp);
+        let grad: Vec<f64> = (0..n).map(|i| (self.gamma0[i] - gint(self.w0[i])).max(0.0)).collect();
+        for i in 0..n {
+            let mut g = self.mix_d[i] * self.mix_d[i] * grad[i];
+            for k in self.mix_start[i]..self.mix_start[i + 1] { g += self.mix_c[k] * self.mix_c[k] * grad[self.mix_idx[k] as usize]; }
+            self.gamma0[i] = gint(self.w0[i]) + g;
+        }
     }
 
     /// The listener's distance (m, 1..10): each mode's radiation is scaled by its near field there against the near
