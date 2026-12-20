@@ -14,6 +14,8 @@ pub enum Kind {
     Slapstick,
     Woodblocks,
     Tambourine,
+    /// Mahler's hammer (Symphony No. 6): a large wooden mallet on a wooden box or platform
+    Hammer,
 }
 
 /// A beater: a preset of hardness (0 soft – 1 hard), mass and contact radius. "Custom" sets the three directly.
@@ -38,9 +40,10 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 10] = [
+pub const ALL: [Kind; 11] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
+    Kind::Hammer,
 ];
 
 impl Kind {
@@ -56,6 +59,7 @@ impl Kind {
             Kind::Slapstick => "Slapstick",
             Kind::Woodblocks => "Woodblocks",
             Kind::Tambourine => "Tambourine",
+            Kind::Hammer => "Hammer",
         }
     }
 
@@ -78,6 +82,8 @@ impl Kind {
             // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
             Kind::Woodblocks => ["Low block", "", "", ""],
             Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", ""],
+            // single blows only (proposal 2026-12-20): no F–B articulations
+            Kind::Hammer => ["", "", "", ""],
         }
     }
 
@@ -115,6 +121,8 @@ impl Kind {
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
             Kind::Woodblocks => &[b!("Stick", 0.9, 50.0, 5.0), b!("Rubber mallet", 0.5, 60.0, 12.0)],
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
+            // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
+            Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
         }
     }
 
@@ -125,7 +133,8 @@ impl Kind {
         match self {
             Kind::GranCassa => &[s!("32\"", 81.0, 1.0), s!("34\"", 86.4, 1.0), s!("36\"", 91.0, 1.0), s!("38\"", 96.5, 1.0), s!("40\"", 102.0, 1.0), s!("42\"", 106.7, 1.0)],
             Kind::Snare => &[s!("14\" x 5\"", 35.6, 1.0), s!("14\" x 6.5\"", 35.6, 1.0)],
-            Kind::Tomtom => &[s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("13\"", 33.0, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
+            // even sizes 6–16" (owner 2026-12-20); the shells' depths are in analysis/tom_modes.py
+            Kind::Tomtom => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
             Kind::Triangle => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0)],
             Kind::SuspCymbal => &[s!("16\" thin", 40.6, 0.8), s!("18\" medium", 45.7, 1.0), s!("20\" medium", 50.8, 1.0)],
             Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
@@ -133,6 +142,8 @@ impl Kind {
             Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
             Kind::Woodblocks => &[s!("Small pair", 15.0, 1.0), s!("Medium pair", 18.0, 1.0), s!("Large pair", 21.0, 1.0)],
             Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
+            // the box (or platform) struck: its longest side
+            Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
         }
     }
     /// The usual size (the default, and the size the placeholder's numbers are for).
@@ -144,20 +155,25 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9,
         }
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 2, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
     }
     /// The size at `index` (an index past the list = the last size).
     pub fn size(self, index: u8) -> Size { let l = self.sizes(); l[(index as usize).min(l.len() - 1)] }
     /// Metal plates and bars: pitch goes as thickness / size², not 1 / size as for membranes.
     pub fn is_plate(self) -> bool { matches!(self, Kind::Triangle | Kind::SuspCymbal | Kind::Piatti | Kind::Tamtam) }
 
+    /// Whether the plain and muted strokes have rolls (C#, D#). If not, those black keys are silent.
+    pub fn has_roll(self) -> bool {
+        !matches!(self, Kind::Hammer) // a hammer blow is single (proposal 2026-12-20)
+    }
+
     /// Whether the D key (muted hit) means something for this instrument. If not, D plays the plain hit.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer)
     }
 }

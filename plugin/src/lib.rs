@@ -27,9 +27,10 @@ pub enum KindP {
     Slapstick,
     Woodblocks,
     Tambourine,
+    Hammer,
 }
-const KIND_P: [KindP; 11] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
-    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine];
+const KIND_P: [KindP; 12] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -44,6 +45,7 @@ impl KindP {
             KindP::Slapstick => Some(Kind::Slapstick),
             KindP::Woodblocks => Some(Kind::Woodblocks),
             KindP::Tambourine => Some(Kind::Tambourine),
+            KindP::Hammer => Some(Kind::Hammer),
         }
     }
     fn from_kind(k: Option<Kind>) -> Self {
@@ -59,6 +61,7 @@ impl KindP {
             Some(Kind::Slapstick) => KindP::Slapstick,
             Some(Kind::Woodblocks) => KindP::Woodblocks,
             Some(Kind::Tambourine) => KindP::Tambourine,
+            Some(Kind::Hammer) => KindP::Hammer,
         }
     }
 }
@@ -374,7 +377,8 @@ mod tests {
         assert_eq!((s.channel, s.base), (0, 24));
         assert_eq!(p.slots[1].settings().channel, 1);
         assert_eq!(p.slots[0].kind.value(), KindP::GranCassa);
-        assert_eq!(p.slots[10].kind.value(), KindP::Off);
+        assert_eq!(p.slots[10].kind.value(), KindP::Hammer);
+        assert_eq!(p.slots[11].kind.value(), KindP::Off);
         // the bass drum stands stage right (the audience's left), 8 m from the listener
         assert_eq!((s.pan, s.distance), (-0.8f32 as f64, 8.0));
     }

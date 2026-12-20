@@ -24,6 +24,8 @@ fn recipe(kind: Kind) -> Recipe {
         Kind::Tamtam => Recipe { modes: &[(62.0, 15.0, 0.5), (97.0, 14.0, 0.4), (143.0, 12.0, 0.4), (211.0, 10.0, 0.3), (305.0, 9.0, 0.3), (447.0, 8.0, 0.2), (650.0, 6.0, 0.2), (930.0, 5.0, 0.2)], noise: 0.05, noise_t60: 0.5, noise_lp: 0.3 },
         Kind::Slapstick => Recipe { modes: &[(900.0, 0.06, 0.5), (2300.0, 0.04, 0.3)], noise: 0.9, noise_t60: 0.08, noise_lp: 0.8 },
         Kind::Woodblocks => Recipe { modes: &[(1000.0, 0.15, 1.0), (2700.0, 0.1, 0.4)], noise: 0.1, noise_t60: 0.01, noise_lp: 0.8 },
+        // a dull, short, non-metallic thud of wood on wood (Mahler: "dumpf ... nicht metallischem Charakter")
+        Kind::Hammer => Recipe { modes: &[(85.0, 0.35, 1.0), (150.0, 0.25, 0.6), (270.0, 0.15, 0.4), (520.0, 0.08, 0.25)], noise: 0.5, noise_t60: 0.06, noise_lp: 0.5 },
         Kind::Tambourine => Recipe { modes: &[(300.0, 0.2, 0.4), (5200.0, 0.5, 0.3), (7100.0, 0.4, 0.3)], noise: 0.8, noise_t60: 0.6, noise_lp: 0.9 },
     }
 }

@@ -181,7 +181,7 @@ impl Rack {
     }
 }
 
-/// The default slots: the ten instruments in order at their usual sizes, each on its own MIDI channel (1–10),
+/// The default slots: the eleven instruments in order at their usual sizes, each on its own MIDI channel (1–11),
 /// all on the octave C1–B1.
 pub fn default_config() -> [SlotConfig; MAX_SLOTS] {
     let mut k = [None; MAX_SLOTS];
@@ -336,6 +336,23 @@ mod tests {
         assert!(rack.slots[9].as_ref().unwrap().is_rolling());
     }
 
+    /// The hammer (slot 11, channel 11): C and D (= C) sound, C# and D# (rolls) and F–B are silent; no clipping at 127.
+    #[test]
+    fn hammer_single_blows_only() {
+        for (key, sounds) in [(24u8, true), (25, false), (26, true), (27, false), (29, false), (30, false), (35, false)] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[10].distance = 0.0;
+            for b in 0..2u8 {
+                ss[10].beater = b;
+                rack.push_event(Event { t: 0, ch: 10, msg: Msg::NoteOn { key, vel: 1.0 } });
+                let pk = run(&mut rack, &rs, &ss, 9600);
+                assert_eq!(pk > 0.0, sounds, "key {key} beater {b}");
+                assert!(pk < 1.0, "key {key} beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
+            }
+            assert!(!rack.slots[10].as_ref().unwrap().is_rolling());
+        }
+    }
+
     #[test]
     fn spare_key_is_silent() {
         let (mut rack, rs, ss) = setup();
@@ -356,6 +373,19 @@ mod tests {
             for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) { rack.process(&rs, &ss, a, b); }
             let pk = l.iter().chain(r.iter()).fold(0f32, |m, v| m.max(v.abs()));
             assert!(pk < 1.0, "beater {beater}: roll peak {:.1} dBFS", 20.0 * pk.log10());
+        }
+    }
+
+    /// The Tomtom (slot 2, 12"): every key at 127, close up, with the stick, stays under 0 dBFS (docs/TOMTOM.md §9).
+    #[test]
+    fn tomtom_keys_do_not_clip() {
+        for key in [0u8, 1, 2, 5, 7] {
+            let (mut rack, rs, mut ss) = setup();
+            ss[2].distance = 0.0;
+            rack.push_event(Event { t: 0, ch: 2, msg: Msg::Cc { cc: 11, value: 1.0 } });
+            rack.push_event(Event { t: 0, ch: 2, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } });
+            let pk = run(&mut rack, &rs, &ss, SR as usize);
+            assert!(pk > 0.01 && pk < 1.0, "key {key}: peak {:.1} dBFS", 20.0 * pk.log10());
         }
     }
 }

@@ -40,6 +40,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
     match kind {
         Kind::GranCassa => Box::new(crate::gran_cassa::GranCassa::new(size, sr)),
         Kind::Snare => Box::new(crate::snare::Snare::new(size, sr)),
+        Kind::Tomtom => Box::new(crate::tomtom::new(size, sr)),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }
 }
