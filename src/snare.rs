@@ -215,6 +215,7 @@ pub struct Snare {
     psi: Vec<f64>,       // node-major: psi[j * nh + k], node j's shape value on high mode k
     zf: Vec<f64>,        // each zone's force this sample
     zpsi: Vec<f64>,      // zone-major shape values on the high modes
+    zbpsi: Vec<f64>,     // the same times each mode's b (update_coeffs), so the drive is one product per mode
     node_zone: Vec<usize>,
     node_sign: Vec<f64>,
     phi: Vec<f64>,
@@ -284,7 +285,7 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_ri: vec![], wc: vec![], fc: vec![],
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_ri: vec![], wc: vec![], fc: vec![],
             wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
@@ -534,6 +535,11 @@ impl Snare {
                 + (0..self.nh).map(|k| self.b[self.nc + k] * self.psi[j * self.nh + k].powi(2)).sum::<f64>()
         }; }
         self.cnode = cnode;
+        let nh = self.nh;
+        self.zbpsi.resize(self.zpsi.len(), 0.0);
+        for z in 0..self.zpsi.len() / nh.max(1) {
+            for k in 0..nh { self.zbpsi[z * nh + k] = self.b[nc + k] * self.zpsi[z * nh + k]; }
+        }
         let ddt = self.dt * self.dt / self.node_m.max(1e-30);
         let kw = self.p.wire_k;
         let nnodes = self.u.len();
@@ -756,9 +762,9 @@ impl Model for Snare {
             for z in 0..self.zf.len() {
                 let fz = self.zf[z];
                 if fz == 0.0 { continue; }
-                let row = &self.zpsi[z * nh..(z + 1) * nh];
-                let (q, b) = (&mut self.q[nc..nc + nh], &self.b[nc..nc + nh]);
-                for k in 0..nh { q[k] -= b[k] * row[k] * fz; }
+                let row = &self.zbpsi[z * nh..(z + 1) * nh];
+                let q = &mut self.q[nc..nc + nh];
+                for k in 0..nh { q[k] -= row[k] * fz; }
             }
         }
         // 4) far-field pressure, the snare head delayed; strain energies for the next sample's tension
