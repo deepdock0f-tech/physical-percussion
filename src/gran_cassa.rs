@@ -183,6 +183,10 @@ pub struct Params {
     /// ≈ 113). Without it a 127 roll struck at the 9.45 m/s of a single fff stroke 14 times a second and built up to
     /// +28 dBFS (owner 2026-12-19: clipped below velocity 100). Class D (the lift is a guess).
     pub roll_max_speed: f64,
+    /// The fff stroke's speed (m/s); between ff (110) and fff (120) the speed rises to this. physical-timpani's table reaches 9.45 m/s at velocity 120 (fitted to
+    /// timpani fff takes, a light mallet); on this head with a heavy beater that bent the pitch of the lowest mode down by
+    /// 44 % (38.5 → 26.7 Hz, 36") after the stroke (owner 2026-12-20: "変な高いポヨーン"). D: A/B candidates.
+    pub max_speed: f64,
     /// level only
     pub out_gain: f64,
     pub berger: bool,
@@ -199,7 +203,7 @@ impl Default for Params {
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
             twig_gain: 3.0e-11, twig_gain_rim: 6.0e-11, twig_eta: 0.02, twig_spread_s: 0.001, rim_twig_spread_s: 0.004, twig_sigma_exp: 2.0, twigs: 6, rute_level: 6.2, rim_stick_level: 0.081, rim_level: 0.168, rim_couple: 0.05, rim_couple_r: 0.97, rim_piston: 2.0, muffle: false, muff_r: 0.6, muff_radius: 0.2, muff_rho: 0.2, muff_c: 80.0, muff_carry: 0.0, rim_tip_mass: 3.0e-5, rim_twig_hardness: 1.0, hoop_gain: 1.0, hoop_eta: 0.004, hoop_h: 0.017, hoop_found_hz: 285.0, hoop_rad_exp: 1.0, knock_eta: 0.01, knock_gain: 1.0e-4, knock_hz: [149.0, 450.0, 474.0, 600.0, 1152.0, 1268.0], twig_bounces: 18, twig_hardness: 1.0, twig_radius_mm: 50.0, twig_bounce_s: 0.05, rattle_rate: 3000.0, rattle_tau: 0.09, rattle_rim: 0.03, rattle_head: 0.0, rim_burst: 10.0, rim_burst_tau: 0.025, twig_bounce_v: 0.3, rim_bounce_tau: 0.1,
             damp_radius: 0.10, damp_c: 300.0,
-            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, roll_follow_hz: 40.0, roll_max_speed: 4.2, out_gain: 1.34e-2, berger: true,
+            pair_split: 0.012, mix: 0.02, mix_fc: 0.0, mix_cap: 0.4, r_usual: 0.3, hand_dth: 0.35, strike_jitter: 0.02, beater_mass_scale: 1.0, roll_follow_hz: 40.0, roll_max_speed: 4.2, max_speed: 6.0, out_gain: 1.34e-2, berger: true,
         }
     }
 }
@@ -865,6 +869,9 @@ impl Model for GranCassa {
         let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
         let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
         let v = vel_to_speed(s.vel);
+        // above ff (4.39 m/s, velocity 110) the table's rise to its fff speed is scaled down to end at max_speed, so
+        // 110..120 still gets louder
+        let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
         let v = if s.in_roll { v.min(self.p.roll_max_speed) } else { v };
         let rim = s.art == Art::Extra(0);
         if s.beater.name == "Rute" {
