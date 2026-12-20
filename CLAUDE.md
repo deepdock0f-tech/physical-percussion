@@ -25,7 +25,7 @@
 - `src/bin/gc_measure.rs` — Gran Cassa の測定と WAV（`cargo run --release --bin gc_measure -- --wav DIR`）
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
-- `plugin/` — nice-plug 0.4.2 による薄い VST3 の包装。`plugin/src/gui.rs` は画面（egui、physical-timpani と同じ見た目。`GUI_SNAPSHOT=x.png cargo test -p phys_percussion snapshot` で画像に）。`plugin/assets/banner.png` は持ち主のバナー。`xtask/` — バンドラ
+- `plugin/` — nice-plug 0.4.2 による薄い VST3 の包装。`plugin/src/gui.rs` は画面（egui、左に楽器の一覧・右に選んだスロット。`GUI_SNAPSHOT=x.png [GUI_TAB=spatial|advanced] cargo test -p phys_percussion snapshot` で画像に）。`plugin/assets/banner.png` は持ち主のバナー。`xtask/` — バンドラ
 
 ## コマンド
 - ビルドとインストール（macOS）: `./build_and_install.command`
