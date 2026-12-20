@@ -122,12 +122,19 @@ pub struct Params {
     pub wire_hi_gamma: f64,
     /// level only: velocity 127 peaks below −1 dBFS in every size, snares on or off (as the Gran Cassa)
     pub out_gain: f64,
+    /// D/F: the wires' own rattle above what the head's modes carry (§5.4): each node's rise in contact force this
+    /// sample excites noise with an envelope of time constant sizzle_tau (s), band-limited by a 2nd-order high-pass
+    /// and low-pass (Hz), at this level relative to the drum's output
+    pub sizzle_gain: f64,
+    pub sizzle_tau: f64,
+    pub sizzle_hp: f64,
+    pub sizzle_lp: f64,
 }
 
 impl Default for Params {
     fn default() -> Self {
         Params {
-            batter_fmax: 10000.0, carry_fmax: 12000.0, m_hi: 30,
+            batter_fmax: 4000.0, carry_fmax: 2500.0, m_hi: 30,
             gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 2.0, shell_mobility: 6.0e-11,
             e_mod: 1.5e9, poisson: 0.38, berger: true,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
@@ -135,11 +142,12 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 30.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            wire_strands: 20, wire_groups: 4, wire_nodes: 288, wire_samples: 10,
+            wire_strands: 20, wire_groups: 4, wire_nodes: 6, wire_samples: 6,
             wire_mu: 5.0e-3, wire_tension: 1.0, wire_width: 0.08, wire_spread: 0.2, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
-            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 4000.0, wire_zone: 3,
+            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
             wire_hi_gamma: 30.0,
             out_gain: 0.02,
+            sizzle_gain: 0.06, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
         }
     }
 }
@@ -259,6 +267,13 @@ pub struct Snare {
     delay_samples: f64,
     carry_amp: f64,
     rng: u64,
+    // the rattle (§5.4): each node's force last sample, the excitation this sample, the envelope, noise state, filters
+    fprev: Vec<f64>,
+    sz_exc: f64,
+    sz_env: f64,
+    sz_rng: u64,
+    sz_hp: Biquad,
+    sz_lp: Biquad,
     sleeping: bool,
     quiet_count: u32,
     pub last_force: f64,
@@ -289,7 +304,7 @@ impl Snare {
             wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
-            rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
         let jb_max = jmax(ts.t_batter, ts.sigma_b, p.batter_fmax);
@@ -452,7 +467,7 @@ impl Snare {
         sd.phi = phi_rows.into_iter().flatten().collect();
         sd.fmode = vec![0.0; sd.cidx.len()];
         let nnodes = nodes.len();
-        sd.u = vec![sd.wire_end; nnodes]; sd.u1 = sd.u.clone(); sd.dprev = vec![0.0; nnodes];
+        sd.u = vec![sd.wire_end; nnodes]; sd.u1 = sd.u.clone(); sd.dprev = vec![0.0; nnodes]; sd.fprev = vec![0.0; nnodes];
         let strands_per = p.wire_strands as f64 / ng as f64;
         sd.node_m = p.wire_mu * strands_per * h;
         sd.node_kt = (0..ng).map(|g| {
@@ -627,6 +642,8 @@ impl Model for Snare {
         }
         for x in self.delay.iter_mut().chain(self.dprev.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.active = false; }
+        for x in self.fprev.iter_mut() { *x = 0.0; }
+        self.sz_exc = 0.0; self.sz_env = 0.0; self.sz_hp.reset(); self.sz_lp.reset();
         self.sb_prev = 0.0; self.sc_prev = 0.0;
         // the strain energies of the rest state (the static tension the wires add)
         let (mut eb, mut ec) = (0.0, 0.0);
@@ -714,7 +731,8 @@ impl Model for Snare {
             let ddt = dt * dt / self.node_m;
             let nnodes = self.u.len();
             let ng = nnodes / nn;
-            let (u, u1, dprev, fc, zf) = (&mut self.u, &mut self.u1, &mut self.dprev, &mut self.fc, &mut self.zf);
+            let (u, u1, dprev, fc, zf, fprev) = (&mut self.u, &mut self.u1, &mut self.dprev, &mut self.fc, &mut self.zf, &mut self.fprev);
+            let mut exc = 0.0;
             let (wc, li, ri, nt, kd, cc, den, zone, sign) = (&self.wc, &self.node_li, &self.node_ri, &self.node_t, &self.node_kd, &self.node_c, &self.node_den, &self.node_zone, &self.node_sign);
             let mut wire_force = 0.0;
             for g in 0..ng {
@@ -743,6 +761,8 @@ impl Model for Snare {
                         zf[zone[j]] += sign[j] * force;
                     } else { dprev[j] = 0.0; }
                     wire_force += force;
+                    exc += (force - fprev[j]).max(0.0);
+                    fprev[j] = force;
                     uprev_left = uj;
                     u1[j] = uj;
                     let un = ufree + ddt * force;
@@ -751,6 +771,7 @@ impl Model for Snare {
                 }
             }
             self.wire_force = wire_force;
+            self.sz_exc = exc;
             for i in 0..ns {
                 let f = self.fc[i];
                 if f == 0.0 { continue; }
@@ -802,10 +823,42 @@ impl Model for Snare {
         let rd = |k: usize| self.delay[(self.delay_pos + DELAY_LEN - k) % DELAY_LEN];
         let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
         self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
-        let y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        let mut y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        if self.p.sizzle_gain > 0.0 {
+            // the rattle: noise under an envelope that each slap of the wires raises (§5.4)
+            self.sz_env = self.sz_env * (-self.dt / self.p.sizzle_tau).exp() + self.sz_exc;
+            self.sz_exc = 0.0;
+            self.sz_rng ^= self.sz_rng << 13; self.sz_rng ^= self.sz_rng >> 7; self.sz_rng ^= self.sz_rng << 17;
+            let noise = (self.sz_rng >> 11) as f64 / (1u64 << 52) as f64 - 1.0;
+            let z = self.sz_lp.tick(self.sz_hp.tick(noise * self.sz_env));
+            y += self.p.out_gain * self.p.sizzle_gain * z;
+        }
         if !any && !self.rest_q.is_empty() && moving < 1e-20 && wire_motion < 1e-11 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
         y
     }
+}
+
+/// A 2nd-order (Butterworth) filter, RBJ form
+#[derive(Clone, Copy)]
+struct Biquad { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, x1: f64, x2: f64, y1: f64, y2: f64 }
+impl Biquad {
+    fn new(b: [f64; 3], a: [f64; 3]) -> Self {
+        Biquad { b0: b[0] / a[0], b1: b[1] / a[0], b2: b[2] / a[0], a1: a[1] / a[0], a2: a[2] / a[0], x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 }
+    }
+    fn lowpass(f: f64, sr: f64) -> Self {
+        let w = 2.0 * PI * (f / sr).min(0.49); let (c, al) = (w.cos(), w.sin() / std::f64::consts::SQRT_2);
+        Self::new([(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0], [1.0 + al, -2.0 * c, 1.0 - al])
+    }
+    fn highpass(f: f64, sr: f64) -> Self {
+        let w = 2.0 * PI * (f / sr).min(0.49); let (c, al) = (w.cos(), w.sin() / std::f64::consts::SQRT_2);
+        Self::new([(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0], [1.0 + al, -2.0 * c, 1.0 - al])
+    }
+    fn tick(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2 - self.a1 * self.y1 - self.a2 * self.y2;
+        self.x2 = self.x1; self.x1 = x; self.y2 = self.y1; self.y1 = y;
+        y
+    }
+    fn reset(&mut self) { self.x1 = 0.0; self.x2 = 0.0; self.y1 = 0.0; self.y2 = 0.0; }
 }
 
 #[cfg(test)]
