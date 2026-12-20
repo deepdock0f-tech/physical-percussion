@@ -137,7 +137,7 @@ impl Default for Params {
             beater_mass_scale: 0.5, stick_k_scale: 30.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
             wire_strands: 20, wire_groups: 4, wire_nodes: 36, wire_samples: 10,
             wire_mu: 5.0e-3, wire_tension: 0.1, wire_width: 0.08, wire_spread: 0.2, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
-            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 5.0, wire_fmax: 2500.0, wire_zone: 3,
+            wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 5.0, wire_fmax: 4000.0, wire_zone: 3,
             wire_hi_gamma: 30.0,
             out_gain: 0.02,
         }
