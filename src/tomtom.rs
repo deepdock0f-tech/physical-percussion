@@ -63,8 +63,20 @@ pub fn params() -> Params {
     }
 }
 
-/// `size` = index into the Tomtom's size presets (6" .. 16"). Allocates.
-pub fn new(size: u8, sr: f64) -> GranCassa { GranCassa::with_spec(&TOMTOM, size, sr, params()) }
+/// How strongly the drum's own sound rings its neighbours (C: in the owner's recording of a set of toms the untouched
+/// toms' fundamentals ring 20–33 dB under the struck one's; the neighbours here ring 25–38 dB under it: faint, as the owner
+/// asked; docs/TOMTOM.md §10)
+pub const NEIGHBOUR_GAIN: f64 = 3.0e2;
+
+/// `size` = index into the Tomtom's size presets (6" .. 16"). Allocates (builds the other sizes once, for their
+/// lowest modes: the neighbours of a set, docs/TOMTOM.md §10).
+pub fn new(size: u8, sr: f64) -> GranCassa {
+    let mut d = GranCassa::with_spec(&TOMTOM, size, sr, params());
+    // only their table's axisymmetric modes are needed (m = 0, no higher modes), which keeps the build fast
+    let others: Vec<GranCassa> = (0..tab::SIZES.len() as u8).filter(|&k| k != size).map(|k| GranCassa::with_spec(&TOMTOM, k, sr, Params { j_max: 0.0, m_hi: 0, table_m_max: 0, ..params() })).collect();
+    d.add_neighbours(&others, NEIGHBOUR_GAIN);
+    d
+}
 
 #[cfg(test)]
 mod tests {

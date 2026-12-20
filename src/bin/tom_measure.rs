@@ -98,7 +98,7 @@ fn params() -> Params {
                 "roll_speed_scale" => p.roll_speed_scale = v, "out_gain" => p.out_gain = v,
                 "hoop_gain" => p.hoop_gain = v, "shell_gain" => p.shell_gain = v, "rimshot_hoop_level" => p.rimshot_hoop_level = v,
                 "shell_level" => p.shell_level = v, "listener_theta" => p.listener_theta = v.to_radians(),
-                "stick_gain" => p.stick_gain = v, "stick_eta" => p.stick_eta = v, "stick_f_max" => p.stick_f_max = v,
+                "stick_gain" => p.stick_gain = v, "gamma_m0" => p.gamma_m0 = v, "stick_eta" => p.stick_eta = v, "stick_f_max" => p.stick_f_max = v,
                 "berger" => p.berger = v > 0.5, "rim_piston" => p.rim_piston = v, "rim_couple" => p.rim_couple = v, "rimshot_r" => p.rimshot_r = v, "shell_couple" => p.shell_couple = v,
                 "mute_radius" => p.mute_radius = v, "mute_c" => p.mute_c = v, "mute_k" => p.mute_k = v,
                 _ => panic!("unknown {k}"),
@@ -108,7 +108,12 @@ fn params() -> Params {
     p
 }
 
-fn drum(size: u8) -> GranCassa { GranCassa::with_spec(&tomtom::TOMTOM, size, SR, params()) }
+fn drum(size: u8) -> GranCassa {
+    let mut d = GranCassa::with_spec(&tomtom::TOMTOM, size, SR, params());
+    let g: f64 = std::env::var("NBG").map(|v| v.parse().unwrap()).unwrap_or(tomtom::NEIGHBOUR_GAIN);
+    if g > 0.0 { let o: Vec<GranCassa> = (0..6u8).filter(|&k| k != size).map(|k| GranCassa::with_spec(&tomtom::TOMTOM, k, SR, Params { j_max: 0.0, m_hi: 0, table_m_max: 0, ..params() })).collect(); d.add_neighbours(&o, g); }
+    d
+}
 
 /// render, also the largest contact force (N)
 fn render(gc: &mut GranCassa, strokes: &[(f64, Stroke)], secs: f64) -> (Vec<f64>, f64) {
@@ -162,45 +167,23 @@ fn rack_mode(a: &[String]) {
     if let Some(o) = a.get(6) { write_wav2(o, &l, &r); }
 }
 
+fn bench() {
+    let n = (10.0 * SR) as usize;
+    let mut gc = drum(3);
+    let t = std::time::Instant::now(); let mut acc = 0.0;
+    for k in 0..n { if k % (SR as usize / 2) == 0 { gc.strike(Stroke { art: Art::Hit, vel: 0.7, in_roll: false, position: 0.5, beater: Kind::Tomtom.beaters()[0], muffle: false }); } acc += gc.tick(); }
+    let full = t.elapsed().as_secs_f64();
+    // 4 two-pole resonators per idle drum, 5 idle drums, driven by one input
+    let (mut q, mut q1) = ([0.0f64; 20], [0.0f64; 20]); let a1 = [1.99f64; 20]; let a2 = [0.999f64; 20]; let b = [1e-6f64; 20];
+    let t = std::time::Instant::now();
+    for k in 0..n { let x = (k as f64 * 0.001).sin(); let mut y = 0.0; for i in 0..20 { let qn = a1[i] * q[i] - a2[i] * q1[i] + b[i] * x; q1[i] = q[i]; q[i] = qn; y += qn; } acc += y; }
+    let light = t.elapsed().as_secs_f64();
+    println!("10 s audio: one full 12in model {:.3} s CPU; 5 light sympathetic drums (4 modes each) {:.4} s ({:.2} %) [{acc:e}]", full, light, 100.0 * light / full);
+}
+
 fn main() {
-    { let a: Vec<String> = std::env::args().collect(); if let Some(i) = a.iter().position(|x| x == "--rack") { rack_mode(&a[i + 1..]); return; } }
-    let only: Option<usize> = std::env::var("ONLY").ok().map(|v| v.parse().unwrap());
-    let args: Vec<String> = std::env::args().collect();
-    let wav_dir = args.iter().position(|a| a == "--wav").map(|i| args[i + 1].clone());
-    let quick = args.iter().any(|a| a == "--quick");
-    if let Some(d) = &wav_dir { std::fs::create_dir_all(d).unwrap(); }
-    let mut beaters: Vec<percussion_core::kind::Beater> = Kind::Tomtom.beaters().to_vec();
-    if let Ok(v) = std::env::var("STICK_H") { beaters[0].hardness = v.parse().unwrap(); }
-    if let Ok(v) = std::env::var("STICK_R") { beaters[0].radius_mm = v.parse().unwrap(); }
-    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, position: pos, beater: beaters[b], muffle: false };
-    let names = ["6in", "8in", "10in", "12in", "14in", "16in"];
-
-    println!("== modes ==");
-    for (si, name) in names.iter().enumerate() {
-        let gc = drum(si as u8);
-        let mut low: Vec<(u16, f64, f64)> = (0..gc.n_modes()).map(|i| gc.mode_info(i)).collect();
-        low.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-        let top = low.last().map(|x| x.1).unwrap_or(0.0);
-        low.dedup_by(|a, b| a.0 == b.0 && (a.1 - b.1).abs() < 1.0);
-        println!("{name}: {} modes up to {top:.0} Hz; lowest (m, f, T60): {}", gc.n_modes(),
-            low.iter().take(8).map(|(m, f, t)| format!("({m}) {f:.1} Hz {t:.2}s")).collect::<Vec<_>>().join(", "));
-    }
-
-    println!("\n== stick, usual spot: peak dBFS / contact ms / max force N / centroid 0-50 ms ==");
-    let dyns = [("pp", 20.0), ("p", 40.0), ("mf", 70.0), ("f", 90.0), ("ff", 110.0), ("fff", 120.0), ("127", 127.0)];
-    for (si, name) in names.iter().enumerate() {
-        if only.map_or(false, |o| o != si) { continue; }
-        for (dn, v) in dyns {
-            if quick && dn != std::env::var("DYN").unwrap_or("f".into()) { continue; }
-            let mut gc = drum(si as u8);
-            let (x, fmax) = render(&mut gc, &[(0.01, st(v / 127.0, 0, 0.5, Art::Hit))], 2.0);
-            let sa = spectrum(&x, (0.01 * SR) as usize, 2048);
-            println!("{name:5} {dn:4} {:6.1} / {:4.1} / {:6.1} / {:5.0}", pk_db(&x), gc.max_contact_samples as f64 / SR * 1000.0, fmax, centroid(&sa, 2048));
-            if let Some(d) = &wav_dir { write_wav(&format!("{d}/tom{name}_stick_{dn}.wav"), &x); }
-        }
-    }
-    if quick { return; }
-    let keys_only = std::env::var("KEYS").is_ok();
+    if std::env::args().any(|a| a == "--bench") { bench(); return; }
+t keys_only = std::env::var("KEYS").is_ok();
 
     println!("\n== beaters (12in, f) / keys ==");
     for (bi, b) in beaters.iter().enumerate() {

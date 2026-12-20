@@ -18,6 +18,9 @@ use crate::kind::{Beater, Kind};
 use crate::model::{Model, Stroke};
 use std::f64::consts::PI;
 
+/// modes each neighbour lends (docs/TOMTOM.md §10)
+const SY: usize = 4;
+
 const NR: usize = 256;
 pub const MAX_MALLETS: usize = 24;
 /// F/F#: the knock's local modes of the hoop (Hz; from the owner's second recording, D)
@@ -62,6 +65,10 @@ pub struct Params {
     pub gamma_int: f64,
     pub gamma_int_f: f64,
     pub gamma_int_exp: f64,
+    /// only the table's modes up to this m (a neighbour needs m = 0 only: docs/TOMTOM.md §10)
+    pub table_m_max: usize,
+    /// extra loss (1/s) of the table's axisymmetric modes (m = 0), which push the whole drum: lost to its mount (0 = off)
+    pub gamma_m0: f64,
     /// D (fitted, docs §7.39): effective in-plane stiffness of the mounted head for the tension modulation (Mylar alone ≈ 4.5e9)
     pub e_mod: f64,
     pub poisson: f64,
@@ -252,7 +259,7 @@ impl Default for Params {
         Params {
             j_max: 70.0, m_hi: 40,
             // N4 (owner's choice 2026-12-18, docs §7.8): losses, strike spot, two hands, listener, mode mixing
-            gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8,
+            gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8, table_m_max: usize::MAX, gamma_m0: 0.0,
             e_mod: 1.5e9, poisson: 0.38,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_dth: 0.5, mute_radius: 0.08, mute_rho: 1.0, mute_c: 100.0, mute_k: 3.0e5, mute_carry: 0.0,
@@ -392,6 +399,12 @@ pub struct GranCassa {
     delay_samples: f64,
     /// the carry head's pressure relative to the batter's: R_b / R_c (1 in the far field)
     carry_amp: f64,
+    // the lowest SY axisymmetric modes (the ones a uniform pressure pushes): what this drum lends as a neighbour
+    sy_i: [usize; SY], sy_on: bool,
+    // neighbours (docs/TOMTOM.md §10): other drums' lowest axisymmetric modes, rung by the sound of this drum's heads
+    // (not its hoop, shell or stick: their clicks would ring the neighbours loudly where the heads hardly sound).
+    // Per mode: a1, a2, drive, radiation; state q, q1; the radiation sum and this drum's last output
+    nb_a1: Vec<f64>, nb_a2: Vec<f64>, nb_bf: Vec<f64>, nb_g: Vec<f64>, nb_q: Vec<f64>, nb_q1: Vec<f64>, nb_s: f64, nb_y: f64, nb_gain: f64,
     rng: u64,
     sleeping: bool,
     quiet_count: u32,
@@ -558,7 +571,7 @@ impl GranCassa {
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![], cmax: vec![],
             c_nl: p.e_mod * spec.h_head / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
-            delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
+            delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64), sy_i: [0; SY], sy_on: false, nb_a1: vec![], nb_a2: vec![], nb_bf: vec![], nb_g: vec![], nb_q: vec![], nb_q1: vec![], nb_s: 0.0, nb_y: 0.0, nb_gain: 0.0,
             rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
             tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_q2: vec![], tw_g: vec![], tw_c: vec![], tw_hp: hp2(150.0, sr), tw_hz: [0.0; 4], tw_on: false, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0, burst: 0.0, burst_decay: 0.0,
             hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false, sh_a1: [0.0; HOOP_MODES], sh_a2: [0.0; HOOP_MODES], sh_b: [0.0; HOOP_MODES], sh_q: [0.0; HOOP_MODES], sh_q1: [0.0; HOOP_MODES], sh_g: [0.0; HOOP_MODES], sh_n: [0.0; HOOP_MODES], kn_a1: [0.0; 6], kn_a2: [0.0; 6], kn_b: [0.0; 6], kn_q: [0.0; 6], kn_q1: [0.0; 6], kn_q2: [0.0; 6], kn_w2: [0.0; 6],
@@ -576,7 +589,7 @@ impl GranCassa {
                 } else { f };
                 let w = 2.0 * PI * f;
                 if w * gc.dt > 0.95 * PI { continue; }
-                let gamma = gamma_rad + p.gamma_int + p.gamma_int_f * (f / 1000.0).powf(p.gamma_int_exp);
+                let gamma = gamma_rad + p.gamma_int + p.gamma_int_f * (f / 1000.0).powf(p.gamma_int_exp) + if m == 0 { p.gamma_m0 } else { 0.0 };
                 // far field: p = ρ/r · trig(mφ) · Ĥ(k sinϑ) · acceleration (Rayleigh integral; i^m dropped, docs §6)
                 let kap = w / C_AIR * sth;
                 let trig = if is_sin { (m as f64 * p.listener_phi).sin() } else { (m as f64 * p.listener_phi).cos() };
@@ -617,6 +630,7 @@ impl GranCassa {
         let mut last_gamma = vec![0.0f64; spec.m_max + 1];
         for md in ts.modes {
             let m = md.m as usize;
+            if m > p.table_m_max { continue; }
             let z = &zeros[m];
             let nb = NB.min(z.len());
             let (mut rb, mut rc) = (vec![0.0; NR], vec![0.0; NR]);
@@ -667,6 +681,11 @@ impl GranCassa {
         gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
         gc.tw_q = gc.tw_a1.clone(); gc.tw_q1 = gc.tw_a1.clone(); gc.tw_q2 = gc.tw_a1.clone(); gc.tw_g = gc.tw_a1.clone(); gc.tw_c = gc.tw_a1.clone();
         gc.update_coeffs(false);
+        // the lowest SY axisymmetric modes (those a uniform pressure can push) for the sympathetic bank
+        let mut idx: Vec<usize> = (0..n).filter(|&i| gc.pist[i] != 0.0).collect();
+        idx.sort_by(|&x, &y| gc.w0[x].partial_cmp(&gc.w0[y]).unwrap());
+        for (k, &i) in idx.iter().take(SY).enumerate() { gc.sy_i[k] = i; }
+        gc.sy_on = idx.len() >= SY;
         gc
     }
 
@@ -846,6 +865,21 @@ impl GranCassa {
     /// The stick in mallet slot `slot` as a free–free rod struck at its end (`stick_*` in Params):
     /// f_n = (β_n L)² / (2π L²) · (d/4) · √(E/ρ), β_n L = 4.730, 7.853, 10.996, 14.137, (2n+3)π/2; the end's mass-normalised
     /// amplitude is 2, as the twig's (the contact then sees the tip's deflection 2·Σq). Radiation as `set_twig`.
+    /// Neighbouring drums of a set (docs/TOMTOM.md §10): each lends its lowest SY axisymmetric modes, which this drum's
+    /// own sound rings with strength `gain` (sympathetic resonance; allocates). The neighbours are only read.
+    pub fn add_neighbours(&mut self, others: &[GranCassa], gain: f64) {
+        for o in others {
+            if !o.sy_on { continue; }
+            for &i in &o.sy_i {
+                self.nb_a1.push(o.a1[i]); self.nb_a2.push(o.a2[i]);
+                self.nb_bf.push(o.b[i] * o.pist[i] * PI * o.radius * o.radius);
+                self.nb_g.push((o.gb[i] + o.carry_amp * o.gc[i]) * o.p.out_gain * o.sr * o.sr);
+                self.nb_q.push(0.0); self.nb_q1.push(0.0);
+            }
+        }
+        self.nb_gain = gain;
+    }
+
     fn set_stick(&mut self, slot: usize) {
         self.tw_on = true;
         let (l, d) = (self.p.stick_len, self.p.stick_d);
@@ -1110,6 +1144,8 @@ impl Model for GranCassa {
         for m in self.mallets.iter_mut() { m.active = false; }
         for x in self.tw_q.iter_mut().chain(self.tw_q1.iter_mut()).chain(self.tw_q2.iter_mut()) { *x = 0.0; }
         self.rattle = 0.0; self.burst = 0.0;
+        for x in self.nb_q.iter_mut().chain(self.nb_q1.iter_mut()) { *x = 0.0; }
+        self.nb_s = 0.0; self.nb_y = 0.0;
         self.tw_on = false; self.tw_hz = [0.0; 4];
         self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.sh_q = [0.0; HOOP_MODES]; self.sh_q1 = [0.0; HOOP_MODES]; self.hp_on = false; self.kn_q = [0.0; 6]; self.kn_q1 = [0.0; 6]; self.kn_q2 = [0.0; 6];
         self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
@@ -1263,6 +1299,7 @@ impl Model for GranCassa {
         let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
         self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
         let mut y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        let y_heads = y;
         // Rute twigs ring on (even after the twig left the head): radiated ∝ ω · acceleration
         if self.hp_on {
             let mut ph = 0.0;
@@ -1289,6 +1326,20 @@ impl Model for GranCassa {
             let yo = b0 * pt + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
             self.tw_hz = [pt, x1, yo, y1];
             y += yo;
+        }
+        // neighbours rung by this drum's heads' sound of the previous sample
+        if !self.nb_q.is_empty() {
+            let d = self.nb_gain * self.nb_y;
+            let mut sn = 0.0;
+            for k in 0..self.nb_q.len() {
+                let qn = self.nb_a1[k] * self.nb_q[k] - self.nb_a2[k] * self.nb_q1[k] + self.nb_bf[k] * d;
+                sn += self.nb_g[k] * (qn - self.nb_q[k]);
+                big = big.max(qn * qn);
+                self.nb_q1[k] = self.nb_q[k]; self.nb_q[k] = qn;
+            }
+            self.nb_y = y_heads;
+            y += sn - self.nb_s;
+            self.nb_s = sn;
         }
         // sleep when silent (saves the loops of an idle slot)
         if !any && big < 1e-20 && !self.tw_on && !self.hp_on { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
