@@ -1,0 +1,201 @@
+//! Early reflections of the stage, per slot, and the listener's distance: the same room as physical-timpani's
+//! Distance control (its `ensemble::room`, owner 2026-11-27), so that the two plugins sit in one hall
+//! (owner 2026-12-19: "timpaniは1m〜10mの間で調整できる。それと同じにしないと、馴染まない").
+//! No late reverb: that is left to the DAW (owner's decision 2026-12-18, docs/SPEC.md §4e).
+//!
+//! Image sources of a shoebox stage up to order 3: the instrument and every mirrored copy of it in the floor, walls
+//! and ceiling reach the listener with their own delay R/c and spreading 1/R (relative to the direct sound), times
+//! the reflection coefficients of the surfaces they bounced off. Each bounce passes the sound through a one-pole
+//! low-pass at `SCATTER_HZ` (above it a surface scatters rather than mirrors; the scattered part belongs to the
+//! reverb). The reflections are picked up by a spaced omni pair (left / right channel). Built (allocates) in `new`;
+//! `update` and `tick` never allocate.
+
+/// Stage, as physical-timpani's `ensemble::room` (class D estimates there).
+pub mod room {
+    pub const W: f64 = 20.0;  // stage width (x, centred on 0), m
+    pub const L: f64 = 15.0;  // depth (y: 0 = back wall, audience towards +y), m
+    pub const H: f64 = 12.0;  // height (z), m
+    pub const SRC_Y: f64 = 1.5;  // the percussion on the back riser, 1.5 m in front of the back wall (as the timpani)
+    pub const SRC_Z: f64 = 0.9;  // height of the sounding surface
+    pub const LIS_Z: f64 = 2.5;  // listener / main microphone height
+    pub const MIC_SPACING: f64 = 0.6;
+    pub const R_FLOOR: f64 = 0.6; pub const R_WALL: f64 = 0.8; pub const R_CEIL: f64 = 0.7;
+    pub const MAX_IMAGES: usize = 64;
+    pub const SCATTER_HZ: f64 = 1500.0;
+    pub const ORDER: i32 = 3;
+    /// Where an instrument stands across the stage for its pan (m; pan ±1 = ±3 m from the centre), as the timpani
+    pub const PAN_TO_X: f64 = 3.0;
+
+    fn img(s: f64, i: i32, a: f64, b: f64) -> f64 {
+        let w = b - a;
+        match i { 1 => 2.0 * b - s, -1 => 2.0 * a - s, 2 => s - 2.0 * w, -2 => s + 2.0 * w, 3 => 2.0 * b - s + 2.0 * w, -3 => 2.0 * a - s - 2.0 * w, _ => s }
+    }
+    /// (delay in s relative to the direct sound, gain relative to the direct sound, number of bounces) of each image
+    /// up to order `ORDER`, heard by an omni microphone at `lis_x` across the stage, `dist` m in front of the source
+    /// row (the hall side does not reflect).
+    pub fn images(src_x: f64, dist: f64, lis_x: f64, out: &mut [(f64, f64, f64); MAX_IMAGES]) -> usize {
+        let (sx, sy, sz) = (src_x, SRC_Y, SRC_Z);
+        let (lx, ly, lz) = (lis_x, SRC_Y + dist, LIS_Z);
+        let direct = ((sx).powi(2) + (sy - ly).powi(2) + (sz - lz).powi(2)).sqrt().max(0.1);
+        let mut n = 0;
+        for ix in -3i32..=3 { for iy in -1i32..=0 { for iz in -3i32..=3 {
+            let order = ix.abs() + iy.abs() + iz.abs();
+            if order == 0 || order > ORDER { continue; }
+            let x = img(sx, ix, -W / 2.0, W / 2.0);
+            let y = if iy == 0 { sy } else { -sy };
+            let z = img(sz, iz, 0.0, H);
+            let r = ((x - lx).powi(2) + (y - ly).powi(2) + (z - lz).powi(2)).sqrt();
+            let (floors, ceils) = match iz { 1 => (0, 1), 2 | -2 => (1, 1), 3 => (1, 2), -1 => (1, 0), -3 => (2, 1), _ => (0, 0) };
+            let g = R_WALL.powi(ix.abs() + iy.abs()) * R_FLOOR.powi(floors) * R_CEIL.powi(ceils) * direct / r;
+            if n < MAX_IMAGES { out[n] = ((r - direct) / 343.0, g, order as f64); n += 1; }
+        } } }
+        n
+    }
+}
+
+/// Distance the instruments' own sound was fitted at (m): the level falls as `REF_DIST / d` when the
+/// "Distance lowers level" switch is on.
+pub const REF_DIST: f64 = 1.0;
+/// Default listener distance (m)
+pub const DEFAULT_DISTANCE: f64 = 8.0;
+/// Distance used for the stereo angle of the nearest listener (m), as physical-timpani's CLOSE_ANGLE_D
+pub const CLOSE_ANGLE_D: f64 = 1.3;
+
+/// Distance below which the slot plays the close microphone (no room), m (physical-timpani: Distance < 0.2).
+pub const CLOSE_D: f64 = 0.2;
+
+/// Stereo pan of the direct sound of an instrument at stage position `pos` (pan units) heard from `dist` m in front:
+/// the angle it is seen at, ±45° = fully left / right (as physical-timpani's `direct_pan`).
+pub fn direct_pan(pos: f64, dist: f64) -> f64 {
+    let d = if dist < CLOSE_D { CLOSE_ANGLE_D } else { dist.max(CLOSE_ANGLE_D) };
+    ((pos * room::PAN_TO_X).atan2(d) / std::f64::consts::FRAC_PI_4).clamp(-1.0, 1.0)
+}
+
+/// Air absorption over `dist` m beyond the fitted `REF_DIST`, as a first-order low-pass (bilinear) that loses exactly
+/// the right amount at 10 kHz: 0.005 dB/m at 1 kHz, ∝ f^1.5 (20 °C, 50 % humidity; the law physical-timpani uses per
+/// mode, after ISO 9613-1; B). Returns (b0, b1, a1) of y = b0 x + b1 x₋₁ − a1 y₋₁; at `REF_DIST` it passes everything.
+pub fn air_lowpass(dist: f64, sr: f64) -> (f64, f64, f64) {
+    let loss_db = 0.005 * 10f64.powf(1.5) * (dist - REF_DIST).max(0.0);
+    if loss_db < 1e-6 { return (1.0, 0.0, 0.0); }
+    let w = (std::f64::consts::PI * 10000.0 / sr).tan();
+    let k = w / (10f64.powf(loss_db / 10.0) - 1.0).sqrt();
+    (k / (1.0 + k), k / (1.0 + k), (k - 1.0) / (1.0 + k))
+}
+
+pub struct Early {
+    // per slot: three delay lines (`len` each) of the sound after 1, 2 and 3 bounces' scattering low-passes
+    buf: Vec<Vec<f32>>,
+    mask: usize,
+    pos: usize,
+    lp: Vec<[f32; 3]>,
+    a: f32,
+    taps: Vec<[(usize, f32, f32); 2 * room::MAX_IMAGES]>, // (bounces − 1)·len + delay, gain left, gain right
+    n: Vec<usize>,
+    key: Vec<(f64, f64)>,
+    energy: Vec<f64>, // Σ g² of one microphone's reflections, relative to the direct sound
+    sr: f64,
+}
+
+impl Early {
+    pub fn new(slots: usize, sr: f64) -> Self {
+        let len = ((0.2 * sr) as usize).next_power_of_two();
+        Early {
+            buf: vec![vec![0.0; 3 * len]; slots], mask: len - 1, pos: 0, lp: vec![[0.0; 3]; slots],
+            a: (1.0 - (-2.0 * std::f64::consts::PI * room::SCATTER_HZ / sr).exp()) as f32,
+            taps: vec![[(0, 0.0, 0.0); 2 * room::MAX_IMAGES]; slots], n: vec![0; slots],
+            key: vec![(f64::NAN, f64::NAN); slots], energy: vec![0.0; slots], sr,
+        }
+    }
+
+    /// Recompute a slot's taps when its distance or position changed (no allocation).
+    pub fn update(&mut self, k: usize, dist: f64, pan: f64) {
+        if self.key[k] == (dist, pan) { return; }
+        self.key[k] = (dist, pan);
+        let mut im = [(0.0, 0.0, 0.0); room::MAX_IMAGES];
+        let (mut c, mut e) = (0, 0.0);
+        for side in 0..2 {
+            let m = room::images(pan * room::PAN_TO_X, dist, (side as f64 - 0.5) * room::MIC_SPACING, &mut im);
+            for &(dt, g, order) in im[..m].iter() {
+                let d = (dt * self.sr).round() as usize;
+                if d == 0 || d > self.mask { continue; }
+                let d = d + (order as usize - 1) * (self.mask + 1);
+                self.taps[k][c] = if side == 0 { (d, g as f32, 0.0) } else { (d, 0.0, g as f32) };
+                if side == 0 { e += g * g; }
+                c += 1;
+            }
+        }
+        self.n[k] = c; self.energy[k] = e;
+    }
+
+    /// Σ g² of one slot's reflections against a direct sound of 1 (one microphone).
+    pub fn energy(&self, k: usize) -> f64 { self.energy[k] }
+
+    pub fn reset(&mut self) {
+        for b in self.buf.iter_mut() { for x in b.iter_mut() { *x = 0.0; } }
+        for z in self.lp.iter_mut() { *z = [0.0; 3]; }
+    }
+
+    /// Push one slot's mono sample and return its reflections (left, right). Call `advance` once per sample after all slots.
+    #[inline]
+    pub fn tick(&mut self, k: usize, x: f64) -> (f64, f64) {
+        let len = self.mask + 1;
+        let p = self.pos;
+        let (buf, lp, a) = (&mut self.buf[k], &mut self.lp[k], self.a);
+        let m = x as f32;
+        lp[0] += a * (m - lp[0]); lp[1] += a * (lp[0] - lp[1]); lp[2] += a * (lp[1] - lp[2]);
+        buf[p] = lp[0]; buf[len + p] = lp[1]; buf[2 * len + p] = lp[2];
+        let (mut l, mut r) = (0.0f32, 0.0f32);
+        for &(d, tl, tr) in self.taps[k][..self.n[k]].iter() {
+            let (o, dd) = (d / len, d % len);
+            let v = buf[o * len + ((p + len - dd) & self.mask)];
+            l += tl * v; r += tr * v;
+        }
+        (l as f64, r as f64)
+    }
+
+    #[inline]
+    pub fn advance(&mut self) { self.pos = (self.pos + 1) & self.mask; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflections_grow_with_distance_and_arrive_after_the_direct_sound() {
+        let mut e = Early::new(2, 48000.0);
+        e.update(0, 1.0, 0.0);
+        let near = e.energy(0);
+        e.update(0, 10.0, 0.0);
+        let far = e.energy(0);
+        assert!(near > 0.2 && far > near, "{near} {far}");
+        // an impulse: nothing comes back before 1 ms, something does within 30 ms
+        e.reset();
+        let (l0, r0) = e.tick(0, 1.0);
+        assert_eq!((l0, r0), (0.0, 0.0));
+        e.advance();
+        let mut got = 0.0;
+        for _ in 0..(0.03 * 48000.0) as usize { let (l, r) = e.tick(0, 0.0); got += l.abs() + r.abs(); e.advance(); }
+        assert!(got > 0.0);
+    }
+
+    #[test]
+    fn air_absorption_at_10_khz() {
+        let sr = 48000.0;
+        assert_eq!(air_lowpass(1.0, sr), (1.0, 0.0, 0.0));
+        let (b0, b1, a1) = air_lowpass(10.0, sr);
+        let w = 2.0 * std::f64::consts::PI * 10000.0 / sr;
+        let (c, s) = (w.cos(), w.sin());
+        let num = ((b0 + b1 * c).powi(2) + (b1 * s).powi(2)).sqrt();
+        let den = ((1.0 + a1 * c).powi(2) + (a1 * s).powi(2)).sqrt();
+        let db = 20.0 * (num / den).log10();
+        assert!((db + 0.005 * 10f64.powf(1.5) * 9.0).abs() < 0.01, "{db}");
+    }
+
+    #[test]
+    fn direct_pan_narrows_with_distance() {
+        assert!(direct_pan(-0.8, 1.0) < direct_pan(-0.8, 10.0));
+        assert!(direct_pan(-0.8, 10.0) < 0.0);
+        assert_eq!(direct_pan(0.0, 5.0), 0.0);
+    }
+}

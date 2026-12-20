@@ -18,6 +18,8 @@ pub struct Stroke {
     pub position: f64,
     /// the beater in use (a preset of the instrument or Custom)
     pub beater: crate::kind::Beater,
+    /// a muffle (cloth) lies on the head: the slot's switch (docs/SPEC.md §4f); instruments without one ignore it
+    pub muffle: bool,
 }
 
 pub trait Model: Send {
@@ -28,10 +30,15 @@ pub trait Model: Send {
     fn silence(&mut self);
     /// one mono sample (the slot pans it)
     fn tick(&mut self) -> f64;
+    /// the listener's distance (m, docs/SPEC.md §4g): a model with a near field changes its sound (no allocation)
+    fn set_distance(&mut self, _d: f64) {}
 }
 
 /// Builds the model of an instrument (allocates; call outside the audio thread).
-/// For now every instrument gets the placeholder; the physical models replace it one by one.
+/// The physical models replace the placeholder one instrument at a time.
 pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
-    Box::new(crate::placeholder::Placeholder::new(kind, size, sr))
+    match kind {
+        Kind::GranCassa => Box::new(crate::gran_cassa::GranCassa::new(size, sr)),
+        _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
+    }
 }

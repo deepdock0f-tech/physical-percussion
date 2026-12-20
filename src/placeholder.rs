@@ -80,7 +80,8 @@ impl Placeholder {
 
 impl Model for Placeholder {
     fn strike(&mut self, s: Stroke) {
-        let amp = s.vel.clamp(0.0, 1.0).powi(2);
+        // 0.75: every key at 127 stays under −1 dBFS (owner 2026-12-19: clipped)
+        let amp = 0.75 * s.vel.clamp(0.0, 1.0).powi(2);
         // articulation: only a crude difference in decay and pitch, enough to tell the keys apart
         let (t_scale, f_scale, noise) = match s.art {
             Art::Hit => (1.0, 1.0, 1.0),
@@ -97,9 +98,14 @@ impl Model for Placeholder {
             // beater: harder = more of the upper modes (crude)
             let h = s.beater.hardness.clamp(0.0, 1.0);
             let tilt = if k == 0 { 1.5 - p } else { (0.5 + p) * (0.4 + 1.2 * h) };
-            self.zr[k] += amp * self.base[k].amp * tilt;
+            // in a roll a ringing mode is struck again before it has died away, so its level builds up (cymbals by
+            // +12 dB): each roll stroke is scaled so that strokes at 14 /s keep the single hit's level even when they
+            // add in phase, 1 − 10^(−3 / (14 t60))
+            let roll = if s.in_roll { 1.0 - 10f64.powf(-3.0 / (14.0 * self.base[k].t60.max(1e-3))) } else { 1.0 };
+            self.zr[k] += amp * roll * self.base[k].amp * tilt;
         }
-        self.noise_env += amp * self.recipe_noise * noise * (0.3 + s.beater.hardness.clamp(0.0, 1.0));
+        let roll = if s.in_roll { 1.0 - 10f64.powf(-3.0 / (14.0 * self.recipe_noise_t60.max(1e-3))) } else { 1.0 };
+        self.noise_env += amp * roll * self.recipe_noise * noise * (0.3 + s.beater.hardness.clamp(0.0, 1.0));
     }
     fn damp(&mut self) { self.set_decay(0.03, 1.0); }
     fn silence(&mut self) {

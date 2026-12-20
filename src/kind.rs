@@ -65,7 +65,8 @@ impl Kind {
         match self {
             // beaters (Rute, wood stick, triangle / cymbal beaters, ...) are chosen with the slot's beater, not with keys;
             // centre / edge with the strike position (2026-12-18)
-            Kind::GranCassa => ["", "", "", ""],
+            // F / F#: on the hoop (rim) with the slot's beater, owner 2026-12-18
+            Kind::GranCassa => ["Rim", "", "", ""],
             // rim only = sul cerchio (stick on the hoop alone), owner 2026-12-18
             Kind::Snare => ["Rimshot", "Rim only (sul cerchio)", "Snares off", "Cross stick"],
             Kind::Tomtom => ["Rimshot", "Shell", "", ""],
@@ -104,7 +105,7 @@ impl Kind {
     pub fn beaters(self) -> &'static [Beater] {
         macro_rules! b { ($n:expr, $h:expr, $m:expr, $r:expr) => { Beater { name: $n, hardness: $h, mass_g: $m, radius_mm: $r } } }
         match self {
-            Kind::GranCassa => &[b!("Felt", 0.25, 180.0, 30.0), b!("Hard felt", 0.5, 150.0, 25.0), b!("Wood stick", 0.9, 60.0, 6.0), b!("Rute", 0.7, 120.0, 40.0)],
+            Kind::GranCassa => &[b!("Felt", 0.25, 180.0, 37.0), b!("Hard felt", 0.45, 150.0, 28.5), b!("Wood stick", 0.9, 60.0, 6.0), b!("Rute", 0.7, 120.0, 40.0)],
             Kind::Snare => &[b!("Stick", 0.9, 50.0, 5.0), b!("Brush", 0.4, 40.0, 30.0)],
             Kind::Tomtom => &[b!("Stick", 0.9, 50.0, 5.0), b!("Soft mallet", 0.3, 60.0, 15.0), b!("Brush", 0.4, 40.0, 30.0)],
             Kind::Triangle => &[b!("Beater", 0.95, 25.0, 2.0), b!("Thin beater", 0.95, 10.0, 1.5), b!("Thick beater", 0.95, 50.0, 3.0)],
@@ -122,7 +123,7 @@ impl Kind {
     pub fn sizes(self) -> &'static [Size] {
         macro_rules! s { ($n:expr, $d:expr, $t:expr) => { Size { name: $n, diameter_cm: $d, thickness: $t } } }
         match self {
-            Kind::GranCassa => &[s!("32\"", 81.0, 1.0), s!("36\"", 91.0, 1.0), s!("40\"", 102.0, 1.0)],
+            Kind::GranCassa => &[s!("32\"", 81.0, 1.0), s!("34\"", 86.4, 1.0), s!("36\"", 91.0, 1.0), s!("38\"", 96.5, 1.0), s!("40\"", 102.0, 1.0), s!("42\"", 106.7, 1.0)],
             Kind::Snare => &[s!("14\" x 5\"", 35.6, 1.0), s!("14\" x 6.5\"", 35.6, 1.0)],
             Kind::Tomtom => &[s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("13\"", 33.0, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
             Kind::Triangle => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0)],
@@ -135,8 +136,20 @@ impl Kind {
         }
     }
     /// The usual size (the default, and the size the placeholder's numbers are for).
+    /// Default position across the stage, seen from the audience (pan units, ±1 = ±3 m; docs/SPEC.md §4f). The bass
+    /// drum and the auxiliary percussion stand stage right (the audience's left) at the back, the timpani in the
+    /// middle (owner 2026-12-19, after https://easystagecraft.com/blog/how-to-lay-out-a-70-player-orchestra). The
+    /// order within the row is an estimate (D): the large instruments outermost.
+    pub fn default_pan(self) -> f64 {
+        match self {
+            Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
+            Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35,
+        }
+    }
+
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa | Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 2, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 2, _ => 0 }
     }
     /// The size at `index` (an index past the list = the last size).
     pub fn size(self, index: u8) -> Size { let l = self.sizes(); l[(index as usize).min(l.len() - 1)] }
