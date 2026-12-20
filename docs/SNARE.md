@@ -97,7 +97,8 @@ Gran Cassa（docs/GRAN_CASSA.md）と同じ「2枚の膜＋胴の中の空気＋
 
 ### 6.1 膜の内部損失（分類 D）
 
-γ_int + γ_f (f/1 kHz)、γ_int = 2 /s、γ_f = 1.5 /s。参照のスネアなしで 1〜1.5 kHz に T60 1〜1.6 s の長く続く線がある（モードの推定、ESPRIT）ので、内部損失はこれより小さくなければならない。
+γ_int + γ_f (f/1 kHz)²、γ_int = 2 /s、γ_f = 1.5 /s（5 kHz で 40 /s、10 kHz で 150 /s）。参照のスネアなしで 1〜1.5 kHz に T60 1〜1.6 s の長く続く線がある（モードの推定、ESPRIT）ので、そこでの内部損失は 4〜7 /s より小さくなければならない（2乗では 1.25 kHz で 4.3 /s）。
+1版目は f に比例（指数 1）で、スネアなしの 4〜10 kHz（最初の 150 ms、150〜800 Hz に対する 1/3 オクターブ）が参照より 10〜15 dB 多かった。2乗にすると 5" で 4 kHz +9、6.3 kHz +5、8 kHz 0、10 kHz −4 dB になった（参照の部屋の響きを解析用に足して比べた、§7.5）。比例のまま係数を 4・8 /s に上げると、1.25 kHz の制約を破るか、6.5" だけ暗くなりすぎた。推測: 打面の塗装（コーテッド）が高い周波数で効く損失。
 
 ### 6.2 胴と台（`shell_mobility`、分類 D、参照の一番低いモードに合わせた）
 
@@ -225,7 +226,7 @@ Gran Cassa（docs/GRAN_CASSA.md）と同じ「2枚の膜＋胴の中の空気＋
 | 値 | 既定 | 分類 |
 |---|---|---|
 | batter_fmax / carry_fmax | 10 kHz / 12 kHz | A' |
-| gamma_int, gamma_int_f, gamma_int_exp | 2 /s, 1.5 /s, 1 | D |
+| gamma_int, gamma_int_f, gamma_int_exp | 2 /s, 1.5 /s, 2 | D |
 | shell_mobility | 6×10⁻¹¹ s/kg（200 Hz） | D（参照に合わせた） |
 | e_mod | 1.5 GPa（Gran Cassa と同じ） | D |
 | listener | 30°、1 m | D |

@@ -128,7 +128,7 @@ impl Default for Params {
     fn default() -> Self {
         Params {
             batter_fmax: 10000.0, carry_fmax: 12000.0, m_hi: 30,
-            gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 1.0, shell_mobility: 6.0e-11,
+            gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 2.0, shell_mobility: 6.0e-11,
             e_mod: 1.5e9, poisson: 0.38, berger: true,
             listener_theta: 30f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
