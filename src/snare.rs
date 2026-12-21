@@ -70,6 +70,8 @@ pub struct Params {
     /// shell, air going round the rim), not from baffled heads: analysis/sd_unbaffled.py, src/snare_free_table.rs (§7.13)
     pub free_field: bool,
     pub free_fmax: f64,
+    /// per size (5", 6.5", piccolo): free_field for that size only (the owner's choice, 2026-12-21: the 5")
+    pub free_by_size: [bool; 3],
     /// D: the hand on the batter head (muted strokes): a disc at r/a, θ = π, radius (m), mass, damping, stiffness per area
     pub mute_r: f64,
     pub mute_radius: f64,
@@ -213,7 +215,7 @@ impl Default for Params {
             batter_fmax: 4000.0, carry_fmax: 2500.0, m_hi: 30,
             gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 2.0, shell_mobility: 6.0e-11,
             e_mod: 1.5e9, poisson: 0.38, berger: true,
-            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 1500.0,
+            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_by_size: [true, false, false],
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
@@ -515,7 +517,7 @@ impl Snare {
         for (im, md) in ts.modes.iter().enumerate() {
             let m = md.m as usize;
             // the drum in free air instead of baffled heads (§7.13): |free| / |baffled| toward the listener, by mode
-            let rad = if p.free_field && md.f < p.free_fmax {
+            let rad = if (p.free_field || p.free_by_size.get(si).copied().unwrap_or(false)) && md.f < p.free_fmax {
                 let row = &crate::snare_free_table::FREE[si][im];
                 let x = (p.listener_theta.to_degrees() / crate::snare_free_table::THETA_STEP_DEG).clamp(0.0, 5.999);
                 let (i0, fr) = (x as usize, x - x.floor());

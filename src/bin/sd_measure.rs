@@ -44,6 +44,8 @@ fn params() -> Params {
     if let Ok(v) = std::env::var("SD_SIZZLE_TAU_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.sizzle_tau_by_size[i] = x.parse().unwrap_or(0.0); } }
     if let Some(v) = get("SD_FREE_FIELD") { p.free_field = v != 0.0; }
     if let Some(v) = get("SD_FREE_FMAX") { p.free_fmax = v; }
+    // SD_FREE_BY_SIZE=a,b,c (1/0 for 5", 6.5", piccolo)
+    if let Ok(v) = std::env::var("SD_FREE_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.free_by_size[i] = x.trim() == "1"; } }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     if let Some(v) = get("SD_WIRE_STRANDS") { p.wire_strands = v as usize; }
