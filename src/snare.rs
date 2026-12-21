@@ -166,7 +166,7 @@ impl Params {
     /// what is learned is carried over to the light default afterwards (the owner's order of work, 2026-12-20)
     pub fn full() -> Self {
         Params {
-            batter_fmax: 10000.0, carry_fmax: 12000.0, wire_nodes: 144, wire_samples: 10, wire_fmax: 4000.0,
+            batter_fmax: 10000.0, carry_fmax: 12000.0, wire_groups: 4, wire_nodes: 144, wire_samples: 10, wire_fmax: 4000.0,
             sizzle_gain: 0.0, hi_gain: 0.0, hi_gain2: 0.0, out_gain: 0.02,
             // the owner's choice (2026-12-21, docs/SNARE.md §7.8): lighter, tighter wires with more spread (D), and the
             // stick's contact as the Gran Cassa's and Tomtom's (no ×30)
@@ -189,12 +189,12 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            wire_strands: 20, wire_groups: 4, wire_nodes: 6, wire_samples: 6,
+            wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
             wire_hi_gamma: 100.0,
             out_gain: 0.02,
-            sizzle_gain: 0.03, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
+            sizzle_gain: 0.1, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
             hi_gain: 0.04, hi_tau: 0.015, hi_hp: 3500.0, hi_mid: 5500.0, hi_gain2: 0.06, hi_tau2: 0.003, hi_lp: 10000.0,
             stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
             stick_f_max: 16000.0, stick_sigma_exp: 2.0,
