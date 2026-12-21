@@ -5,6 +5,7 @@
 //! - `model`: the interface every instrument model implements; `placeholder`: a stand-in sound until the physical
 //!   models exist
 //! - `gran_cassa` (+ `gran_cassa_table`, `bessel`): the Gran Cassa's physical model (docs/GRAN_CASSA.md)
+//! - `snare` (+ `snare_table`): the snare drum's physical model (docs/SNARE.md)
 //! - `tomtom` (+ `tomtom_table`): the Tomtom's physical model on the same engine (docs/TOMTOM.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
@@ -19,5 +20,7 @@ pub mod model;
 pub mod module;
 pub mod placeholder;
 pub mod rack;
+pub mod snare;
+pub mod snare_table;
 pub mod tomtom;
 pub mod tomtom_table;

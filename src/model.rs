@@ -14,6 +14,8 @@ pub struct Stroke {
     pub vel: f64,
     /// the 2nd or later stroke of a roll (a model may play these differently from a single hit)
     pub in_roll: bool,
+    /// a stroke of a roll (the first too): the time to the roll's next stroke (s); 0 = a single stroke
+    pub roll_interval: f64,
     /// strike position: 0 = centre, 0.5 = the instrument's usual spot, 1 = edge (docs/SPEC.md §4b)
     pub position: f64,
     /// the beater in use (a preset of the instrument or Custom)
@@ -39,6 +41,7 @@ pub trait Model: Send {
 pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
     match kind {
         Kind::GranCassa => Box::new(crate::gran_cassa::GranCassa::new(size, sr)),
+        Kind::Snare => Box::new(crate::snare::Snare::new(size, sr)),
         Kind::Tomtom => Box::new(crate::tomtom::new(size, sr)),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }

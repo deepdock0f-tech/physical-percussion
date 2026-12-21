@@ -120,15 +120,18 @@ impl Module {
         let list = self.kind.beaters();
         if self.beater_sel as usize >= MAX_BEATERS {
             Beater { name: "Custom", hardness: ss.custom_hardness.clamp(0.0, 1.0), mass_g: ss.custom_mass_g.max(1.0), radius_mm: ss.custom_radius_mm.max(0.1) }
-        } else { list[(self.beater_sel as usize).min(list.len() - 1)] }
+        } else {
+            let b = list[(self.beater_sel as usize).min(list.len() - 1)];
+            if b.is_reserved() { list[0] } else { b }
+        }
     }
 
-    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, ss: &SlotSettings) {
+    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, roll_interval: f64, ss: &SlotSettings) {
         // an articulation this instrument does not have is silent (keymap: "" names)
         if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
         let beater = self.beater(ss);
-        self.model.strike(Stroke { art, vel, in_roll, position: self.position, beater, muffle: ss.muffle });
+        self.model.strike(Stroke { art, vel, in_roll, roll_interval, position: self.position, beater, muffle: ss.muffle });
         self.strokes += 1;
         self.last_vel = vel;
     }
@@ -143,15 +146,15 @@ impl Module {
         match keymap::key_action(offset) {
             // a white key whose articulation is a roll only (tambourine thumb roll) is silent
             KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
-            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, ss),
+            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, 0.0, ss),
             // a black key whose articulation has no roll (e.g. snare rim only) is silent
             KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
             // an instrument without rolls (the hammer) leaves C# and D# silent
             KeyAction::Play { art: Art::Hit | Art::Muted, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art, roll: true } => {
                 self.roll = Some(Roll { key, art, note_vel: vel });
-                self.stroke(art, vel, false, ss);
                 self.to_next = self.interval(ss, tempo, vel, ch, humanize);
+                self.stroke(art, vel, false, self.to_next / self.sr, ss);
             }
             KeyAction::Damp => { self.roll = None; self.model.damp(); }
             KeyAction::None => {}
@@ -165,13 +168,24 @@ impl Module {
     /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
     pub fn apply_settings(&mut self, ss: &SlotSettings) {
         self.model.set_distance(ss.distance);
-        if self.last_beater_param != Some(ss.beater) { self.beater_sel = ss.beater.min(MAX_BEATERS as u8); self.last_beater_param = Some(ss.beater); }
+        if self.last_beater_param != Some(ss.beater) {
+            let sel = ss.beater.min(MAX_BEATERS as u8);
+            if !self.is_reserved(sel) { self.beater_sel = sel; }
+            self.last_beater_param = Some(ss.beater);
+        }
         if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
     }
     /// The channel's beater CC arrived (0..1): the range is split evenly among the instrument's beaters (not Custom).
+    /// A reserved place (a beater to come) is ignored: the beater in use stays.
     pub fn set_beater_cc(&mut self, v: f64) {
         let n = self.kind.beaters().len();
-        self.beater_sel = ((v.clamp(0.0, 1.0) * n as f64) as usize).min(n - 1) as u8;
+        let sel = ((v.clamp(0.0, 1.0) * n as f64) as usize).min(n - 1) as u8;
+        if !self.is_reserved(sel) { self.beater_sel = sel; }
+    }
+    /// Whether a beater selection points at a reserved place (an index past the list means the last beater).
+    fn is_reserved(&self, sel: u8) -> bool {
+        let list = self.kind.beaters();
+        (sel as usize) < MAX_BEATERS && list[(sel as usize).min(list.len() - 1)].is_reserved()
     }
     /// The channel's position CC arrived (0..1).
     pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
@@ -186,8 +200,9 @@ impl Module {
                 // 2nd stroke onwards: the channel's roll dynamics CC as the stroke velocity, or the note velocity if none
                 let v = ch.roll_dyn.unwrap_or(r.note_vel);
                 let v = (v * (1.0 + 0.04 * humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
-                self.stroke(r.art, v, true, ss);
-                self.to_next += self.interval(ss, tempo, v, ch, humanize);
+                let next = self.interval(ss, tempo, v, ch, humanize);
+                self.stroke(r.art, v, true, next / self.sr, ss);
+                self.to_next += next;
             }
         }
         self.model.tick()

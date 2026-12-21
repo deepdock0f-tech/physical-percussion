@@ -27,6 +27,13 @@ pub struct Beater {
     pub radius_mm: f64,
 }
 
+impl Beater {
+    /// A place kept in an instrument's list for a beater to come (the parameter's and CC's values for it stay free):
+    /// choosing it does nothing, the beater in use stays (docs/SPEC.md §4c)
+    pub const RESERVED: Beater = Beater { name: "", hardness: 0.0, mass_g: 1.0, radius_mm: 1.0 };
+    pub fn is_reserved(&self) -> bool { self.name.is_empty() }
+}
+
 /// A size of an instrument (preset). `thickness` is relative to the usual weight (1 = medium; thin < 1 < heavy).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -112,7 +119,8 @@ impl Kind {
         macro_rules! b { ($n:expr, $h:expr, $m:expr, $r:expr) => { Beater { name: $n, hardness: $h, mass_g: $m, radius_mm: $r } } }
         match self {
             Kind::GranCassa => &[b!("Felt", 0.25, 180.0, 37.0), b!("Hard felt", 0.45, 150.0, 28.5), b!("Wood stick", 0.9, 60.0, 6.0), b!("Rute", 0.7, 120.0, 40.0)],
-            Kind::Snare => &[b!("Stick", 0.9, 50.0, 5.0), b!("Brush", 0.4, 40.0, 30.0)],
+            // the brush is left for later (the owner, 2026-12-21): its place (CC21 64–127) is kept
+            Kind::Snare => &[b!("Stick", 0.9, 50.0, 5.0), Beater::RESERVED],
             Kind::Tomtom => &[b!("Stick", 0.9, 50.0, 5.0), b!("Soft mallet", 0.3, 60.0, 15.0), b!("Brush", 0.4, 40.0, 30.0)],
             Kind::Triangle => &[b!("Beater", 0.95, 25.0, 2.0), b!("Thin beater", 0.95, 10.0, 1.5), b!("Thick beater", 0.95, 50.0, 3.0)],
             Kind::SuspCymbal => &[b!("Yarn mallet", 0.3, 50.0, 15.0), b!("Stick", 0.9, 50.0, 5.0), b!("Brush", 0.4, 40.0, 30.0), b!("Triangle beater", 0.95, 25.0, 2.0)],

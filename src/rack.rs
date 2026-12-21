@@ -306,9 +306,23 @@ mod tests {
         let b = rack.slots[4].as_ref().unwrap().beater(&ss[4]);
         assert_eq!((b.name, b.hardness), ("Custom", 0.7));
         // an index past the instrument's list = its last beater
-        ss[1].beater = 4;
+        ss[2].beater = 5;
         run(&mut rack, &rs, &ss, 64);
-        assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Brush");
+        assert_eq!(rack.slots[2].as_ref().unwrap().beater(&ss[2]).name, "Brush");
+        // the Snare's brush place is reserved: its parameter value and CC21 64–127 leave the beater as it was
+        assert_eq!(rack.slots[1].as_ref().unwrap().kind, crate::kind::Kind::Snare);
+        ss[1].beater = 1;
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Stick");
+        ss[1].beater = crate::kind::MAX_BEATERS as u8;
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Custom");
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::Cc { cc: 21, value: 1.0 } });
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Custom", "reserved CC value ignored");
+        rack.push_event(Event { t: 0, ch: 1, msg: Msg::Cc { cc: 21, value: 0.0 } });
+        run(&mut rack, &rs, &ss, 64);
+        assert_eq!(rack.slots[1].as_ref().unwrap().beater(&ss[1]).name, "Stick");
     }
 
     #[test]

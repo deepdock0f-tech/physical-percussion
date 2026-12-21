@@ -101,7 +101,7 @@ fn main() {
                                    ("muted_felt_mf", 0, 70.0, Art::Muted), ("muted_felt_f", 0, 95.0, Art::Muted), ("muted_felt_ff", 0, 115.0, Art::Muted),
                                    ("rute_mf", 3, 70.0, Art::Hit), ("rute_f", 3, 100.0, Art::Hit), ("rute_rim_f", 3, 100.0, Art::Extra(0)), ("wood_rim_f", 2, 100.0, Art::Extra(0))] {
             let mut gc = GranCassa::with_params(size, SR, p);
-            gc.strike(Stroke { art, vel: vel / 127.0, in_roll: false, position: 0.5, beater: b[bi], muffle: false });
+            gc.strike(Stroke { art, vel: vel / 127.0, in_roll: false, roll_interval: 0.0, position: 0.5, beater: b[bi], muffle: false });
             let x: Vec<f64> = (0..(4.0 * SR) as usize).map(|_| gc.tick()).collect();
             let n = 1 << 16;
             let sp = spectrum(&x, (0.3 * SR) as usize, n);
@@ -127,7 +127,7 @@ fn main() {
         // the muffle (cloth on the heads, a slot switch)
         for (bn, bi, vel) in [("muffle_hardfelt_f", 1usize, 95.0), ("muted_hardfelt_f", 1, 85.0), ("muffle_felt_mf", 0, 70.0)] {
             let mut gc = GranCassa::with_params(size, SR, p);
-            gc.strike(Stroke { art: if bn.starts_with("muted") { Art::Muted } else { Art::Hit }, vel: vel / 127.0, in_roll: false, position: 0.5, beater: b[bi], muffle: bn.starts_with("muffle") });
+            gc.strike(Stroke { art: if bn.starts_with("muted") { Art::Muted } else { Art::Hit }, vel: vel / 127.0, in_roll: false, roll_interval: 0.0, position: 0.5, beater: b[bi], muffle: bn.starts_with("muffle") });
             let x: Vec<f64> = (0..(4.0 * SR) as usize).map(|_| gc.tick()).collect();
             write_wav(&format!("{dir}/{name}_{sname}in_{bn}.wav"), &x);
             let (l, r) = with_early(&x);
@@ -142,7 +142,7 @@ fn main() {
         for k in 0..100 {
             let u = k as f64 / 100.0;
             let base = 70.0 * (0.4 + 0.6 * (std::f64::consts::PI * u).sin().powf(0.7));
-            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.5 * rnd())).clamp(5.0, 127.0) / 127.0, in_roll: true, position: 0.5, beater: b[1], muffle: false });
+            gc.strike(Stroke { art: Art::Hit, vel: (base * (1.0 + 0.5 * rnd())).clamp(5.0, 127.0) / 127.0, in_roll: true, roll_interval: 1.0 / 16.0, position: 0.5, beater: b[1], muffle: false });
             x.extend((0..((SR / 25.0) * (1.0 + 0.3 * rnd())) as usize).map(|_| gc.tick()));
         }
         x.extend((0..(2.0 * SR) as usize).map(|_| gc.tick()));

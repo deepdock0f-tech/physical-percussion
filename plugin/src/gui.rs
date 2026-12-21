@@ -373,9 +373,15 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     ui.horizontal(|ui| {
                         let cur = sl.beater.value();
                         let nb = kind.beaters().len() as i32;
+                        // the beater the parameter plays (an index past the list = the last; a reserved place = the first)
+                        let shown = if cur >= MAX_BEATERS as i32 { -1 } else {
+                            let j = cur.min(nb - 1);
+                            if kind.beaters()[j as usize].is_reserved() { 0 } else { j }
+                        };
                         for (i, b) in kind.beaters().iter().enumerate() {
+                            if b.is_reserved() { continue; }
                             let i = i as i32;
-                            let on = cur == i || (i == nb - 1 && cur >= nb && cur < MAX_BEATERS as i32);
+                            let on = shown == i;
                             if pill(ui, on, b.name).clicked() && !on { set(setter, &sl.beater, i); }
                         }
                         let custom = cur >= MAX_BEATERS as i32;
