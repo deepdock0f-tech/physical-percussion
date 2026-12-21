@@ -48,6 +48,9 @@ Scripts: `strk.py`/`strk2.py` (stroke-synchronous band envelopes), `rscore.py` (
 - Candidate: the light model's rattle for the 5" only, `SD_SIZZLE_BY_SIZE=0.15,0,0` (`sizzle_by_size`; common 0.1):
   wires vs mids −4.1 → −2.6 dB, 1–3 kHz flatness 0.42 → 0.47 (ref 0.53); single 5" stroke 2–10 kHz minus
   150–1000 Hz −7.2 → −5.1 dB (ref −4.6). Scripts: `bal.py`, `rattle.py`, `mk10.py`.
+- Owner: better in the roll, a little more ring of the wires wanted. Candidate 2: `SD_SIZZLE_BY_SIZE=0.12,0,0
+  SD_SIZZLE_TAU_BY_SIZE=0.01,0,0` (the 5" rattle lasts 10 ms after each slap instead of 5): wires vs mids −0.3 dB,
+  1–3 kHz flatness 0.51 (ref 0.53), the 2.5–6 kHz stroke profile held 5–35 ms as the reference (`mk11.py`).
 
 ## Open findings
 - Onset: the reference grows over 5–10 ms after the hit (−14 dB at first, then the maximum, held to ~25 ms); the model
