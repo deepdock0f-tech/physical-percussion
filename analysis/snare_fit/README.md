@@ -41,6 +41,14 @@ Measured on the steady part of the reference rolls (0.1–0.5 s), the model with
 Scripts: `strk.py`/`strk2.py` (stroke-synchronous band envelopes), `rscore.py` (roll score), `summ2.py` (grid summary),
 `grid2.sh` (`FULL=1` for the full model), `rvs.py` (roll − single spectrum vs the reference's), `modes2.py`, `mk8.py`.
 
+## Roll: the 5" snares (2026-12-21, owner: "the 5-inch wires don't rattle much")
+- Relative to the fundamental band, the 5" roll's 300–450 Hz and 1–2 kHz are 4–6 dB over the reference while 2–5 kHz
+  is about even, so the wires are 4 dB under the mids (piccolo: −1 dB, which the owner found close).
+- The full model's wires hardly respond (tension 3–10 N, preload 2.5e-5–1e-4 m, mass, k, damping, width, spread: ±1 dB).
+- Candidate: the light model's rattle for the 5" only, `SD_SIZZLE_BY_SIZE=0.15,0,0` (`sizzle_by_size`; common 0.1):
+  wires vs mids −4.1 → −2.6 dB, 1–3 kHz flatness 0.42 → 0.47 (ref 0.53); single 5" stroke 2–10 kHz minus
+  150–1000 Hz −7.2 → −5.1 dB (ref −4.6). Scripts: `bal.py`, `rattle.py`, `mk10.py`.
+
 ## Open findings
 - Onset: the reference grows over 5–10 ms after the hit (−14 dB at first, then the maximum, held to ~25 ms); the model
   peaks in 1–2 ms and drops by 10–20 dB ("the stick is too loud"). Not explained by the room.
