@@ -100,6 +100,9 @@ pub struct Params {
     pub buzz_damp: f64,
     /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
     pub buzz_var: f64,
+    /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
+    /// near the tip end of the grip, so less of its mass follows the bounces
+    pub buzz_mass_scale: f64,
     // --- the snares (docs/SNARE.md §5) ---
     /// number of strands (A: a common orchestral set has 20), grouped into `wire_groups` strings of `wire_nodes` nodes
     /// (A': the wire is continuous; the high band converges at about 36 nodes, §7). The head's low modes are sampled
@@ -199,7 +202,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 0.0, buzz_frac: 0.8, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2,
+            buzz_force: 0.0, buzz_frac: 0.8, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2, buzz_mass_scale: 1.0,
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -730,9 +733,11 @@ impl Model for Snare {
         let v = if s.in_roll { (v * self.p.roll_speed_scale).min(self.p.roll_max_speed) } else { v };
         let mut c = Contact::from_beater(&s.beater);
         c.mass *= self.p.beater_mass_scale;
+        let buzz = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2));
+        if buzz { c.mass *= self.p.buzz_mass_scale; }
         c.k_c *= self.p.stick_k_scale;
         let slot = self.launch(c, r, th, v);
-        if s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2)) {
+        if buzz {
             let f = self.p.buzz_force * (1.0 + 2.0 * self.p.buzz_var * (self.rand() - 0.5));
             let m = &mut self.mallets[slot];
             m.press_left = (self.p.buzz_frac * s.roll_interval * self.sr).max(1.0) as u32;
