@@ -77,7 +77,10 @@ fn main() {
             // SD_ROLL_ONLY: only the roll with the snares on (for fitting the roll)
             if roll_only && tag == "off" { continue; }
             let mut sd = Snare::with_params(s as u8, SR, params());
-            sd.strike(stroke(vel, art));
+            // SD_PRESS=seconds: the stroke is a buzz-roll stroke whose next stroke is this far away (the hand presses for
+            // buzz_frac of it): the head with the stick held on it
+            let press = std::env::var("SD_PRESS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            sd.strike(Stroke { roll_interval: press, in_roll: press > 0.0, ..stroke(vel, art) });
             let t1 = std::time::Instant::now();
             let trace = std::env::var("SD_TRACE").is_ok() && tag == "on";
             let mut wf = Vec::new();
