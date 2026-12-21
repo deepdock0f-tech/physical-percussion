@@ -105,6 +105,9 @@ pub struct Params {
     pub buzz_mass_scale: f64,
     /// D: a pressed stroke lands at this × a roll stroke's speed: the hand starts it close to the head
     pub buzz_speed_scale: f64,
+    /// D: the first stroke of a buzz roll lands at this × a single stroke's speed: it is pressed and bounces as the
+    /// others, so it comes from close to the head too (1 = as a single stroke)
+    pub buzz_first_scale: f64,
     /// D: per size (5", 6.5", piccolo): (buzz_force, buzz_mass_scale) in place of the common values; 0 = the common value
     pub buzz_by_size: [(f64, f64); 3],
     // --- the snares (docs/SNARE.md §5) ---
@@ -206,7 +209,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 5.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2, buzz_mass_scale: 0.3, buzz_speed_scale: 0.4, buzz_by_size: [(0.0, 0.0), (2.0, 0.15), (0.0, 0.0)],
+            buzz_force: 5.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2, buzz_mass_scale: 0.3, buzz_speed_scale: 0.4, buzz_first_scale: 1.0, buzz_by_size: [(0.0, 0.0), (2.0, 0.15), (0.0, 0.0)],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -740,7 +743,7 @@ impl Model for Snare {
         let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
         let v = if s.in_roll { (v * self.p.roll_speed_scale).min(self.p.roll_max_speed) } else { v };
         let buzz = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2));
-        let v = if buzz && s.in_roll { v * self.p.buzz_speed_scale } else { v };
+        let v = if buzz && s.in_roll { v * self.p.buzz_speed_scale } else if buzz { v * self.p.buzz_first_scale } else { v };
         let mut c = Contact::from_beater(&s.beater);
         c.mass *= self.p.beater_mass_scale;
         if buzz { c.mass *= self.p.buzz_mass_scale; }
