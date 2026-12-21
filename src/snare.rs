@@ -96,6 +96,10 @@ pub struct Params {
     pub buzz_force: f64,
     pub buzz_frac: f64,
     pub buzz_lift: f64,
+    /// D: while pressing, the hand also damps the stick's motion at this rate (1/s), so the bounces die away
+    pub buzz_damp: f64,
+    /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
+    pub buzz_var: f64,
     // --- the snares (docs/SNARE.md §5) ---
     /// number of strands (A: a common orchestral set has 20), grouped into `wire_groups` strings of `wire_nodes` nodes
     /// (A': the wire is continuous; the high band converges at about 36 nodes, §7). The head's low modes are sampled
@@ -195,7 +199,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 0.0, buzz_frac: 0.8, buzz_lift: 0.3,
+            buzz_force: 0.0, buzz_frac: 0.8, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2,
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -729,9 +733,10 @@ impl Model for Snare {
         c.k_c *= self.p.stick_k_scale;
         let slot = self.launch(c, r, th, v);
         if s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2)) {
+            let f = self.p.buzz_force * (1.0 + 2.0 * self.p.buzz_var * (self.rand() - 0.5));
             let m = &mut self.mallets[slot];
             m.press_left = (self.p.buzz_frac * s.roll_interval * self.sr).max(1.0) as u32;
-            m.press_acc = self.p.buzz_force / m.c.mass;
+            m.press_acc = f / m.c.mass;
         }
         if self.p.stick_gain > 0.0 && s.beater.name == "Stick" { self.set_stick(slot); }
     }
@@ -808,7 +813,7 @@ impl Model for Snare {
             let press = if ms.press_left > 0 {
                 ms.press_left -= 1;
                 if ms.press_left == 0 { ms.y_prev = ms.y + self.p.buzz_lift * dt; ms.touched = true; }
-                ms.press_acc * dt * dt
+                ms.press_acc * dt * dt - self.p.buzz_damp * dt * (ms.y - ms.y_prev)
             } else { 0.0 };
             let yfree = 2.0 * ms.y - ms.y_prev + press;
             let dfree = yfree - tip - head;

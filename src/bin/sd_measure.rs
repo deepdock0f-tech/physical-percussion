@@ -34,7 +34,7 @@ fn params() -> Params {
     let mut p = if std::env::var("SD_FULL").is_ok() { Params::full() } else { Params::default() };
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
     macro_rules! set { ($($f:ident),*) => { $( if let Some(v) = get(&format!("SD_{}", stringify!($f).to_uppercase())) { p.$f = v as _; } )* } }
-    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift);
+    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_var);
     // a trial tension or preload applies to every size
     if get("SD_WIRE_TENSION").is_some() || get("SD_WIRE_PRELOAD").is_some() { p.wire_by_size = [(0.0, 0.0); 3]; }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
@@ -84,13 +84,28 @@ fn main() {
             // SD_ROLL=strokes/s: also a 2 s roll at that rate (velocity as above), alternating hands, then 1 s of ring
             if let (Some(d), Some(rate)) = (&dir, std::env::var("SD_ROLL").ok().and_then(|v| v.parse::<f64>().ok())) {
                 let mut sd = Snare::with_params(s as u8, SR, params());
-                let every = (SR / rate) as usize;
+                // as the plugin's roll with humanize 1 (src/module.rs): ±3 % in the interval, ±2 % in velocity
+                let mut rng: u64 = 0x9E3779B97F4A7C15;
+                let mut rnd = move || { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5 };
+                let mut next = 0usize;
                 let mut y = Vec::with_capacity((3.0 * SR) as usize);
+                let mut lf: Vec<f64> = Vec::new();
                 for i in 0..(3.0 * SR) as usize {
-                    if i < (2.0 * SR) as usize && i % every == 0 {
-                        sd.strike(Stroke { in_roll: i > 0, roll_interval: 1.0 / rate, ..stroke(vel * if i > 0 { 0.8 } else { 1.0 }, art) });
+                    if i < (2.0 * SR) as usize && i == next {
+                        let to_next = SR / rate * (1.0 + 0.06 * rnd());
+                        next = i + to_next as usize;
+                        let v = (vel * if i > 0 { 0.8 } else { 1.0 } * (1.0 + 0.04 * rnd())).clamp(0.0, 1.0);
+                        sd.strike(Stroke { in_roll: i > 0, roll_interval: to_next / SR, ..stroke(v, art) });
                     }
                     y.push(sd.tick());
+                    if std::env::var("SD_TRACE_ROLL").is_ok() && tag == "on" && i < (0.25 * SR) as usize { lf.push(sd.last_force); }
+                }
+                if !lf.is_empty() {
+                    let (mut on, mut pk, mut t0) = (false, 0.0f64, 0usize);
+                    for (i, f) in lf.iter().enumerate() {
+                        if *f > 0.0 { if !on { on = true; t0 = i; pk = 0.0; } pk = pk.max(*f); }
+                        else if on { on = false; println!("    contact at {:6.1} ms for {:4.2} ms, peak {:6.1} N", t0 as f64 / SR * 1e3, (i - t0) as f64 / SR * 1e3, pk); }
+                    }
                 }
                 println!("  roll {tag} at {rate}/s: peak {:.1} dBFS, finite {}", 20.0 * y.iter().fold(0.0f64, |a, v| a.max(v.abs())).log10(), y.iter().all(|v| v.is_finite()));
                 write_wav(&format!("{d}/sd_{name}_{tag}_roll.wav"), &y);
