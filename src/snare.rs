@@ -131,6 +131,17 @@ pub struct Params {
     pub sizzle_tau: f64,
     pub sizzle_hp: f64,
     pub sizzle_lp: f64,
+    /// D/F: the batter's modes above `batter_fmax` (the light default leaves them out), in two bands because the higher
+    /// modes die sooner: each rise of the stick's force excites noise under an envelope of time constant hi_tau (s) in
+    /// hi_hp..hi_mid (Hz, 4th-order high-/low-pass) and hi_tau2 in hi_mid..hi_lp, at hi_gain / hi_gain2 relative to the
+    /// drum's output; matched to the full model (docs/SNARE.md §7.10). 0 = off
+    pub hi_gain: f64,
+    pub hi_tau: f64,
+    pub hi_hp: f64,
+    pub hi_mid: f64,
+    pub hi_gain2: f64,
+    pub hi_tau2: f64,
+    pub hi_lp: f64,
     /// B/C: the stick's own bending vibration (its "click"), as the Gran Cassa's and Tomtom's `stick_*` (docs/SNARE.md
     /// §5.1): a free–free hickory rod of length `stick_len`, diameter `stick_d`, E `stick_e`, ρ `stick_rho` (Wood
     /// Handbook, A), loss factor `stick_eta` (the hand, C at the Tomtom), struck at its tip; its tip's motion enters the
@@ -156,10 +167,10 @@ impl Params {
     pub fn full() -> Self {
         Params {
             batter_fmax: 10000.0, carry_fmax: 12000.0, wire_nodes: 144, wire_samples: 10, wire_fmax: 4000.0,
-            sizzle_gain: 0.0, out_gain: 0.02,
+            sizzle_gain: 0.0, hi_gain: 0.0, hi_gain2: 0.0, out_gain: 0.02,
             // the owner's choice (2026-12-21, docs/SNARE.md §7.8): lighter, tighter wires with more spread (D), and the
             // stick's contact as the Gran Cassa's and Tomtom's (no ×30)
-            wire_mu: 1.5e-3, wire_tension: 6.0, wire_spread: 0.6, stick_k_scale: 1.0,
+            wire_mu: 1.5e-3, wire_tension: 6.0, wire_preload: 5.0e-5, wire_spread: 0.6, stick_k_scale: 1.0, wire_hi_gamma: 30.0,
             // 6.5": the wires were too loud there (docs/SNARE.md §7.9): looser and pressed harder (D)
             wire_by_size: [(0.0, 0.0), (3.0, 1.5e-4), (0.0, 0.0)],
             ..Params::default()
@@ -177,13 +188,14 @@ impl Default for Params {
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
-            beater_mass_scale: 0.5, stick_k_scale: 30.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
+            beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
             wire_strands: 20, wire_groups: 4, wire_nodes: 6, wire_samples: 6,
-            wire_mu: 5.0e-3, wire_tension: 1.0, wire_width: 0.08, wire_spread: 0.2, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
+            wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
-            wire_hi_gamma: 30.0,
+            wire_hi_gamma: 100.0,
             out_gain: 0.02,
-            sizzle_gain: 0.06, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
+            sizzle_gain: 0.03, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
+            hi_gain: 0.04, hi_tau: 0.015, hi_hp: 3500.0, hi_mid: 5500.0, hi_gain2: 0.06, hi_tau2: 0.003, hi_lp: 10000.0,
             stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
             stick_f_max: 16000.0, stick_sigma_exp: 2.0,
             wire_by_size: [(0.0, 0.0); 3],
@@ -315,6 +327,8 @@ pub struct Snare {
     sz_rng: u64,
     sz_hp: Biquad,
     sz_lp: Biquad,
+    // the batter's missing high band: last sample's stick force, envelope, noise state, filters
+    hi_f: f64, hi_env: f64, hi_env2: f64, hi_rng: u64, hi_hpf: [Biquad; 2], hi_lpf: [Biquad; 2], hi_hpf2: [Biquad; 2], hi_lpf2: [Biquad; 2],
     // the stick's bending modes (MAX_MALLETS × ST_MODES): recursion, force input, radiation weight, state; output high-pass
     st_a1: Vec<f64>, st_a2: Vec<f64>, st_b: Vec<f64>, st_c: Vec<f64>, st_q: Vec<f64>, st_q1: Vec<f64>, st_q2: Vec<f64>,
     st_on: bool,
@@ -354,7 +368,7 @@ impl Snare {
             wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
-            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
         let jb_max = jmax(ts.t_batter, ts.sigma_b, p.batter_fmax);
@@ -723,6 +737,7 @@ impl Model for Snare {
         for m in self.mallets.iter_mut() { m.active = false; }
         for x in self.fprev.iter_mut() { *x = 0.0; }
         self.sz_exc = 0.0; self.sz_env = 0.0; self.sz_hp.reset(); self.sz_lp.reset();
+        self.hi_f = 0.0; self.hi_env = 0.0; self.hi_env2 = 0.0; for f in self.hi_hpf.iter_mut().chain(self.hi_lpf.iter_mut()).chain(self.hi_hpf2.iter_mut()).chain(self.hi_lpf2.iter_mut()) { f.reset(); }
         for x in self.st_q.iter_mut().chain(self.st_q1.iter_mut()).chain(self.st_q2.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.stick = false; }
         self.st_on = false; self.st_hp.reset();
@@ -927,6 +942,23 @@ impl Model for Snare {
             let noise = (self.sz_rng >> 11) as f64 / (1u64 << 52) as f64 - 1.0;
             let z = self.sz_lp.tick(self.sz_hp.tick(noise * self.sz_env));
             y += self.p.out_gain * self.p.sizzle_gain * z;
+        }
+        if self.p.hi_gain > 0.0 || self.p.hi_gain2 > 0.0 {
+            // the batter's high bands (§7.10): noise under envelopes raised by each rise of the stick's force
+            let rise = (self.last_force - self.hi_f).max(0.0);
+            self.hi_f = self.last_force;
+            self.hi_env = self.hi_env * (-self.dt / self.p.hi_tau).exp() + rise;
+            self.hi_env2 = self.hi_env2 * (-self.dt / self.p.hi_tau2).exp() + rise;
+            if self.hi_env > 1e-9 || self.hi_env2 > 1e-9 || rise > 0.0 {
+                self.hi_rng ^= self.hi_rng << 13; self.hi_rng ^= self.hi_rng >> 7; self.hi_rng ^= self.hi_rng << 17;
+                let noise = (self.hi_rng >> 11) as f64 / (1u64 << 52) as f64 - 1.0;
+                // 4th-order band edges (two 2nd-order sections each)
+                let mut a = noise * self.hi_env;
+                for f in self.hi_hpf.iter_mut().chain(self.hi_lpf.iter_mut()) { a = f.tick(a); }
+                let mut b = noise * self.hi_env2;
+                for f in self.hi_hpf2.iter_mut().chain(self.hi_lpf2.iter_mut()) { b = f.tick(b); }
+                y += self.p.out_gain * (self.p.hi_gain * a + self.p.hi_gain2 * b);
+            }
         }
         if self.st_on {
             // the stick's sound: −ω² q of each mode (second difference, scaled), a 2nd-order high-pass at 150 Hz (a thin
