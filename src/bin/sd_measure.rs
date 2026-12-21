@@ -37,6 +37,8 @@ fn params() -> Params {
     set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_var, roll_speed_scale, buzz_mass_scale, buzz_speed_scale);
     // a trial tension or preload applies to every size
     if get("SD_WIRE_TENSION").is_some() || get("SD_WIRE_PRELOAD").is_some() { p.wire_by_size = [(0.0, 0.0); 3]; }
+    // SD_BUZZ_BY_SIZE=0: the common buzz press and stick mass for every size
+    if get("SD_BUZZ_BY_SIZE") == Some(0.0) { p.buzz_by_size = [(0.0, 0.0); 3]; }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     if let Some(v) = get("SD_WIRE_STRANDS") { p.wire_strands = v as usize; }
@@ -63,13 +65,16 @@ fn main() {
             for (m, f, t) in low.iter().filter(|x| x.1 > 300.0 && x.1 < 3000.0).step_by(7) { println!("    m{m} {f:.0} Hz T60 {t:.2}"); }
         }
         println!("  lowest: {}", low.iter().take(8).map(|(m, f, t)| format!("m{m} {f:.0} Hz T60 {t:.2}s")).collect::<Vec<_>>().join(", "));
+        let roll_only = std::env::var("SD_ROLL_ONLY").is_ok();
         for (tag, art) in [("off", Art::Extra(2)), ("on", Art::Hit)] {
+            // SD_ROLL_ONLY: only the roll with the snares on (for fitting the roll)
+            if roll_only && tag == "off" { continue; }
             let mut sd = Snare::with_params(s as u8, SR, params());
             sd.strike(stroke(vel, art));
             let t1 = std::time::Instant::now();
             let trace = std::env::var("SD_TRACE").is_ok() && tag == "on";
             let mut wf = Vec::new();
-            let x: Vec<f64> = (0..(1.0 * SR) as usize).map(|_| { let y = sd.tick(); if trace { wf.push((sd.wire_force, sd.last_force)); } y }).collect();
+            let x: Vec<f64> = (0..(if roll_only { 0.0 } else { 1.0 } * SR) as usize).map(|_| { let y = sd.tick(); if trace { wf.push((sd.wire_force, sd.last_force)); } y }).collect();
             if trace {
                 let n = (0.0005 * SR) as usize;
                 for (k, c) in wf.chunks(n).take(80).enumerate() {
@@ -80,7 +85,7 @@ fn main() {
             let cpu = t1.elapsed().as_secs_f64();
             let pk = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
             println!("  snares {tag}: peak {:.1} dBFS, contact {:.2} ms, CPU {:.0} % of real time, finite {}", 20.0 * pk.log10(), sd.max_contact_samples as f64 / SR * 1e3, cpu * 100.0, x.iter().all(|v| v.is_finite()));
-            if let Some(d) = &dir { std::fs::create_dir_all(d).unwrap(); write_wav(&format!("{d}/sd_{name}_{tag}.wav"), &x); }
+            if let Some(d) = &dir { std::fs::create_dir_all(d).unwrap(); if !roll_only { write_wav(&format!("{d}/sd_{name}_{tag}.wav"), &x); } }
             // SD_ROLL=strokes/s: also a 2 s roll at that rate (velocity as above), alternating hands, then 1 s of ring
             if let (Some(d), Some(rate)) = (&dir, std::env::var("SD_ROLL").ok().and_then(|v| v.parse::<f64>().ok())) {
                 let mut sd = Snare::with_params(s as u8, SR, params());
