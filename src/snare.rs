@@ -104,6 +104,9 @@ pub struct Params {
     pub buzz_lift: f64,
     /// D: while pressing, the hand also damps the stick's motion at this rate (1/s), so the bounces die away
     pub buzz_damp: f64,
+    /// D: the fingers' spring on the stick while pressing (N/m): the pressing force falls as the tip goes into the head
+    /// (buzz_force at the head's surface), so a light grip lets the stick bounce back quickly. 0 = a constant force
+    pub buzz_grip_k: f64,
     /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
     pub buzz_var: f64,
     /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
@@ -220,7 +223,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -850,7 +853,7 @@ impl Model for Snare {
             let press = if ms.press_left > 0 {
                 ms.press_left -= 1;
                 if ms.press_left == 0 { ms.y_prev = ms.y + self.p.buzz_lift * dt; ms.touched = true; }
-                ms.press_acc * dt * dt - self.p.buzz_damp * dt * (ms.y - ms.y_prev)
+                (ms.press_acc - self.p.buzz_grip_k / ms.c.mass * ms.y) * dt * dt - self.p.buzz_damp * dt * (ms.y - ms.y_prev)
             } else { 0.0 };
             let yfree = 2.0 * ms.y - ms.y_prev + press;
             let dfree = yfree - tip - head;
