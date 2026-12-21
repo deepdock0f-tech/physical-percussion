@@ -42,6 +42,8 @@ fn params() -> Params {
     // SD_SIZZLE_BY_SIZE=a,b,c: the rattle's level per size (5", 6.5", piccolo; 0 = the common value)
     if let Ok(v) = std::env::var("SD_SIZZLE_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.sizzle_by_size[i] = x.parse().unwrap_or(0.0); } }
     if let Ok(v) = std::env::var("SD_SIZZLE_TAU_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.sizzle_tau_by_size[i] = x.parse().unwrap_or(0.0); } }
+    if let Some(v) = get("SD_FREE_FIELD") { p.free_field = v != 0.0; }
+    if let Some(v) = get("SD_FREE_FMAX") { p.free_fmax = v; }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     if let Some(v) = get("SD_WIRE_STRANDS") { p.wire_strands = v as usize; }

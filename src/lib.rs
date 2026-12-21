@@ -22,5 +22,6 @@ pub mod placeholder;
 pub mod rack;
 pub mod snare;
 pub mod snare_table;
+pub mod snare_free_table;
 pub mod tomtom;
 pub mod tomtom_table;

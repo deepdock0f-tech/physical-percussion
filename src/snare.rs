@@ -66,6 +66,10 @@ pub struct Params {
     pub listener_theta: f64,
     pub listener_phi: f64,
     pub listener_r: f64,
+    /// B: the far field of the table's modes (below `free_fmax`, Hz) as from the drum in free air (two heads on a closed
+    /// shell, air going round the rim), not from baffled heads: analysis/sd_unbaffled.py, src/snare_free_table.rs (§7.13)
+    pub free_field: bool,
+    pub free_fmax: f64,
     /// D: the hand on the batter head (muted strokes): a disc at r/a, θ = π, radius (m), mass, damping, stiffness per area
     pub mute_r: f64,
     pub mute_radius: f64,
@@ -209,7 +213,7 @@ impl Default for Params {
             batter_fmax: 4000.0, carry_fmax: 2500.0, m_hi: 30,
             gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 2.0, shell_mobility: 6.0e-11,
             e_mod: 1.5e9, poisson: 0.38, berger: true,
-            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
+            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 1500.0,
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
@@ -451,7 +455,7 @@ impl Snare {
         sd.zf = vec![0.0; ng * zpg];
         let mut psi_rows: Vec<Vec<f64>> = vec![vec![]; nodes.len()];
         let mut phi_rows: Vec<Vec<f64>> = vec![vec![]; samples.len()];
-        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64| {
+        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64, rad: f64| {
             for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
                 let f = if m > 0 && p.pair_split > 0.0 {
                     let mut hsh = (m as u64 * 0x9E3779B97F4A7C15) ^ (f.to_bits().wrapping_mul(0xBF58476D1CE4E5B9));
@@ -471,8 +475,8 @@ impl Snare {
                 let kap = w / C_AIR * sth;
                 let trig = |th: f64| if m == 0 { 1.0 } else if is_sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
                 let m0 = if m == 0 { 0.5 } else { 1.0 };
-                let gbv = RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a);
-                let gcv = rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a));
+                let gbv = rad * RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a);
+                let gcv = rad * rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a));
                 let mute = patch_integral(rb, m, is_sin, a, p.mute_r, PI, &[0.0], p.mute_radius);
                 let damp = patch_integral(rb, m, is_sin, a, 0.5, PI, &[0.0], p.damp_radius);
                 let idx = sd.m.len();
@@ -508,8 +512,15 @@ impl Snare {
         // 1) coupled low modes
         let mut covered_b = vec![0usize; tab::M_MAX + 1];
         let mut covered_c = vec![0usize; tab::M_MAX + 1];
-        for md in ts.modes {
+        for (im, md) in ts.modes.iter().enumerate() {
             let m = md.m as usize;
+            // the drum in free air instead of baffled heads (§7.13): |free| / |baffled| toward the listener, by mode
+            let rad = if p.free_field && md.f < p.free_fmax {
+                let row = &crate::snare_free_table::FREE[si][im];
+                let x = (p.listener_theta.to_degrees() / crate::snare_free_table::THETA_STEP_DEG).clamp(0.0, 5.999);
+                let (i0, fr) = (x as usize, x - x.floor());
+                row[i0] * (1.0 - fr) + row[i0 + 1] * fr
+            } else { 1.0 };
             let z = &zeros[m];
             let (rb, kb) = shape(m, z, &md.cb);
             let (rc, kc) = shape(m, z, &md.cc);
@@ -517,7 +528,7 @@ impl Snare {
             let ec: f64 = md.cc.iter().map(|x| x * x).sum();
             let keff = if eb > 1e-30 { (kb / eb).sqrt() } else { (kc / ec.max(1e-30)).sqrt() };
             if md.share_b > 0.5 { covered_b[m] += 1; } else { covered_c[m] += 1; }
-            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad, &rb, Some(&rc), kb, kc, keff);
+            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad, &rb, Some(&rc), kb, kc, keff, rad);
         }
         // 2) higher modes of each head alone
         for m in 0..=p.m_hi {
@@ -531,7 +542,7 @@ impl Snare {
                     let nj = norm(m, z, a);
                     let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                     let g = rad_gamma(&rb, m, 2.0 * PI * f, a);
-                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k, 1.0);
                 }
                 if z < jc_max && !(m <= tab::M_MAX && n < covered_c[m]) {
                     let mass = ts.sigma_c + air;
@@ -541,7 +552,7 @@ impl Snare {
                     let rc: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                     let zero = vec![0.0; NR];
                     let g = rad_gamma(&rc, m, 2.0 * PI * f, a);
-                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k, 1.0);
                 }
             }
         }
