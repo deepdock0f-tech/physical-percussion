@@ -152,8 +152,11 @@ impl Params {
     /// what is learned is carried over to the light default afterwards (the owner's order of work, 2026-12-20)
     pub fn full() -> Self {
         Params {
-            batter_fmax: 10000.0, carry_fmax: 12000.0, wire_nodes: 288, wire_samples: 10, wire_fmax: 4000.0,
+            batter_fmax: 10000.0, carry_fmax: 12000.0, wire_nodes: 144, wire_samples: 10, wire_fmax: 4000.0,
             sizzle_gain: 0.0, out_gain: 0.02,
+            // the owner's choice (2026-12-21, docs/SNARE.md §7.8): lighter, tighter wires with more spread (D), and the
+            // stick's contact as the Gran Cassa's and Tomtom's (no ×30)
+            wire_mu: 1.5e-3, wire_tension: 6.0, wire_spread: 0.6, stick_k_scale: 1.0,
             ..Params::default()
         }
     }
