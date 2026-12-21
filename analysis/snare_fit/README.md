@@ -25,6 +25,20 @@ The plugin stays dry (the owner's decision); the room is only for comparisons.
   strong relative to the fundamental; this closes about half of it. Listener 5° was rejected (1–2 kHz peak, "rimshot-like")
 - Together: `SD_R_USUAL=0.15 SD_LISTENER_THETA=0.2618 SD_ROLL=23 SD_BUZZ_SPEED_SCALE=1.5 SD_BUZZ_FORCE=3 SD_BUZZ_VAR=0.5`
 
+## Roll: stroke strength (2026-12-21, owner: "the roll is hit too hard, it sounds stuffed")
+Measured on the steady part of the reference rolls (0.1–0.5 s), the model with the room above:
+- each stroke's attack was 3–4 dB sharper than the reference (2.5–6 kHz, first 2.5 ms over 5–35 ms) and the onset
+  steeper (p99 of the 1 ms envelope's rise, 9–11 vs 5–7 dB/ms), and the fundamental band was weak against 315–380 Hz
+  (the m = 1 mode near 340 Hz).
+- buzz force, press time and hand damping hardly matter; the pressed stroke's landing speed does (×1.5 was too fast).
+- Candidate P (not the default; the owner chooses): `SD_BUZZ_BY_SIZE=0 SD_BUZZ_FORCE=2 SD_BUZZ_FRAC=0.5
+  SD_BUZZ_SPEED_SCALE=0.5 SD_BUZZ_MASS_SCALE=0.6` on top of the candidates above (one press and stick mass for every
+  size). The same direction holds in the full model (`SD_FULL=1`). Renders: `SD_ROLL_ONLY=1` skips the single strokes.
+- Still open: m = 1 (≈340 Hz) is 5–9 dB too strong in the 5" and 6.5" rolls (also in single strokes); the radiation
+  change below is the next step.
+Scripts: `strk.py`/`strk2.py` (stroke-synchronous band envelopes), `rscore.py` (roll score), `summ2.py` (grid summary),
+`grid2.sh` (`FULL=1` for the full model), `rvs.py` (roll − single spectrum vs the reference's), `modes2.py`, `mk8.py`.
+
 ## Open findings
 - Onset: the reference grows over 5–10 ms after the hit (−14 dB at first, then the maximum, held to ~25 ms); the model
   peaks in 1–2 ms and drops by 10–20 dB ("the stick is too loud"). Not explained by the room.

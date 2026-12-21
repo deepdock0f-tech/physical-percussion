@@ -1,7 +1,8 @@
 import sys, os, numpy as np, scipy.io.wavfile as w
 from scipy.signal import butter,sosfiltfilt,find_peaks
 sys.path.insert(0,'/home/user/scratch')
-from roomlib import addroom
+from room2 import addroom2
+addroom=lambda sr,x: addroom2(sr,x,0.35)
 def load(p):
     sr,x=w.read(p); x=x.astype(float); x=x.mean(1) if x.ndim>1 else x; return sr,x/32768
 def feats(sr,x):
