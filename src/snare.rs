@@ -151,6 +151,9 @@ pub struct Params {
     pub sizzle_tau: f64,
     pub sizzle_hp: f64,
     pub sizzle_lp: f64,
+    /// D/F: per size (5", 6.5", piccolo): sizzle_gain in place of the common value; 0 = the common value (no rattle
+    /// stays no rattle: the full model has none)
+    pub sizzle_by_size: [f64; 3],
     /// D/F: the batter's modes above `batter_fmax` (the light default leaves them out), in two bands because the higher
     /// modes die sooner: each rise of the stick's force excites noise under an envelope of time constant hi_tau (s) in
     /// hi_hp..hi_mid (Hz, 4th-order high-/low-pass) and hi_tau2 in hi_mid..hi_lp, at hi_gain / hi_gain2 relative to the
@@ -215,7 +218,7 @@ impl Default for Params {
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
             wire_hi_gamma: 100.0,
             out_gain: 0.02,
-            sizzle_gain: 0.1, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
+            sizzle_gain: 0.1, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0, sizzle_by_size: [0.0; 3],
             hi_gain: 0.04, hi_tau: 0.015, hi_hp: 3500.0, hi_mid: 5500.0, hi_gain2: 0.06, hi_tau2: 0.003, hi_lp: 10000.0,
             stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
             stick_f_max: 16000.0, stick_sigma_exp: 2.0,
@@ -374,6 +377,7 @@ impl Snare {
             if t > 0.0 { p.wire_tension = t; }
             if pre > 0.0 { p.wire_preload = pre; }
         }
+        if let Some(&g) = p.sizzle_by_size.get(si) { if g > 0.0 && p.sizzle_gain > 0.0 { p.sizzle_gain = g; } }
         if let Some(&(f, m)) = p.buzz_by_size.get(si) {
             if f > 0.0 && p.buzz_force > 0.0 { p.buzz_force = f; }
             if m > 0.0 { p.buzz_mass_scale = m; }
