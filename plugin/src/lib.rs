@@ -150,7 +150,7 @@ impl SlotParams {
                 .with_value_to_string(Arc::new(move |v| {
                     if v as usize >= MAX_BEATERS { return "Custom".into(); }
                     match KIND_P[(kr.load(Ordering::Relaxed) as usize).min(10)].kind() {
-                        Some(k) => { let l = k.beaters(); l[(v as usize).min(l.len() - 1)].name.to_string() }
+                        Some(k) => { let l = k.beaters(); let b = l[(v as usize).min(l.len() - 1)]; if b.is_reserved() { "(reserved)".into() } else { b.name.to_string() } }
                         None => "-".into(),
                     }
                 })),
