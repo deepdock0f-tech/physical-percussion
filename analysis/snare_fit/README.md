@@ -32,8 +32,10 @@ Measured on the steady part of the reference rolls (0.1–0.5 s), the model with
   (the m = 1 mode near 340 Hz).
 - buzz force, press time and hand damping hardly matter; the pressed stroke's landing speed does (×1.5 was too fast).
 - Candidate P (not the default; the owner chooses): `SD_BUZZ_BY_SIZE=0 SD_BUZZ_FORCE=2 SD_BUZZ_FRAC=0.5
-  SD_BUZZ_SPEED_SCALE=0.5 SD_BUZZ_MASS_SCALE=0.6` on top of the candidates above (one press and stick mass for every
-  size). The same direction holds in the full model (`SD_FULL=1`). Renders: `SD_ROLL_ONLY=1` skips the single strokes.
+  SD_BUZZ_SPEED_SCALE=0.5 SD_BUZZ_MASS_SCALE=0.6 SD_BUZZ_FIRST_SCALE=0.25` on top of the candidates above (one press and stick mass for every
+  size). The first stroke of the roll is pressed too and lands at 0.25 × a single stroke (`buzz_first_scale`):
+  it is then 7 dB over the roll as in the reference (+5–7 dB; it was +18–20 with P alone, and did not bounce).
+  The same direction holds in the full model (`SD_FULL=1`). Renders: `SD_ROLL_ONLY=1` skips the single strokes.
 - Still open: m = 1 (≈340 Hz) is 5–9 dB too strong in the 5" and 6.5" rolls (also in single strokes); the radiation
   change below is the next step.
 Scripts: `strk.py`/`strk2.py` (stroke-synchronous band envelopes), `rscore.py` (roll score), `summ2.py` (grid summary),
