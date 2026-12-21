@@ -146,6 +146,8 @@ impl Module {
             KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, ss),
             // a black key whose articulation has no roll (e.g. snare rim only) is silent
             KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
+            // an instrument without rolls (the hammer) leaves C# and D# silent
+            KeyAction::Play { art: Art::Hit | Art::Muted, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art, roll: true } => {
                 self.roll = Some(Roll { key, art, note_vel: vel });
                 self.stroke(art, vel, false, ss);

@@ -136,7 +136,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     }
 }
 
-const KIND_NAMES: [&str; 11] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine"];
+const KIND_NAMES: [&str; 12] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -540,13 +540,14 @@ mod tests {
         set(&setter, &p.slots[0].muffle, true);
         let k = duplicate_slot(&p, &setter, 0).unwrap();
         let (a, b) = (&p.slots[0], &p.slots[k]);
-        assert_eq!(k, 10);
+        assert_eq!(k, 11);
         assert_eq!((b.kind.value(), b.size.value(), b.beater.value(), b.muffle.value()), (a.kind.value(), a.size.value(), 2, true));
-        assert_eq!(b.channel.value(), 11); // 1..10 are taken by slots 1..10
+        assert_eq!(b.channel.value(), 12); // 1..11 are taken by slots 1..11
+        assert!(duplicate_slot(&p, &setter, 0).is_none()); // no Off slot left
+        set(&setter, &p.slots[11].kind, KindP::Off);
         set(&setter, &p.slots[11].channel, 1);
         add_slot(&p, &setter, 11, KindP::Triangle);
         assert_eq!((p.slots[11].kind.value(), p.slots[11].channel.value()), (KindP::Triangle, 12));
-        assert!(duplicate_slot(&p, &setter, 0).is_none());
     }
 
     /// GUI_SNAPSHOT=path.png: draw the editor (3 drums, with the banner) into a PNG with a small software rasteriser,
