@@ -1353,7 +1353,7 @@ mod tests {
 
     const SR: f64 = 48000.0;
     fn stroke(vel: f64, b: usize, pos: f64, art: Art) -> Stroke {
-        Stroke { art, vel, in_roll: false, position: pos, beater: Kind::GranCassa.beaters()[b], muffle: false }
+        Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: Kind::GranCassa.beaters()[b], muffle: false }
     }
     fn run(gc: &mut GranCassa, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| gc.tick()).collect() }
     fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }

@@ -8,7 +8,7 @@ use percussion_core::snare::{Params, Snare};
 use std::io::Write;
 const SR: f64 = 48000.0;
 fn stroke(vel: f64, art: Art, in_roll: bool) -> Stroke {
-    Stroke { art, vel, in_roll, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
+    Stroke { art, vel, in_roll, roll_interval: if in_roll { 1.0 / 20.0 } else { 0.0 }, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();

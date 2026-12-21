@@ -90,6 +90,12 @@ pub struct Params {
     /// D: roll strokes at this × a single stroke's speed, at most roll_max_speed (m/s)
     pub roll_speed_scale: f64,
     pub roll_max_speed: f64,
+    /// D: the buzz (press) roll, the orchestral snare roll (docs/SNARE.md §5.5): each stroke of a roll is pressed into
+    /// the head with this force (N) for `buzz_frac` of the time to the next stroke, so the stick bounces on the head
+    /// several times and comes to rest; then it is lifted at `buzz_lift` (m/s). 0 = open rolls (rebound strokes)
+    pub buzz_force: f64,
+    pub buzz_frac: f64,
+    pub buzz_lift: f64,
     // --- the snares (docs/SNARE.md §5) ---
     /// number of strands (A: a common orchestral set has 20), grouped into `wire_groups` strings of `wire_nodes` nodes
     /// (A': the wire is continuous; the high band converges at about 36 nodes, §7). The head's low modes are sampled
@@ -189,6 +195,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
+            buzz_force: 0.0, buzz_frac: 0.8, buzz_lift: 0.3,
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -215,6 +222,9 @@ struct Mallet {
     touched: bool,
     age: u32,
     free_for: u32,
+    /// samples left in which the hand presses the stick into the head (buzz roll), and that force over the mass (m/s²)
+    press_left: u32,
+    press_acc: f64,
     /// the stick's own modes ring (bank of this slot)
     stick: bool,
 }
@@ -542,7 +552,7 @@ impl Snare {
         }).collect();
         sd.node_ktv = (0..nnodes).map(|j| sd.node_kt[j / nn]).collect();
         let c0 = Contact::from_beater(&crate::kind::Kind::Snare.beaters()[0]);
-        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, stick: false }).collect();
+        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false }).collect();
         sd.update_coeffs(false);
         // settle the wires against the head (static deflection), with extra damping, then keep that as the rest state
         let keep = sd.gamma0.clone();
@@ -653,7 +663,7 @@ impl Snare {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - 2.0 * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, stick: false };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false };
         self.sleeping = false;
         self.quiet_count = 0;
         slot
@@ -718,6 +728,11 @@ impl Model for Snare {
         c.mass *= self.p.beater_mass_scale;
         c.k_c *= self.p.stick_k_scale;
         let slot = self.launch(c, r, th, v);
+        if s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2)) {
+            let m = &mut self.mallets[slot];
+            m.press_left = (self.p.buzz_frac * s.roll_interval * self.sr).max(1.0) as u32;
+            m.press_acc = self.p.buzz_force / m.c.mass;
+        }
         if self.p.stick_gain > 0.0 && s.beater.name == "Stick" { self.set_stick(slot); }
     }
 
@@ -789,7 +804,13 @@ impl Model for Snare {
             let k0 = slot * ST_MODES;
             let (tip, gt) = if ms.stick { (2.0 * self.st_q[k0..k0 + ST_MODES].iter().sum::<f64>(), 4.0 * self.st_b[k0..k0 + ST_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
             let head = dot(&ms.w, &self.q);
-            let yfree = 2.0 * ms.y - ms.y_prev;
+            // the hand presses (buzz roll); when it stops, it lifts the stick off the head
+            let press = if ms.press_left > 0 {
+                ms.press_left -= 1;
+                if ms.press_left == 0 { ms.y_prev = ms.y + self.p.buzz_lift * dt; ms.touched = true; }
+                ms.press_acc * dt * dt
+            } else { 0.0 };
+            let yfree = 2.0 * ms.y - ms.y_prev + press;
             let dfree = yfree - tip - head;
             let mut force = 0.0;
             if dfree > 0.0 {
@@ -813,7 +834,7 @@ impl Model for Snare {
                 if ms.stick { for k in k0..k0 + ST_MODES { self.st_q[k] += 2.0 * self.st_b[k] * force; } }
                 self.last_force += force;
             } else if ms.touched { ms.free_for += 1; }
-            if ms.free_for > retire || ms.age as f64 > 0.5 * self.sr { ms.active = false; }
+            if ms.press_left == 0 && (ms.free_for > retire || ms.age as f64 > 0.5 * self.sr) { ms.active = false; }
         }
         if self.last_force > 0.0 { self.contact_samples += 1; self.max_contact_samples = self.max_contact_samples.max(self.contact_samples); }
         else { self.contact_samples = 0; }
@@ -1001,7 +1022,7 @@ mod tests {
     use crate::kind::Kind;
     const SR: f64 = 48000.0;
     fn stroke(vel: f64, art: Art, in_roll: bool) -> Stroke {
-        Stroke { art, vel, in_roll, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
+        Stroke { art, vel, in_roll, roll_interval: if in_roll { 1.0 / 20.0 } else { 0.0 }, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
     }
     fn run(sd: &mut Snare, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| sd.tick()).collect() }
     fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }
