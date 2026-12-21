@@ -35,6 +35,8 @@ fn params() -> Params {
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
     macro_rules! set { ($($f:ident),*) => { $( if let Some(v) = get(&format!("SD_{}", stringify!($f).to_uppercase())) { p.$f = v as _; } )* } }
     set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp);
+    // a trial tension or preload applies to every size
+    if get("SD_WIRE_TENSION").is_some() || get("SD_WIRE_PRELOAD").is_some() { p.wire_by_size = [(0.0, 0.0); 3]; }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     if let Some(v) = get("SD_WIRE_STRANDS") { p.wire_strands = v as usize; }

@@ -302,6 +302,13 @@ CPU（`sd_bench`、1 コアに対する割合、5 回の最小値）:
 持ち主の試聴（5"）: Candidate 1 は「前よりは近い、響き線が若干弱め、スネアドラムっぽくは聞こえる」。Candidate 2 は「2の方がいい」。
 残り: ピッコロのジャリジャリが弱い。最初の叩きつけ（5 ms 前後、+8〜+11 dB）が残っている。
 
+### 7.9 6.5" のワイヤー（2026-12-21）
+
+§7.8 の値では 6.5" だけジャリジャリが多すぎた（10〜50 ms の平均 +10.1 dB、参照 +7.0）。スネアありとなしの差で見ても（同じ時間、1〜2・2〜4・4〜8 kHz）、6.5" はほかの2台より 5〜9 dB 多かった（参照は3台ともほぼ同じ）。
+ワイヤーの締め具合は太鼓ごとに奏者が決めるので、太鼓ごとの値（`wire_by_size`、D）にした。張り 3/6/9 N × 押し付け 0.02/0.05/0.15 mm の9通りを比べ、6.5" は 3 N・0.15 mm にした（+5.6 dB、出だしの山 +11 → +8）。5" とピッコロは §7.8 のまま。
+
+ピッコロは、打った瞬間の 2〜8 kHz を基準にするとジャリジャリが弱く見えた（+2.6、参照 +8.2）。一方、スネアありとなしの差では、参照より 1〜7 dB 多かった。持ち主の試聴は「弱くはない」。そのため変えていない。
+
 ## 8. 値の一覧（`Params`）
 
 | 値 | 既定 | 分類 |
@@ -316,7 +323,7 @@ CPU（`sd_bench`、1 コアに対する割合、5 回の最小値）:
 | stick_k_scale, beater_mass_scale | 30（完全版は 1）, 0.5 | D |
 | max_speed, roll_speed_scale, roll_max_speed | 6 m/s, 0.5, 3 m/s | D |
 | wire_strands / groups / nodes / samples / zone | 20 / 4 / 6 / 6 / 3 | A / D / A' / A' / A' |
-| wire_mu, wire_tension, wire_spread | 5 g/m, 1 N, ±10 %（完全版は 1.5 g/m, 6 N, ±30 %、§7.8） | A/D, D, D |
+| wire_mu, wire_tension, wire_spread | 5 g/m, 1 N, ±10 %（完全版は 1.5 g/m, 6 N, ±30 %、6.5" だけ 3 N・押し付け 0.15 mm。§7.8・§7.9） | A/D, D, D |
 | wire_width, wire_preload, wire_gap_off | 8 cm, 0.05 mm, 6 mm | D |
 | wire_k, wire_lambda, wire_gamma | 2×10⁶ N/m, 0, 30 /s | D |
 | wire_fmax, wire_hi_gamma | 2.5 kHz, 30 /s | A', D/F |

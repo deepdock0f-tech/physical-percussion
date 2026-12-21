@@ -144,6 +144,9 @@ pub struct Params {
     pub stick_eta: f64,
     pub stick_f_max: f64,
     pub stick_sigma_exp: f64,
+    /// D: the snares of each drum are set by its player: per size (in the order of the size presets), the wires'
+    /// tension (N) and preload (m) in place of `wire_tension` / `wire_preload` (0 = use those)
+    pub wire_by_size: [(f64, f64); 3],
 }
 
 impl Params {
@@ -157,6 +160,8 @@ impl Params {
             // the owner's choice (2026-12-21, docs/SNARE.md §7.8): lighter, tighter wires with more spread (D), and the
             // stick's contact as the Gran Cassa's and Tomtom's (no ×30)
             wire_mu: 1.5e-3, wire_tension: 6.0, wire_spread: 0.6, stick_k_scale: 1.0,
+            // 6.5": the wires were too loud there (docs/SNARE.md §7.9): looser and pressed harder (D)
+            wire_by_size: [(0.0, 0.0), (3.0, 1.5e-4), (0.0, 0.0)],
             ..Params::default()
         }
     }
@@ -181,6 +186,7 @@ impl Default for Params {
             sizzle_gain: 0.06, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0,
             stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
             stick_f_max: 16000.0, stick_sigma_exp: 2.0,
+            wire_by_size: [(0.0, 0.0); 3],
         }
     }
 }
@@ -323,8 +329,13 @@ pub struct Snare {
 impl Snare {
     pub fn new(size: u8, sr: f64) -> Self { Self::with_params(size, sr, Params::default()) }
 
-    pub fn with_params(size: u8, sr: f64, p: Params) -> Self {
-        let ts: &TabSize = &tab::SIZES[(size as usize).min(tab::SIZES.len() - 1)];
+    pub fn with_params(size: u8, sr: f64, mut p: Params) -> Self {
+        let si = (size as usize).min(tab::SIZES.len() - 1);
+        let ts: &TabSize = &tab::SIZES[si];
+        if let Some(&(t, pre)) = p.wire_by_size.get(si) {
+            if t > 0.0 { p.wire_tension = t; }
+            if pre > 0.0 { p.wire_preload = pre; }
+        }
         let a = ts.radius;
         let l = ts.depth;
         let (sth, cth) = (p.listener_theta.sin(), p.listener_theta.cos());
