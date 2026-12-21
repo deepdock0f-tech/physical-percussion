@@ -107,6 +107,8 @@ pub struct Params {
     /// D: the fingers' spring on the stick while pressing (N/m): the pressing force falls as the tip goes into the head
     /// (buzz_force at the head's surface), so a light grip lets the stick bounce back quickly. 0 = a constant force
     pub buzz_grip_k: f64,
+    /// analysis only: the table modes' radiation loss at most this (1/s); infinity = as computed
+    pub gamma_rad_cap: f64,
     /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
     pub buzz_var: f64,
     /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
@@ -223,7 +225,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, gamma_rad_cap: f64::INFINITY, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -533,7 +535,7 @@ impl Snare {
             let ec: f64 = md.cc.iter().map(|x| x * x).sum();
             let keff = if eb > 1e-30 { (kb / eb).sqrt() } else { (kc / ec.max(1e-30)).sqrt() };
             if md.share_b > 0.5 { covered_b[m] += 1; } else { covered_c[m] += 1; }
-            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad, &rb, Some(&rc), kb, kc, keff, rad);
+            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad.min(p.gamma_rad_cap), &rb, Some(&rc), kb, kc, keff, rad);
         }
         // 2) higher modes of each head alone
         for m in 0..=p.m_hi {
@@ -615,6 +617,17 @@ impl Snare {
 
     pub fn n_modes(&self) -> usize { self.m.len() }
     pub fn n_contact_modes(&self) -> usize { self.nc }
+    /// Diagnostics (analysis only): the heads' modal energy below / above `f_split` (Hz), and the wires' kinetic energy (J)
+    pub fn energies(&self, f_split: f64) -> (f64, f64, f64) {
+        let (mut lo, mut hi) = (0.0, 0.0);
+        for i in 0..self.m.len() {
+            let v = (self.q[i] - self.q1[i]) / self.dt;
+            let e = 0.5 * v * v + 0.5 * self.w0[i] * self.w0[i] * self.q[i] * self.q[i];
+            if self.w0[i] < 2.0 * PI * f_split { lo += e } else { hi += e }
+        }
+        let kw: f64 = self.u.iter().zip(&self.u1).map(|(a, b)| { let v = (a - b) / self.dt; 0.5 * self.node_m * v * v }).sum();
+        (lo, hi, kw)
+    }
     pub fn n_high_modes(&self) -> usize { self.nh }
     /// (m, f Hz, T60 s) of each mode at rest
     pub fn mode_info(&self, i: usize) -> (u16, f64, f64) { (self.m[i], self.w0[i] / (2.0 * PI), 6.91 / self.gamma0[i]) }
