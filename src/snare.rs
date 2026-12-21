@@ -103,6 +103,10 @@ pub struct Params {
     /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
     /// near the tip end of the grip, so less of its mass follows the bounces
     pub buzz_mass_scale: f64,
+    /// D: a pressed stroke lands at this × a roll stroke's speed: the hand starts it close to the head
+    pub buzz_speed_scale: f64,
+    /// D: per size (5", 6.5", piccolo): (buzz_force, buzz_mass_scale) in place of the common values; 0 = the common value
+    pub buzz_by_size: [(f64, f64); 3],
     // --- the snares (docs/SNARE.md §5) ---
     /// number of strands (A: a common orchestral set has 20), grouped into `wire_groups` strings of `wire_nodes` nodes
     /// (A': the wire is continuous; the high band converges at about 36 nodes, §7). The head's low modes are sampled
@@ -202,7 +206,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.3, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 0.0, buzz_frac: 0.8, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2, buzz_mass_scale: 1.0,
+            buzz_force: 5.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.2, buzz_mass_scale: 0.3, buzz_speed_scale: 0.4, buzz_by_size: [(0.0, 0.0), (2.0, 0.15), (0.0, 0.0)],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -366,6 +370,10 @@ impl Snare {
         if let Some(&(t, pre)) = p.wire_by_size.get(si) {
             if t > 0.0 { p.wire_tension = t; }
             if pre > 0.0 { p.wire_preload = pre; }
+        }
+        if let Some(&(f, m)) = p.buzz_by_size.get(si) {
+            if f > 0.0 && p.buzz_force > 0.0 { p.buzz_force = f; }
+            if m > 0.0 { p.buzz_mass_scale = m; }
         }
         let a = ts.radius;
         let l = ts.depth;
@@ -731,9 +739,10 @@ impl Model for Snare {
         let v = vel_to_speed(s.vel);
         let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
         let v = if s.in_roll { (v * self.p.roll_speed_scale).min(self.p.roll_max_speed) } else { v };
+        let buzz = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2));
+        let v = if buzz && s.in_roll { v * self.p.buzz_speed_scale } else { v };
         let mut c = Contact::from_beater(&s.beater);
         c.mass *= self.p.beater_mass_scale;
-        let buzz = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2));
         if buzz { c.mass *= self.p.buzz_mass_scale; }
         c.k_c *= self.p.stick_k_scale;
         let slot = self.launch(c, r, th, v);
