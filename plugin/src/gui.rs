@@ -163,7 +163,9 @@ impl NiceEguiApp for Gui {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
         let Some(ctx) = self.ctx.as_ref() else { return };
         let setter = ctx.param_setter();
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50)); // follow automation
+        // No timed repaint here: egui asks for frames after mouse and key input, and nice-plug's notifier when a
+        // parameter or the state changes (automation, presets). A still window then costs nothing (owner 2026-12-22:
+        // about 2 % of CPU while the window was open).
         draw(ui, &self.params, &setter, self.banner.as_ref());
     }
 }
@@ -533,6 +535,39 @@ mod tests {
             assert!(right <= WINDOW.0 - 12.0 && bottom <= WINDOW.1, "custom {custom}: content runs to {right} x {bottom} px");
         }
     }
+    /// A still window asks for no more frames, and the frames egui asks for after a click are enough to show its result.
+    #[test]
+    fn no_repaint_while_nothing_changes() {
+        let p = PercussionParams::default();
+        let fake = Fake; let setter = ParamSetter::new(&fake);
+        let ctx = egui::Context::default();
+        style(&ctx);
+        let mut t = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            t += 0.05;
+            let input = egui::RawInput { time: Some(t), events, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(WINDOW.0, WINDOW.1))), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| { draw(ui, &p, &setter, None); });
+            (out.viewport_output[&egui::ViewportId::ROOT].repaint_delay, format!("{:?}", out.shapes))
+        };
+        // runs frames while egui wants one within a second; the last picture
+        let mut settle = |mut events: Vec<egui::Event>| {
+            for _ in 0..100 {
+                let (delay, shapes) = frame(std::mem::take(&mut events));
+                if delay > std::time::Duration::from_secs(1) { return shapes; }
+            }
+            panic!("the window never stops asking for frames");
+        };
+        let first = settle(vec![]);
+        // click another instrument in the list
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let pos = Pos2::new(100.0, WINDOW.0 * BANNER_ASPECT + 200.0);
+        settle(vec![egui::Event::PointerMoved(pos)]);
+        settle(vec![button(pos, true)]);
+        let clicked = settle(vec![button(pos, false)]);
+        assert_ne!(first, clicked, "the click selected nothing");
+        assert_eq!(clicked, settle(vec![]), "the click's result needed another frame");
+    }
+
     /// A new instrument brings its usual size, first beater and stage place.
     #[test]
     fn choosing_an_instrument() {
