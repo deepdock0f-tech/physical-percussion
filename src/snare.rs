@@ -1156,9 +1156,16 @@ impl Snare {
             self.wire_end = if on { -(self.p.wire_preload + self.p.bed_depth) } else { self.p.wire_gap_off };
             self.update_coeffs(true);
             self.wire_hist = false;
-            if !on {
+            // the head's static deflection under the wires comes and goes with them (its vibration goes on)
+            let sg = if on { 1.0 } else { -1.0 };
+            for i in 0..self.rest_q.len() { let d = sg * self.rest_q[i]; self.q[i] += d; self.q1[i] += d; }
+            if on {
+                // the strainer lays the wires back on the head at rest. Left at the throw-off's gap (6 mm) with their
+                // ends already at the head, they were shot into it: +5 to +9 dBFS on the next stroke of any key
+                if !self.rest_u.is_empty() { self.u.copy_from_slice(&self.rest_u); self.u1.copy_from_slice(&self.rest_u); }
+            } else {
                 // the throw-off lifts the wires clear of the head (they are held by the strainer, not left to fall)
-                for j in 0..self.u.len() { let d = self.wire_end - self.u[j]; self.u[j] += d; self.u1[j] += d; }
+                for j in 0..self.u.len() { self.u[j] = self.wire_end; self.u1[j] = self.wire_end; }
             }
         }
     }
@@ -1537,6 +1544,18 @@ mod tests {
         assert!(hf(&x[..4800]) > 2.0 * hf(&y[..4800]), "on {} off {}", hf(&x[..4800]), hf(&y[..4800]));
         let tail = |z: &[f64]| rms(&z[19200..28800]) / rms(&z[..4800]);
         assert!(tail(&x) < tail(&y));
+    }
+
+    /// laying the snares back on after a stroke without them (A, then any other key) makes no sound of its own
+    #[test]
+    fn snares_come_back_without_a_blow() {
+        for size in 0..2u8 { for after in [0.05, 1.0] {
+            let mut sd = Snare::new(size, SR);
+            sd.strike(stroke(0.9, Art::Extra(2), false)); run(&mut sd, after);
+            sd.strike(stroke(0.4, Art::Hit, false));
+            let pk = run(&mut sd, 0.3).iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            assert!(pk < 0.35, "size {size}, {after} s after: peak {pk}");
+        } }
     }
 
     #[test]
