@@ -2,8 +2,9 @@
 //! comparing two versions sample by sample. Not part of the plugin.
 //!
 //!     cargo run --release --bin rack_load                 the loads, % of one core in real time
+//!     cargo run --release --bin rack_load -- play         the loads of one instrument playing (best of 3 runs)
 //!     cargo run --release --bin rack_load -- dump DIR     raw f32 stereo output of test phrases into DIR
-use percussion_core::kind::ALL;
+use percussion_core::kind::{Kind, ALL};
 use percussion_core::module::SlotSettings;
 use percussion_core::rack::{default_config, Event, Msg, Rack, RackSettings, SlotConfig, MAX_SLOTS};
 use std::time::Instant;
@@ -91,13 +92,39 @@ fn loads() {
     show("all at once", &(0..ALL.len()).map(|i| on(0.0, i as u8, 24, 100.0 / 127.0)).collect::<Vec<_>>());
 }
 
+/// One instrument playing alone, 2 s from its first stroke: strokes every 0.5 s, or a roll held all the time. The best
+/// of several runs (the machine's other work only adds), at 8 m and with the close microphone (no reflections).
+fn playing() {
+    let rs = RackSettings::default();
+    println!("one instrument playing for 2 s (% of one core): {:>14} {:>14}", "8 m", "close mic");
+    let only = std::env::var("ONLY").unwrap_or_default();
+    for (kind, name, key, roll, beater) in [
+        (Kind::Snare, "stroke", 24u8, false, 0u8), (Kind::Snare, "roll", 25, true, 0), (Kind::Snare, "snares off", 33, false, 0),
+        (Kind::Snare, "rimshot", 29, false, 0), (Kind::Snare, "hoop alone", 31, false, 0), (Kind::Snare, "closed rimshot", 35, false, 0),
+        (Kind::GranCassa, "stroke", 24, false, 0), (Kind::GranCassa, "roll", 25, true, 0), (Kind::GranCassa, "rute roll", 25, true, 3), (Kind::GranCassa, "hoop, rute", 29, false, 3),
+        (Kind::Tomtom, "stroke", 24, false, 0), (Kind::Tomtom, "roll", 25, true, 0), (Kind::Tomtom, "rimshot", 29, false, 0),
+    ] {
+        let label = format!("{} {name}", kind.name());
+        if !label.contains(&only) { continue; }
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((kind, kind.default_size()));
+        let ev: Vec<_> = if roll { vec![on(0.0, 0, key, 0.7)] } else { (0..4).map(|j| on(0.5 * j as f64, 0, key, 0.7)).collect() };
+        let load = |d: f64| {
+            let mut s = settings(&cfg, d); s[0].beater = beater;
+            (0..3).map(|_| play(&mut Rack::new(&cfg, SR), &rs, &|_| s, &ev, 2.0).1.iter().sum::<f64>() / 2.0).fold(f64::MAX, f64::min) * 100.0
+        };
+        println!("  {label:44} {:14.2} {:14.2}", load(8.0), load(0.0));
+    }
+}
+
 fn dump(dir: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let rs = RackSettings::default();
     let save = |name: String, x: Vec<f32>| {
         std::fs::write(format!("{dir}/{name}.f32"), x.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     };
-    std::thread::scope(|sc| for (i, kind) in ALL.iter().enumerate() { let (rs, save) = (&rs, &save); sc.spawn(move || {
+    // ONLY=name: that instrument alone
+    let only = std::env::var("ONLY").unwrap_or_default();
+    std::thread::scope(|sc| for (i, kind) in ALL.iter().enumerate().filter(|(_, k)| k.name().contains(&only)) { let (rs, save) = (&rs, &save); sc.spawn(move || {
         flush_denormals();
         let ch = i as u8;
         // strokes on every white key, a fast run, both rolls with CC11 moving, a damp, silence, and strokes after it
@@ -122,6 +149,7 @@ fn dump(dir: &str) {
             }
         }
     }); });
+    if !only.is_empty() { return; }
     // the default rack, everything together, and the distance moving while the slots sound and while they are silent
     let cfg = default_config();
     let ev: Vec<_> = (0..200).map(|j| on(0.11 * j as f64 + if j >= 100 { 35.0 } else { 0.0 }, (j * 7 % 11) as u8, 24 + (j * 5 % 12) as u8, 0.2 + 0.0035 * j as f32))
@@ -138,5 +166,5 @@ fn dump(dir: &str) {
 fn main() {
     flush_denormals();
     let a: Vec<String> = std::env::args().collect();
-    match a.get(1).map(String::as_str) { Some("dump") => dump(&a[2]), _ => loads() }
+    match a.get(1).map(String::as_str) { Some("dump") => dump(&a[2]), Some("play") => playing(), _ => loads() }
 }
