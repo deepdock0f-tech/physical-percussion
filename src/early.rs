@@ -8,7 +8,7 @@
 //! the reflection coefficients of the surfaces they bounced off. Each bounce passes the sound through a one-pole
 //! low-pass at `SCATTER_HZ` (above it a surface scatters rather than mirrors; the scattered part belongs to the
 //! reverb). The reflections are picked up by a spaced omni pair (left / right channel). Built (allocates) in `new`;
-//! `update` and `tick` never allocate.
+//! `update` and `block` never allocate.
 
 /// Stage, as physical-timpani's `ensemble::room` (class D estimates there).
 pub mod room {
@@ -101,6 +101,9 @@ pub struct Early {
     scatter: Vec<bool>,
 }
 
+/// Samples worked on at a time.
+pub const BLOCK: usize = 32;
+
 /// Pulses per image and microphone for the scattered part, and how far behind the mirror path they spread
 /// (a share of the image's extra path; D: Lambert scattering off a surface reaches the listener over paths from the
 /// whole lit area, longer than the mirror path by up to a comparable amount)
@@ -136,7 +139,7 @@ impl Early {
             let m = room::images(pan * room::PAN_TO_X, dist, (side as f64 - 0.5) * room::MIC_SPACING, &mut im);
             for &(dt, g, order) in im[..m].iter() {
                 let d = (dt * self.sr).round() as usize;
-                if d == 0 || d > self.mask { continue; }
+                if d == 0 || d > self.mask - BLOCK { continue; }
                 let d = d + (order as usize - 1) * (self.mask + 1);
                 self.taps[k][c] = if side == 0 { (d, g as f32, 0.0) } else { (d, 0.0, g as f32) };
                 if side == 0 { e += g * g; }
@@ -150,7 +153,7 @@ impl Early {
                     for _ in 0..SCATTER_PULSES {
                         h ^= h << 13; h ^= h >> 7; h ^= h << 17;
                         let u = (h >> 11) as f64 / (1u64 << 53) as f64;
-                        let dd = ((d0 * (1.0 + SCATTER_SPREAD * u)) as usize).min(self.mask);
+                        let dd = ((d0 * (1.0 + SCATTER_SPREAD * u)) as usize).min(self.mask - BLOCK);
                         let sg = if h & 1 == 0 { a } else { -a };
                         if self.staps[k].len() < self.staps[k].capacity() {
                             self.staps[k].push(if side == 0 { (dd, sg, 0.0) } else { (dd, 0.0, sg) });
@@ -170,35 +173,35 @@ impl Early {
         for z in self.lp.iter_mut() { *z = [0.0; 3]; }
     }
 
-    /// Push one slot's mono sample and return its reflections (left, right). Call `advance` once per sample after all slots.
-    #[inline]
-    pub fn tick(&mut self, k: usize, x: f64) -> (f64, f64) {
+    /// Feed one slot's sound `x` (at most `BLOCK` samples from the present one on) and write its reflections over the same
+    /// samples into `l` and `r`. Call `skip(n)` once per `n` samples after all slots.
+    pub fn block(&mut self, k: usize, x: &[f64], l: &mut [f32; BLOCK], r: &mut [f32; BLOCK]) {
         let len = self.mask + 1;
-        let p = self.pos;
-        let (buf, lp, a) = (&mut self.buf[k], &mut self.lp[k], self.a);
-        let m = x as f32;
-        lp[0] += a * (m - lp[0]); lp[1] += a * (lp[0] - lp[1]); lp[2] += a * (lp[1] - lp[2]);
-        buf[p] = lp[0]; buf[len + p] = lp[1]; buf[2 * len + p] = lp[2];
-        let (mut l, mut r) = (0.0f32, 0.0f32);
-        for &(d, tl, tr) in self.taps[k][..self.n[k]].iter() {
-            let (o, dd) = (d / len, d % len);
-            let v = buf[o * len + ((p + len - dd) & self.mask)];
-            l += tl * v; r += tr * v;
+        let (p, n, a, scatter) = (self.pos, x.len().min(BLOCK), self.a, self.scatter[k]);
+        let (buf, lp, sb) = (&mut self.buf[k], &mut self.lp[k], &mut self.sbuf[k]);
+        for (i, &v) in x[..n].iter().enumerate() {
+            let m = v as f32;
+            let at = (p + i) & self.mask;
+            lp[0] += a * (m - lp[0]); lp[1] += a * (lp[0] - lp[1]); lp[2] += a * (lp[1] - lp[2]);
+            buf[at] = lp[0]; buf[len + at] = lp[1]; buf[2 * len + at] = lp[2];
+            if scatter { sb[at] = m - lp[0]; }
         }
-        if self.scatter[k] {
-            let sb = &mut self.sbuf[k];
-            sb[p] = m - lp[0];
-            for &(dd, tl, tr) in self.staps[k].iter() {
-                let v = sb[(p + len - dd) & self.mask];
-                l += tl * v; r += tr * v;
-            }
-        }
-        (l as f64, r as f64)
+        *l = [0.0; BLOCK]; *r = [0.0; BLOCK];
+        // one path at a time over the whole block (its delay is short of the line's length by at least a block, so
+        // what is read has not been written over)
+        let mut add = |line: &[f32], d: usize, tl: f32, tr: f32| {
+            let (out, g) = if tl != 0.0 { (&mut *l, tl) } else { (&mut *r, tr) };
+            let from = (p + len - d) & (len - 1);
+            if from + BLOCK <= len {
+                let src: &[f32; BLOCK] = line[from..from + BLOCK].try_into().unwrap();
+                for i in 0..BLOCK { out[i] += g * src[i]; }
+            } else { for i in 0..n { out[i] += g * line[(from + i) & (len - 1)]; } }
+        };
+        for &(d, tl, tr) in self.taps[k][..self.n[k]].iter() { add(&buf[d / len * len..(d / len + 1) * len], d % len, tl, tr); }
+        if scatter { for &(d, tl, tr) in self.staps[k].iter() { add(sb, d, tl, tr); } }
     }
 
-    #[inline]
-    pub fn advance(&mut self) { self.pos = (self.pos + 1) & self.mask; }
-    /// `advance` for `n` samples in which no slot was ticked.
+    /// Move on by `n` samples (after every slot's `block`, or when no slot sounds).
     pub fn skip(&mut self, n: usize) { self.pos = (self.pos + n) & self.mask; }
 
     /// Empty one slot's delay lines (they were not fed for a while: close microphone). No allocation.
@@ -224,12 +227,32 @@ mod tests {
         assert!(near > 0.2 && far > near, "{near} {far}");
         // an impulse: nothing comes back before 1 ms, something does within 30 ms
         e.reset();
-        let (l0, r0) = e.tick(0, 1.0);
-        assert_eq!((l0, r0), (0.0, 0.0));
-        e.advance();
+        let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+        let mut x = [0.0; BLOCK]; x[0] = 1.0;
+        e.block(0, &x, &mut l, &mut r); e.skip(BLOCK);
+        assert!(l.iter().chain(&r).all(|&v| v == 0.0));
         let mut got = 0.0;
-        for _ in 0..(0.03 * 48000.0) as usize { let (l, r) = e.tick(0, 0.0); got += l.abs() + r.abs(); e.advance(); }
+        for _ in 0..(0.03 * 48000.0) as usize / BLOCK { e.block(0, &[0.0; BLOCK], &mut l, &mut r); got += l.iter().chain(&r).map(|v| v.abs()).sum::<f32>(); e.skip(BLOCK); }
         assert!(got > 0.0);
+    }
+
+    /// blocks of any length give the same samples
+    #[test]
+    fn block_length_does_not_matter() {
+        let x: Vec<f64> = (0..40000u64).map(|i| (i.wrapping_mul(0x9E3779B97F4A7C15) >> 40) as f64 / 1e7 - 0.8).collect();
+        let run = |lens: &[usize]| {
+            let mut e = Early::new(1, 48000.0);
+            e.set_scatter(0, true); e.update(0, 8.0, -0.4);
+            let (mut l, mut r, mut out, mut i, mut k) = ([0.0; BLOCK], [0.0; BLOCK], vec![], 0, 0);
+            while i < x.len() {
+                let n = lens[k % lens.len()].min(x.len() - i);
+                e.block(0, &x[i..i + n], &mut l, &mut r); e.skip(n);
+                out.extend(l[..n].iter().zip(&r[..n]).map(|(a, b)| (*a, *b)));
+                i += n; k += 1;
+            }
+            out
+        };
+        assert_eq!(run(&[1]), run(&[BLOCK, 7, 1, 19]));
     }
 
     #[test]

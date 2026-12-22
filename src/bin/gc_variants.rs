@@ -65,10 +65,11 @@ fn with_early(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let a = (early::direct_pan(pan, dist) + 1.0) * std::f64::consts::FRAC_PI_4;
     let (gl, gr) = (a.cos() * std::f64::consts::SQRT_2 * norm, a.sin() * std::f64::consts::SQRT_2 * norm);
     let (mut l, mut rr) = (Vec::with_capacity(x.len()), Vec::with_capacity(x.len()));
-    for &v in x {
-        let (el, er) = e.tick(0, v);
-        e.advance();
-        l.push(gl * v + norm * el); rr.push(gr * v + norm * er);
+    let (mut el, mut er) = ([0.0; early::BLOCK], [0.0; early::BLOCK]);
+    for b in x.chunks(early::BLOCK) {
+        e.block(0, b, &mut el, &mut er);
+        e.skip(b.len());
+        for (i, &v) in b.iter().enumerate() { l.push(gl * v + norm * el[i] as f64); rr.push(gr * v + norm * er[i] as f64); }
     }
     (l, rr)
 }
