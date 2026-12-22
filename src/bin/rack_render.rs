@@ -4,7 +4,7 @@
 //! `cargo run --release --bin rack_render -- in.mid out.wav`
 //! Environment: RR_SIZE (snare size 0 = 5", 1 = 6.5", 2 = piccolo), RR_RATE (roll speed /s, default: the instrument's),
 //! RR_DIST (distance m, default 8; below 0.2 = close mic), RR_BLOCK (block size, default 512), RR_HUMANIZE (0.3),
-//! RR_TEMPO (bpm when the file has no tempo, default 120), RR_SR (sample rate, default 48000)
+//! RR_TEMPO (bpm when the file has no tempo, default 120), RR_SR (sample rate, default 48000), RR_NO_SCATTER (the snare's reflections without the scattered part)
 use percussion_core::kind::Kind;
 use percussion_core::module::SlotSettings;
 use percussion_core::rack::{default_config, Event, Msg, Rack, RackSettings, MAX_SLOTS};
@@ -62,7 +62,7 @@ fn main() {
     let mut cfg = default_config();
     for c in cfg.iter_mut() { if let Some((Kind::Snare, s)) = c { *s = env("RR_SIZE", *s); } }
     let mut rack = Rack::new(&cfg, sr);
-    let rs = RackSettings { humanize: env("RR_HUMANIZE", 0.3), ..Default::default() };
+    let rs = RackSettings { humanize: env("RR_HUMANIZE", 0.3), snare_scatter: std::env::var("RR_NO_SCATTER").is_err(), ..Default::default() };
     let mut ss = [SlotSettings::default(); MAX_SLOTS];
     for (i, s) in ss.iter_mut().enumerate() {
         s.channel = i as u8;

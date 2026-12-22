@@ -43,9 +43,12 @@ pub struct RackSettings {
     /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
     /// and the loudness stays (as physical-timpani's "lowers level" switch)
     pub distance_level: bool,
+    /// The Snare Drum's reflections also carry the part the surfaces scatter (src/early.rs; owner 2026-12-22: a little
+    /// more distance). Other instruments keep the mirror part only.
+    pub snare_scatter: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
 }
 
 pub struct Rack {
@@ -141,6 +144,8 @@ impl Rack {
             let close = raw < early::CLOSE_D;
             let dist = raw.max(early::REF_DIST);
             let pan = s.pan.clamp(-1.0, 1.0);
+            let is_snare = self.slots[j].as_ref().map_or(false, |m| m.kind == crate::kind::Kind::Snare);
+            self.early.set_scatter(j, rs.snare_scatter && is_snare);
             self.early.update(j, raw.max(early::CLOSE_D), pan);
             let r = if close { 0.0 } else { 1.0 };
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on

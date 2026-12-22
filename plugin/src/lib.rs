@@ -337,6 +337,7 @@ impl Plugin for PhysPercussion {
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
             distance_level: p.distance_level.value(),
+            snare_scatter: true,
         };
         let ss: [SlotSettings; MAX_SLOTS] = std::array::from_fn(|k| p.slots[k].settings());
 
