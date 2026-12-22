@@ -150,6 +150,8 @@ pub struct Params {
     pub zone_drive: f64,
     pub bed_half: f64,
     pub bed_taper: f64,
+    /// analysis only: the stick meets a rigid, unmoving surface at the head's rest position (the head is not driven)
+    pub rigid_head: bool,
     /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
     pub buzz_var: f64,
     /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
@@ -273,7 +275,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -305,6 +307,8 @@ struct Mallet {
     press_acc: f64,
     /// the stick's own modes ring (bank of this slot)
     stick: bool,
+    /// the contact force in the last tick (N), for analysis
+    f_now: f64,
 }
 
 /// Radiation loss (1/s, amplitude) of a mode of unit modal mass radiating from one side of a baffled head (Rayleigh
@@ -669,7 +673,7 @@ impl Snare {
         }).collect();
         sd.node_ktv = (0..nnodes).map(|j| sd.node_kt[j / nn]).collect();
         let c0 = Contact::from_beater(&crate::kind::Kind::Snare.beaters()[0]);
-        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false }).collect();
+        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false, f_now: 0.0 }).collect();
         sd.update_coeffs(false);
         // wire_cons: start the wires lying on the head's rest shape (no penetration), so the settling does not begin
         // with a hammer blow of every node at once
@@ -760,6 +764,8 @@ impl Snare {
         (lo, hi, kw)
     }
     pub fn n_high_modes(&self) -> usize { self.nh }
+    /// analysis: per mallet slot (active, tip velocity into the head m/s, contact force N)
+    pub fn mallet_trace(&self) -> Vec<(bool, f64, f64)> { self.mallets.iter().map(|m| (m.active, (m.y - m.y_prev) / self.dt, m.f_now)).collect() }
     /// Diagnostics: the snare head's largest displacement at the wires' sampling points (m, low modes, rest shape included)
     pub fn carry_disp_max(&self) -> f64 { self.wc.iter().fold(0.0f64, |m, v| m.max(v.abs())) }
     /// Diagnostics: the active sticks' kinetic energy (J) and whether any is touching the head
@@ -891,7 +897,7 @@ impl Snare {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - 2.0 * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false, f_now: 0.0 };
         self.sleeping = false;
         self.quiet_count = 0;
         slot
@@ -1229,7 +1235,8 @@ impl Model for Snare {
             ms.age += 1;
             let k0 = slot * ST_MODES;
             let (tip, gt) = if ms.stick { (2.0 * self.st_q[k0..k0 + ST_MODES].iter().sum::<f64>(), 4.0 * self.st_b[k0..k0 + ST_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
-            let head = dot(&ms.w, &self.q);
+            let head = if self.p.rigid_head { 0.0 } else { dot(&ms.w, &self.q) };
+            let (g_w, gt) = if self.p.rigid_head { (0.0, 0.0) } else { (ms.g_w, gt) };
             // the hand presses (buzz roll); when it stops, it lifts the stick off the head
             let press = if ms.press_left > 0 {
                 ms.press_left -= 1;
@@ -1240,7 +1247,7 @@ impl Model for Snare {
             let dfree = yfree - tip - head;
             let mut force = 0.0;
             if dfree > 0.0 {
-                let c = dt * dt / ms.c.mass + ms.g_w + gt;
+                let c = dt * dt / ms.c.mass + g_w + gt;
                 let (t, dprev) = (ms.c, ms.delta_prev);
                 let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
                     let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
@@ -1249,14 +1256,15 @@ impl Model for Snare {
                 for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
                 force = 0.5 * (lo + hi);
             }
-            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w + gt } else { 0.0 }) * force;
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { g_w + gt } else { 0.0 }) * force;
+            ms.f_now = force;
             ms.y_prev = ms.y;
             ms.y = yfree - dt * dt * force / ms.c.mass;
             ms.delta_prev = delta;
             if force > 0.0 {
                 ms.touched = true;
                 ms.free_for = 0;
-                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
+                if !self.p.rigid_head { for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; } }
                 if ms.stick { for k in k0..k0 + ST_MODES { self.st_q[k] += 2.0 * self.st_b[k] * force; } }
                 self.last_force += force;
             } else if ms.touched { ms.free_for += 1; }

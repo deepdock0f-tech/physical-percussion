@@ -35,6 +35,7 @@ fn params() -> Params {
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
     macro_rules! set { ($($f:ident),*) => { $( if let Some(v) = get(&format!("SD_{}", stringify!($f).to_uppercase())) { p.$f = v as _; } )* } }
     set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_grip_k, contact_lambda, gamma_rad_cap, bed_depth, zone_drive, bed_half, bed_taper, buzz_var, roll_speed_scale, buzz_mass_scale, buzz_speed_scale, buzz_first_scale);
+    if std::env::var("SD_RIGID_HEAD").is_ok() { p.rigid_head = true; }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     // a trial tension or preload applies to every size
@@ -49,6 +50,7 @@ fn params() -> Params {
     if let Some(v) = get("SD_FREE_FMAX") { p.free_fmax = v; }
     // SD_FREE_BY_SIZE=a,b,c (1/0 for 5", 6.5", piccolo)
     if let Ok(v) = std::env::var("SD_FREE_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.free_by_size[i] = x.trim() == "1"; } }
+    if std::env::var("SD_RIGID_HEAD").is_ok() { p.rigid_head = true; }
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     if let Some(v) = get("SD_WIRE_STRANDS") { p.wire_strands = v as usize; }
@@ -78,7 +80,7 @@ fn main() {
         let roll_only = std::env::var("SD_ROLL_ONLY").is_ok();
         for (tag, art) in [("off", Art::Extra(2)), ("on", Art::Hit)] {
             // SD_ROLL_ONLY: only the roll with the snares on (for fitting the roll)
-            if roll_only && tag == "off" { continue; }
+            if roll_only && tag == (if std::env::var("SD_ROLL_OFF").is_ok() { "on" } else { "off" }) { continue; }
             let mut sd = Snare::with_params(s as u8, sr(), params());
             // SD_PRESS=seconds: the stroke is a buzz-roll stroke whose next stroke is this far away (the hand presses for
             // buzz_frac of it): the head with the stick held on it
@@ -129,6 +131,7 @@ fn main() {
                 let mut next = 0usize;
                 let mut y = Vec::with_capacity((3.0 * sr()) as usize);
                 let mut lf: Vec<f64> = Vec::new();
+                let mut vt: Vec<(bool, f64, f64, f64, f64)> = Vec::new();
                 for i in 0..(3.0 * sr()) as usize {
                     if i < (2.0 * sr()) as usize && i == next {
                         let to_next = sr() / rate * (1.0 + 0.06 * rnd());
@@ -138,6 +141,19 @@ fn main() {
                     }
                     y.push(sd.tick());
                     if std::env::var("SD_TRACE_ROLL").is_ok() && tag == "on" && i < (0.25 * sr()) as usize { lf.push(sd.last_force); }
+                    if std::env::var("SD_TRACE_V").is_ok() && i < (0.3 * sr()) as usize {
+                        let tr = sd.mallet_trace();
+                        if vt.len() < tr.len() { vt.resize(tr.len(), (false, 0.0, 0.0, 0.0, 0.0)); }
+                        for (k, &(act, v, f)) in tr.iter().enumerate() {
+                            let st = &mut vt[k];
+                            if act && f > 0.0 && !st.0 { st.0 = true; st.1 = st.4; st.2 = i as f64; }
+                            if st.0 && (f <= 0.0 || !act) { st.0 = false;
+                                let t = st.2 / sr() * 1e3;
+                                println!("    slot {k} hit {t:6.1} ms  v_in {:5.3}  v_out {:6.3}  e {:4.2}  since last {:5.1} ms", st.1, v, -v / st.1, t - st.3);
+                                st.3 = t; }
+                            st.4 = v;
+                        }
+                    }
                 }
                 if !lf.is_empty() {
                     let (mut on, mut pk, mut t0) = (false, 0.0f64, 0usize);
