@@ -463,6 +463,8 @@ pub struct Snare {
     // the stick's bending modes (MAX_MALLETS × ST_MODES): recursion, force input, radiation weight, state; output high-pass
     st_a1: Vec<f64>, st_a2: Vec<f64>, st_b: Vec<f64>, st_c: Vec<f64>, st_q: Vec<f64>, st_q1: Vec<f64>, st_q2: Vec<f64>,
     st_on: bool,
+    /// the palm on the head in a closed rimshot (share of the hands of D and E)
+    palm: f64,
     /// the stick on the hoop (§10); `edge_f`: the force on each mode per metre its heads' edge moves outwards (m = 0, 1)
     rim: Option<Rim>,
     edge_f: Vec<f64>,
@@ -509,7 +511,7 @@ impl Snare {
             wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
-            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, rim: None, edge_f: vec![], st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, palm: 0.0, rim: None, edge_f: vec![], st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
         let jb_max = jmax(ts.t_batter, ts.sigma_b, p.batter_fmax);
@@ -822,8 +824,9 @@ impl Snare {
     pub fn radius(&self) -> f64 { self.radius }
 
     fn update_coeffs(&mut self, keep_state: bool) {
-        let mute = if self.mute { 1.0 } else { 0.0 };
-        let damp = if self.damped { 1.0 } else { 0.0 };
+        // the palm of a closed rimshot is a share of the two hands
+        let mute = if self.mute { 1.0 } else { self.palm };
+        let damp = if self.damped { 1.0 } else { self.palm };
         let dt = self.dt;
         for i in 0..self.m.len() {
             let old = if keep_state && self.a2[i] > 0.0 {
@@ -1219,15 +1222,15 @@ impl Snare {
 
 impl Model for Snare {
     fn strike(&mut self, s: Stroke) {
-        let on_hoop = self.rim.is_some() && matches!(s.art, Art::Extra(0) | Art::Extra(1) | Art::Extra(3));
-        // the palm of a cross stick lies on the head
-        let mute = s.art == Art::Muted || (on_hoop && s.art == Art::Extra(3) && self.p.rim.palm_mutes);
-        let palm = on_hoop && s.art == Art::Extra(3) && self.p.rim.palm_mutes;
-        if mute != self.mute || self.damped != palm {
-            self.mute = mute; self.damped = palm; self.update_coeffs(true);
+        let on_hoop = self.rim.is_some() && matches!(s.art, Art::Extra(0) | Art::Extra(1) | Art::Extra(3) | Art::Extra(4));
+        let mute = s.art == Art::Muted;
+        // the palm of a closed rimshot lies on the head
+        let palm = if on_hoop && s.art == Art::Extra(3) { self.p.rim.palm } else { 0.0 };
+        if mute != self.mute || self.damped || palm != self.palm {
+            self.mute = mute; self.damped = false; self.palm = palm; self.update_coeffs(true);
         }
         // A (Extra 2): snares off; every other key plays with the snares on
-        self.set_snares(s.art != Art::Extra(2));
+        self.set_snares(s.art != Art::Extra(2) && (self.p.rim.wires || !on_hoop));
         self.hand = !self.hand;
         let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
         let buzz_roll = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && self.p.roll_r > 0.0;
@@ -1622,7 +1625,7 @@ mod tests {
         for size in 0..2u8 {
             let mut sd = Snare::new(size, SR);
             let mut low = vec![];
-            for art in [Art::Extra(0), Art::Extra(1), Art::Extra(3)] {
+            for art in [Art::Extra(0), Art::Extra(1), Art::Extra(3), Art::Extra(4)] {
                 let mut last = 0.0;
                 for v in [0.3, 0.6, 1.0] {
                     sd.silence();
@@ -1635,11 +1638,12 @@ mod tests {
                     if v == 0.6 { low.push((band(&x, 150.0, 600.0), band(&x, 900.0, 1200.0), band(&x, 2500.0, 6000.0))); }
                 }
             }
-            assert!(low[0].0 > low[0].2, "rimshot: the head sounds");
+            assert!(low[0].0 > 10.0 * low[1].0, "rimshot: the head sounds, unlike with the hoop alone");
             assert!(low[1].2 > 10.0 * low[1].0, "hoop alone: no head");
-            assert!(low[2].1 > 2.0 * low[2].0, "cross stick: the stick's second mode over the head");
+            assert!(low[2].1 / low[2].0 > 2.0 * low[0].1 / low[0].0, "closed rimshot: the stick's second mode over the head, more than in an open one");
+            assert!(low[3].0 > low[1].0, "two sticks: the head sounds more than with the hoop alone");
             // every kind of stroke right after another, and a stop
-            for (i, art) in [Art::Extra(3), Art::Hit, Art::Extra(0), Art::Extra(2), Art::Extra(1), Art::Extra(0), Art::Extra(3), Art::Muted, Art::Extra(1)].into_iter().cycle().take(40).enumerate() {
+            for (i, art) in [Art::Extra(3), Art::Hit, Art::Extra(0), Art::Extra(2), Art::Extra(1), Art::Extra(4), Art::Extra(3), Art::Muted, Art::Extra(4), Art::Extra(1)].into_iter().cycle().take(40).enumerate() {
                 sd.strike(stroke(1.0, art, false));
                 assert!(run(&mut sd, 0.004 + 0.003 * (i % 7) as f64).iter().all(|v| v.abs() < 2.0), "stroke {i} {art:?}");
             }
