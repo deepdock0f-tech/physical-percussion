@@ -11,12 +11,15 @@
 //! - stick on stick (`Art::Extra(4)`; also "stick shot"): one stick rests with its tip on the head and its shaft on
 //!   the hoop, the other strikes it. No hand on the head.
 //!
-//! The hoop belongs to the drum's body: both die-cast hoops, the tension rods, the lugs and the maple shell vibrate as one
-//! structure (its modes: src/snare_rim_table.rs, from analysis/sd_rim.py). Struck on the hoop, the wall of the shell is
-//! the main radiator. The shell's motion as a whole takes the edges of both heads along. Everything here works on the audio thread: no allocation, no lock.
+//! The hoop belongs to the drum's body: both hoops, the tension rods, the lugs and the maple shell vibrate as one structure
+//! (its modes: src/snare_rim_table.rs, from analysis/sd_rim.py). The hoop alone is struck with the bead of the stick on
+//! hoops of pressed steel, the other strokes with the shaft on die-cast ones (docs/SNARE.md §10.3). The shell's motion as a
+//! whole takes the edges of both heads along.
+//!
+//! Everything here works on the audio thread: no allocation, no lock.
 
 use crate::keymap::Art;
-use crate::snare_rim_table::BodyMode;
+use crate::snare_rim_table::{BodyMode, STICK, STICK_MODES};
 use std::f64::consts::PI;
 
 const RHO_AIR: f64 = 1.2;
@@ -24,6 +27,8 @@ const C_AIR: f64 = 343.0;
 pub const RODS: usize = 4;
 /// bending modes of the stick
 pub const NB_ROD: usize = 10;
+/// the contact of the bead (m from the tip), as in analysis/sd_rim.py
+const X_BEAD: f64 = 0.007;
 /// the stick's modes: two rigid-body motions, then the bending modes
 const NM: usize = NB_ROD + 2;
 /// Classes as in docs/SNARE.md §10.5 (A physical, B computed, D provisional, F fitted to recordings)
@@ -42,8 +47,8 @@ pub struct RimParams {
     pub k_hoop: f64, pub lambda_hoop: f64,
     /// where the hand holds the stick (m from the tip): rimshot and hoop alone
     pub x_hand: f64,
-    /// hoop alone: the contact on the stick (m from the tip); its speed × the plain stroke's
-    pub x_rim: f64, pub v_rim: f64,
+    /// hoop alone: the speed of the bead × the plain stroke's
+    pub v_rim: f64,
     /// rimshot: the tip's r/a at the usual position; the head comes first by this much (m, scatter ± the same); speed ×
     pub r_shot: f64, pub shot_gap: f64, pub v_shot: f64,
     /// closed rimshot: the tip's r/a (beyond the centre), the contact and the palm (m from the tip), how
@@ -57,6 +62,11 @@ pub struct RimParams {
     pub k_wood: f64,
     /// F: as `k_hoop` for the closed rimshot, whose thick butt half lies across the hoop
     pub k_cross: f64,
+    /// A/D: as `k_hoop` for the bead of the stick on the edge of a pressed hoop
+    pub k_bead: f64,
+    /// the head heard with these strokes (all but the closed rimshot): B: its modes' radiation loss from the drum in free
+    /// air (as `Params::free_loss`); D: the direction it is heard from, from the head's axis (rad). docs/SNARE.md §10.4
+    pub free_loss: bool, pub theta: f64,
     /// the drum's body (modes from analysis/sd_rim.py): F: the loss factor of its metal (hoops, rods and their joints);
     /// A/D: of the maple shell. A mode has both in the shares of its stiffness
     pub h_eta: f64, pub s_eta: f64,
@@ -75,10 +85,10 @@ impl Default for RimParams {
             eta: 0.012, hand_c: 20.0, hand_c_cross: 30.0,
             k_hoop: 3.0e8, lambda_hoop: 0.12,
             x_hand: 0.26,
-            x_rim: 0.1, v_rim: 0.8,
-            r_shot: 0.45, shot_gap: 3.0e-4, v_shot: 1.8,
+            v_rim: 1.2,
+            r_shot: 0.55, shot_gap: 1.0e-3, v_shot: 1.8,
             r_cross: 0.45, x_cross: 0.31, x_palm: 0.05, t_palm: 0.12, v_cross: 1.0, palm: 0.05,
-            r_two: 0.1, x_hit: 0.14, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8, k_cross: 1.0e8,
+            r_two: 0.2, x_hit: 0.12, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8, k_cross: 1.0e8, k_bead: 1.0e8, free_loss: true, theta: 50f64.to_radians(),
             h_eta: 0.002, s_eta: 0.016,
             push: -1.0,
             g_stick: 1.0, g_hoop: 1.0, g_shell: 1.0,
@@ -99,9 +109,12 @@ struct Rod {
     hand_c: f64, hand_v: f64,
     age: u32, free_for: u32, hold: u32, struck: bool,
     acc: f64,
+    /// the body it strikes: 0 with die-cast hoops, 1 with pressed hoops
+    body: usize,
     /// the second stick, which strikes this one at `p_hit`
     two: bool,
     s: [f64; NM], s1: [f64; NM], s2: [f64; NM], sa1: [f64; NM], sa2: [f64; NM], sb: [f64; NM],
+    rad: [f64; NM],
     p_hit: [f64; NM], p_s: [f64; NM], d_hit: f64, s_touch: bool,
 }
 
@@ -110,15 +123,18 @@ pub struct Rim {
     sr: f64, dt: f64,
     rods: Vec<Rod>,
     any: bool,
-    // hoop
-    body: Bank, at: Vec<f64>, axial: Vec<f64>, tilt: Vec<f64>,
-    h_on: bool,
+    /// the drum with die-cast hoops, and with pressed ones (the hoop alone)
+    bodies: [Body; 2],
     r_hoop: f64,
     /// per mode of the drum: the force on it per metre the shell's edge goes down (m = 0 and the cos part of m = 1)
     edge: Vec<f64>, edge_idx: Vec<(u32, u8)>,
     // radiation of the stick's bending modes and its rigid motion
     s_rad: [f64; NM], lp: f64, lp_k: f64,
 }
+
+/// the drum's body: its modes, their motion at the struck point and of the shell as a whole; this sample's displacement
+/// and compliance at the struck point, and the force there
+struct Body { bank: Bank, at: Vec<f64>, axial: Vec<f64>, tilt: Vec<f64>, on: bool, u: f64, c: f64, force: f64 }
 
 /// modes of a structure (mass-normalised): recursion, force input, radiation, state
 struct Bank { a1: Vec<f64>, a2: Vec<f64>, b: Vec<f64>, rad: Vec<f64>, q: Vec<f64>, q1: Vec<f64>, q2: Vec<f64> }
@@ -194,12 +210,17 @@ fn pole(w: f64, g: f64, dt: f64) -> (f64, f64, f64) {
 
 impl Rim {
     /// `edge`: per mode (index, order m, force per metre of edge displacement outwards); `n` = number of the drum's modes
-    pub fn new(p: RimParams, tab: &[BodyMode], radius: f64, sr: f64, n: usize, edge: Vec<(u32, u8, f64)>) -> Self {
+    pub fn new(p: RimParams, tabs: [&[BodyMode]; 2], radius: f64, sr: f64, n: usize, edge: Vec<(u32, u8, f64)>) -> Self {
         let dt = 1.0 / sr;
         let r = radius + 0.009;
-        let rod = Rod { on: false, touch: false, head: false, hoop: false, cross: false, w: vec![0.0; n], g_w: 0.0, q: [0.0; NM], q1: [0.0; NM], q2: [0.0; NM], a1: [0.0; NM], a2: [0.0; NM], b: [0.0; NM], p_head: [0.0; NM], p_hoop: [0.0; NM], p_hand: [0.0; NM], gap_hoop: 0.0, d_head: 0.0, d_hoop: 0.0, k: 0.0, alpha: 1.5, lambda: 0.0, k_hoop: 0.0, hand_c: 0.0, hand_v: 0.0, age: 0, free_for: 0, hold: 0, struck: false, acc: 0.0, two: false, s: [0.0; NM], s1: [0.0; NM], s2: [0.0; NM], sa1: [0.0; NM], sa2: [0.0; NM], sb: [0.0; NM], p_hit: [0.0; NM], p_s: [0.0; NM], d_hit: 0.0, s_touch: false };
-        let mut s = Rim { p, sr, dt, rods: vec![rod; RODS], any: false, body: Bank::new(tab.iter().map(|m| (m.f, if m.f < 60.0 { 1.0 } else { m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta }, (m.shell * p.g_shell).hypot(m.hoops * p.g_hoop))), dt),
-            at: tab.iter().map(|m| m.at).collect(), axial: tab.iter().map(|m| m.axial).collect(), tilt: tab.iter().map(|m| m.tilt).collect(), h_on: false,
+        let rod = Rod { on: false, touch: false, head: false, hoop: false, cross: false, w: vec![0.0; n], g_w: 0.0, q: [0.0; NM], q1: [0.0; NM], q2: [0.0; NM], a1: [0.0; NM], a2: [0.0; NM], b: [0.0; NM], p_head: [0.0; NM], p_hoop: [0.0; NM], p_hand: [0.0; NM], gap_hoop: 0.0, d_head: 0.0, d_hoop: 0.0, k: 0.0, alpha: 1.5, lambda: 0.0, k_hoop: 0.0, hand_c: 0.0, hand_v: 0.0, age: 0, free_for: 0, hold: 0, struck: false, acc: 0.0, body: 0, two: false, s: [0.0; NM], s1: [0.0; NM], s2: [0.0; NM], sa1: [0.0; NM], sa2: [0.0; NM], sb: [0.0; NM], rad: [0.0; NM], p_hit: [0.0; NM], p_s: [0.0; NM], d_hit: 0.0, s_touch: false };
+        let bodies = tabs.map(|tab| Body {
+            // the drum on its stand (below 60 Hz) is strongly damped
+            bank: Bank::new(tab.iter().map(|m| (m.f, if m.f < 60.0 { 1.0 } else { m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta }, (m.shell * p.g_shell).hypot(m.hoops * p.g_hoop))), dt),
+            at: tab.iter().map(|m| m.at).collect(), axial: tab.iter().map(|m| m.axial).collect(), tilt: tab.iter().map(|m| m.tilt).collect(),
+            on: false, u: 0.0, c: 0.0, force: 0.0,
+        });
+        let mut s = Rim { p, sr, dt, rods: vec![rod; RODS], any: false, bodies,
             r_hoop: r,
             edge: edge.iter().map(|e| e.2).collect(), edge_idx: edge.iter().map(|e| (e.0, e.1)).collect(), s_rad: [0.0; NM], lp: 0.0, lp_k: 0.0 };
         // the stick's bending modes
@@ -217,12 +238,12 @@ impl Rim {
         s
     }
 
-    pub fn active(&self) -> bool { self.any || self.h_on }
+    pub fn active(&self) -> bool { self.any || self.bodies.iter().any(|b| b.on) }
 
     pub fn reset(&mut self) {
         for r in self.rods.iter_mut() { r.on = false; r.touch = false; }
-        self.any = false; self.h_on = false; self.lp = 0.0;
-        self.body.reset();
+        self.any = false; self.lp = 0.0;
+        for b in self.bodies.iter_mut() { b.on = false; b.bank.reset(); }
     }
 
     /// r/a of the tip on the head for this stroke, and the angle (the stick lies along a diameter through the player's side)
@@ -239,7 +260,7 @@ impl Rim {
         let x_tip = 0.004;
         let (x_hoop, x_hand, hc) = if cross { (p.x_cross, p.x_palm, p.hand_c_cross) }
             else if two { (x_tip + (self.r_hoop - r_tip * radius).max(0.03), p.x_hold, p.hand_c_two) }
-            else if shot { (x_tip + (self.r_hoop - r_tip * radius).max(0.03), p.x_hand, p.hand_c) } else { (p.x_rim, p.x_hand, p.hand_c) };
+            else if shot { (x_tip + (self.r_hoop - r_tip * radius).max(0.03), p.x_hand, p.hand_c) } else { (X_BEAD, p.x_hand, p.hand_c) };
         let dt = self.dt;
         let r = &mut self.rods[slot];
         let (g_w, head) = if cross || shot || two { fill(&mut r.w) } else { (0.0, 0.0) };
@@ -257,6 +278,24 @@ impl Rim {
             let g = 0.5 * p.eta * w + hc * grip / (2.0 * mass);
             let (a1, a2, b) = pole(w, g, dt);
             r.a1[i] = a1; r.a2[i] = a2; r.b[i] = b / mass;
+        }
+        r.rad = self.s_rad;
+        // the hoop alone is tapped with the bead of the stick: its taper makes the tip light
+        let bead = art == Art::Extra(1);
+        r.body = bead as usize;
+        let (mut xc, mut rg) = ( 0.5 * p.len, p.len / 12f64.sqrt());
+        if bead {
+            let (rm, air); (rm, xc, rg, air) = STICK;
+            r.p_hoop[0] = 1.0; r.p_hand[0] = 1.0; r.p_hoop[1] = (x_hoop - xc) / rg; r.p_hand[1] = (x_hand - xc) / rg;
+            for i in 0..2 { r.b[i] = dt * dt / rm; }
+            r.rad[0] = RHO_AIR * air / (4.0 * PI * C_AIR) * C_AIR / (0.5 * p.len) / 3f64.sqrt();
+            for (j, &(f, at, hand, rad)) in STICK_MODES.iter().enumerate() {
+                let (i, w) = (j + 2, 2.0 * PI * f);
+                if w * dt > 0.9 * PI { r.a1[i] = 0.0; r.a2[i] = 0.0; r.b[i] = 0.0; r.p_hoop[i] = 0.0; r.rad[i] = 0.0; continue; }
+                (r.p_hoop[i], r.p_hand[i], r.rad[i]) = (at * rm.sqrt(), hand * rm.sqrt(), rad * rm.sqrt() * second(w, dt));
+                let (a1, a2, b) = pole(w, 0.5 * p.eta * w + hc * hand * hand / 2.0, dt);
+                r.a1[i] = a1; r.a2[i] = a2; r.b[i] = b / rm;
+            }
         }
         r.two = two; r.s_touch = two; r.d_hit = -1.0;
         r.s = [0.0; NM]; r.s1 = [0.0; NM]; r.s2 = [0.0; NM];
@@ -279,8 +318,8 @@ impl Rim {
         // the stick turns about the hand (held) or about its tip (closed rimshot): speed u(x) = vm (x − x0) / (x1 − x0)
         let (x0, x1, vm) = if two { (0.0, 1.0, 0.0) } else if cross { (x_tip, x_hoop, v * p.v_cross) } else if shot { (x_hand, x_tip, v * p.v_shot) } else { (x_hand, x_hoop, v * p.v_rim) };
         let slope = vm / (x1 - x0) * p.len;             // per ξ
-        let v0 = slope * (0.5 - x0 / p.len);
-        let v1 = slope / 12f64.sqrt();
+        let v0 = slope * (xc - x0) / p.len;
+        let v1 = slope * rg / p.len;
         // start two samples of travel short of the first contact
         r.q[0] = head; r.q1[0] = head;
         let back = 2.0 * dt;
@@ -289,7 +328,7 @@ impl Rim {
         r.q2[0] = r.q1[0]; r.q2[1] = r.q1[1];
         // the hoop's surface where the shaft would be with the tip at the head, further by the gap of a rimshot
         r.gap_hoop = head + if shot { p.shot_gap * (1.0 + u) } else { 0.0 };
-        r.g_w = g_w; r.k = k; r.k_hoop = if cross { p.k_cross } else { p.k_hoop }; r.alpha = alpha; r.lambda = lambda;
+        r.g_w = g_w; r.k = k; r.k_hoop = if cross { p.k_cross } else if bead { p.k_bead } else { p.k_hoop }; r.alpha = alpha; r.lambda = lambda;
         r.d_head = -1.0; r.d_hoop = -1.0;
         r.hand_c = hc; r.hand_v = slope * (x_hand - x0) / p.len;
         r.on = true; r.touch = true; r.head = cross || shot || two; r.hoop = true; r.cross = cross || two;
@@ -304,15 +343,21 @@ impl Rim {
         let dt = self.dt;
         let mut out = 0.0;
         let mut f_head = 0.0;
-        // hoop: free step
-        let mut hoop_u = 0.0;
-        let mut hoop_c = 0.0;
-        if self.h_on { self.body.step(); }
-        for i in 0..self.at.len() { hoop_u += self.at[i] * self.body.q[i]; hoop_c += self.at[i] * self.at[i] * self.body.b[i]; }
-        let mut f_hoop_all = 0.0;
+        // the bodies: free step
+        for h in self.bodies.iter_mut() {
+            if h.on { h.bank.step(); }
+            (h.u, h.c, h.force) = (0.0, 0.0, 0.0);
+        }
+        // the compliance is needed only for a body that a stick may touch
+        for r in self.rods.iter().filter(|r| r.on && r.touch) { self.bodies[r.body].c = 1.0; }
+        for h in self.bodies.iter_mut().filter(|h| h.c > 0.0) {
+            h.c = 0.0;
+            for i in 0..h.at.len() { h.u += h.at[i] * h.bank.q[i]; h.c += h.at[i] * h.at[i] * h.bank.b[i]; }
+        }
         let mut acc = 0.0;
         let mut any = false;
         for r in self.rods.iter_mut().filter(|r| r.on) {
+            let (hoop_u, hoop_c) = (self.bodies[r.body].u, self.bodies[r.body].c);
             r.age += 1;
             for i in 0..NM {
                 let n = r.a1[i] * r.q[i] - r.a2[i] * r.q1[i];
@@ -375,7 +420,7 @@ impl Rim {
                 if f1 > 0.0 || f2 > 0.0 {
                     for i in 0..NM { r.q[i] -= r.b[i] * (r.p_head[i] * f1 + r.p_hoop[i] * f2); }
                     if f1 > 0.0 { for ((qi, bi), wi) in q.iter_mut().zip(b).zip(&r.w) { *qi += self.p.push * bi * wi * f1; } }
-                    f_head += f1; f_hoop_all += f2;
+                    f_head += f1; self.bodies[r.body].force += f2;
                     if f2 > 0.0 || !r.cross { r.struck = true; }
                     r.free_for = 0;
                 } else if r.struck { r.free_for += 1; }
@@ -385,7 +430,7 @@ impl Rim {
             }
             let mut e = 0.0f64;
             for i in 2..NM {
-                let v = self.s_rad[i] * (r.q[i] - 2.0 * r.q1[i] + r.q2[i]);
+                let v = r.rad[i] * (r.q[i] - 2.0 * r.q1[i] + r.q2[i]);
                 out += self.p.g_stick * v; e = e.max(v.abs());
                 if r.two { let v = self.s_rad[i] * (r.s[i] - 2.0 * r.s1[i] + r.s2[i]); out += self.p.g_stick * v; e = e.max(v.abs()); }
             }
@@ -396,16 +441,17 @@ impl Rim {
         // the stick's motion as a whole
         self.lp = self.lp_k * self.lp + (1.0 - self.lp_k) * acc;
         out += self.p.g_stick * self.s_rad[0] * (acc - self.lp);
-        // the body: hoops, rods, lugs, shell
-        if f_hoop_all > 0.0 { self.h_on = true; for i in 0..self.at.len() { self.body.q[i] += self.body.b[i] * self.at[i] * f_hoop_all; } }
-        if self.h_on {
-            let (y, e) = self.body.sound();
+        // the bodies: hoops, rods, lugs, shell
+        for h in self.bodies.iter_mut() {
+            if h.force > 0.0 { h.on = true; for i in 0..h.at.len() { h.bank.q[i] += h.bank.b[i] * h.at[i] * h.force; } }
+            if !h.on { continue; }
+            let (y, e) = h.bank.sound();
             out += y;
             // the shell's motion as a whole takes the heads' edges along: along the axis (order 0) and as a tilt (order 1)
             let (mut x0, mut x1) = (0.0, 0.0);
-            for i in 0..self.at.len() { x0 += self.axial[i] * self.body.q[i]; x1 += self.tilt[i] * self.body.q[i]; }
+            for i in 0..h.at.len() { x0 += h.axial[i] * h.bank.q[i]; x1 += h.tilt[i] * h.bank.q[i]; }
             for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) { q[i as usize] += self.p.push * b[i as usize] * f * if m & 1 == 0 { x0 } else { x1 }; }
-            if e < 1e-7 && !any { self.h_on = false; self.body.reset(); }
+            if e < 1e-7 && !any { h.on = false; h.bank.reset(); }
         }
         (f_head, out)
     }

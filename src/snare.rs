@@ -467,6 +467,10 @@ pub struct Snare {
     palm: f64,
     /// the stick on the hoop (§10); `edge_f`: the force on each mode per metre its heads' edge moves outwards (m = 0, 1)
     rim: Option<Rim>,
+    /// how the head is lost to the air and heard: for the plain strokes and the closed rimshot, and for the other strokes
+    /// with the hoop (§10.4); `view` = the one in `gamma0`, `gb`, `gc`, `delay_samples`, `carry_amp` now
+    views: [View; 2],
+    view: usize,
     edge_f: Vec<f64>,
     st_hp: Biquad,
     sleeping: bool,
@@ -475,6 +479,10 @@ pub struct Snare {
     pub max_contact_samples: u32,
     contact_samples: u32,
 }
+
+/// each mode's loss (1/s) and its radiation from each head toward the listener; the snare head's delay (samples), level
+#[derive(Clone, Default)]
+struct View { gamma: Vec<f64>, gb: Vec<f64>, gc: Vec<f64>, delay: f64, carry_amp: f64 }
 
 impl Snare {
     pub fn new(size: u8, sr: f64) -> Self { Self::with_params(size, sr, Params::default()) }
@@ -495,11 +503,18 @@ impl Snare {
         }
         let a = ts.radius;
         let l = ts.depth;
-        let (sth, cth) = (p.listener_theta.sin(), p.listener_theta.cos());
-        let (extra, carry_amp) = if p.listener_r > 0.0 {
-            let rc = (p.listener_r * p.listener_r + l * l + 2.0 * p.listener_r * l * cth).sqrt();
-            (rc - p.listener_r, p.listener_r / rc)
-        } else { (l * cth, 1.0) };
+        let sth = p.listener_theta.sin();
+        // the snare head's longer way to the listener: (delay in samples, level)
+        let carry = |theta: f64| {
+            let cth = theta.cos();
+            let (extra, amp) = if p.listener_r > 0.0 {
+                let rc = (p.listener_r * p.listener_r + l * l + 2.0 * p.listener_r * l * cth).sqrt();
+                (rc - p.listener_r, p.listener_r / rc)
+            } else { (l * cth, 1.0) };
+            ((extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64), amp)
+        };
+        let (delay_samples, carry_amp) = carry(p.listener_theta);
+        let (rim_delay, rim_amp) = carry(p.rim.theta);
         let c_nl = |h: f64| p.e_mod * h / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a);
         let mut sd = Snare {
             p, sr, dt: 1.0 / sr, radius: a,
@@ -510,7 +525,7 @@ impl Snare {
             cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], zpc: vec![], zbpc: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
             wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
-            delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
+            delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples, views: [View::default(), View { delay: rim_delay, carry_amp: rim_amp, ..View::default() }], view: 0,
             rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, palm: 0.0, rim: None, edge_f: vec![], st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
@@ -569,7 +584,7 @@ impl Snare {
         sd.zf = vec![0.0; ng * zpg];
         let mut psi_rows: Vec<Vec<f64>> = vec![vec![]; nodes.len()];
         let mut phi_rows: Vec<Vec<f64>> = vec![vec![]; samples.len()];
-        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64, rad: f64| {
+        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64, rad: f64, rim: (f64, f64)| { // `rim`: loss and radiation for the strokes with the hoop
             for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
                 let f = if m > 0 && p.pair_split > 0.0 {
                     let mut hsh = (m as u64 * 0x9E3779B97F4A7C15) ^ (f.to_bits().wrapping_mul(0xBF58476D1CE4E5B9));
@@ -595,6 +610,11 @@ impl Snare {
                 let m0 = if m == 0 { 0.5 } else { 1.0 };
                 let gbv = rad * RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a);
                 let gcv = rad * rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a));
+                let kap = w / C_AIR * p.rim.theta.sin();
+                let (g_rim, rad) = rim;
+                sd.views[1].gamma.push(gamma - gamma_rad + g_rim);
+                sd.views[1].gb.push(rad * RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a));
+                sd.views[1].gc.push(rad * rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a)));
                 let mute = patch_integral(rb, m, is_sin, a, p.mute_r, PI, &[0.0], p.mute_radius);
                 let damp = patch_integral(rb, m, is_sin, a, 0.5, PI, &[0.0], p.damp_radius);
                 let idx = sd.m.len();
@@ -633,9 +653,9 @@ impl Snare {
         for (im, md) in ts.modes.iter().enumerate() {
             let m = md.m as usize;
             // the drum in free air instead of baffled heads (§7.13): |free| / |baffled| toward the listener, by mode
-            let rad = if (p.free_field || p.free_by_size.get(si).copied().unwrap_or(false)) && md.f < p.free_fmax {
+            let rad = |theta: f64| if (p.free_field || p.free_by_size.get(si).copied().unwrap_or(false)) && md.f < p.free_fmax {
                 let row = &crate::snare_free_table::FREE[si][im];
-                let x = (p.listener_theta.to_degrees() / crate::snare_free_table::THETA_STEP_DEG).clamp(0.0, 5.999);
+                let x = (theta.to_degrees() / crate::snare_free_table::THETA_STEP_DEG).clamp(0.0, 5.999);
                 let (i0, fr) = (x as usize, x - x.floor());
                 row[i0] * (1.0 - fr) + row[i0 + 1] * fr
             } else { 1.0 };
@@ -646,8 +666,8 @@ impl Snare {
             let ec: f64 = md.cc.iter().map(|x| x * x).sum();
             let keff = if eb > 1e-30 { (kb / eb).sqrt() } else { (kc / ec.max(1e-30)).sqrt() };
             if md.share_b > 0.5 { covered_b[m] += 1; } else { covered_c[m] += 1; }
-            let g_rad = if p.free_loss { md.gamma_rad * crate::snare_free_table::POWER[si][im] } else { md.gamma_rad };
-            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, g_rad.min(p.gamma_rad_cap), &rb, Some(&rc), kb, kc, keff, rad);
+            let g_rad = |free: bool| (if free { md.gamma_rad * crate::snare_free_table::POWER[si][im] } else { md.gamma_rad }).min(p.gamma_rad_cap);
+            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, g_rad(p.free_loss), &rb, Some(&rc), kb, kc, keff, rad(p.listener_theta), (g_rad(p.rim.free_loss), rad(p.rim.theta)));
         }
         // 2) higher modes of each head alone
         for m in 0..=p.m_hi {
@@ -661,7 +681,7 @@ impl Snare {
                     let nj = norm(m, z, a);
                     let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                     let g = rad_gamma(&rb, m, 2.0 * PI * f, a).min(p.gamma_rad_cap);
-                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k, 1.0);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k, 1.0, (g, 1.0));
                 }
                 if z < jc_max && !(m <= tab::M_MAX && n < covered_c[m]) {
                     let mass = ts.sigma_c + air;
@@ -671,7 +691,7 @@ impl Snare {
                     let rc: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                     let zero = vec![0.0; NR];
                     let g = rad_gamma(&rc, m, 2.0 * PI * f, a).min(p.gamma_rad_cap);
-                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k, 1.0);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k, 1.0, (g, 1.0));
                 }
             }
         }
@@ -685,10 +705,12 @@ impl Snare {
         pm(&mut sd.m, &perm); pm(&mut sd.is_sin, &perm); pm(&mut sd.w0, &perm); pm(&mut sd.gamma0, &perm);
         pm(&mut sd.kb, &perm); pm(&mut sd.kc, &perm); pm(&mut sd.keff, &perm); pm(&mut sd.gb, &perm); pm(&mut sd.gc, &perm);
         pm(&mut sd.edge_f, &perm); pm(&mut sd.mute_p, &perm); pm(&mut sd.damp_p, &perm);
+        { let v = &mut sd.views[1]; pm(&mut v.gamma, &perm); pm(&mut v.gb, &perm); pm(&mut v.gc, &perm); }
+        sd.views[0] = View { gamma: sd.gamma0.clone(), gb: sd.gb.clone(), gc: sd.gc.clone(), delay: sd.delay_samples, carry_amp: sd.carry_amp };
         let rad = sd.radial.clone();
         sd.radial = perm.iter().flat_map(|&i| rad[i * NR..(i + 1) * NR].iter().cloned()).collect();
         let edge = (0..n).filter(|&i| sd.edge_f[i] != 0.0).map(|i| (i as u32, sd.m[i] as u8, sd.edge_f[i])).collect();
-        if p.rim.on { sd.rim = Some(Rim::new(p.rim, crate::snare_rim_table::BODIES[si], a, sr, n, edge)); }
+        if p.rim.on { sd.rim = Some(Rim::new(p.rim, [crate::snare_rim_table::DIE_CAST[si], crate::snare_rim_table::PRESSED[si]], a, sr, n, edge)); }
         sd.nc = sd.cidx.len(); sd.nh = sd.hidx.len();
         sd.zpsi = zone_mid.iter().flat_map(|&j| psi_rows[j].iter().cloned()).collect();
         sd.psi = psi_rows.into_iter().flatten().collect();
@@ -1188,6 +1210,19 @@ impl Snare {
         wire_motion
     }
 
+    /// takes the losses and the radiation of `views[view]` into use; the caller updates the coefficients
+    fn set_view(&mut self, view: usize) {
+        if view == self.view { return; }
+        self.view = view;
+        let v = &self.views[view];
+        self.gamma0.copy_from_slice(&v.gamma); self.gb.copy_from_slice(&v.gb); self.gc.copy_from_slice(&v.gc);
+        self.delay_samples = v.delay; self.carry_amp = v.carry_amp;
+        // the output takes the difference of these sums: no jump in it
+        let (mut sb, mut sc) = (0.0, 0.0);
+        for i in 0..self.q.len() { let d = self.q[i] - self.q1[i]; sb += self.gb[i] * d; sc += self.gc[i] * d; }
+        self.sb_prev = sb; self.sc_prev = sc;
+    }
+
     fn set_snares(&mut self, on: bool) {
         if on != self.snares_on {
             self.snares_on = on;
@@ -1226,7 +1261,10 @@ impl Model for Snare {
         let mute = s.art == Art::Muted;
         // the palm of a closed rimshot lies on the head
         let palm = if on_hoop && s.art == Art::Extra(3) { self.p.rim.palm } else { 0.0 };
-        if mute != self.mute || self.damped || palm != self.palm {
+        // the other strokes with the hoop are heard, and lose their sound to the air, in their own way (§10.4)
+        let view = (on_hoop && s.art != Art::Extra(3)) as usize;
+        if mute != self.mute || self.damped || palm != self.palm || view != self.view {
+            self.set_view(view);
             self.mute = mute; self.damped = false; self.palm = palm; self.update_coeffs(true);
         }
         // A (Extra 2): snares off; every other key plays with the snares on
