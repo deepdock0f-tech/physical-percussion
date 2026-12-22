@@ -301,7 +301,7 @@ impl Default for Params {
             // roll (the owner's choice 2026-12-22, docs/SNARE.md §7.15, "roll5"): the stick flies free between bounces
             // (no grip spring, no damping, pressed for the whole stroke), struck harder
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 1.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 1.0, buzz_lift: 0.3, buzz_damp: 0.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 1.0, buzz_first_scale: 0.65, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 1.7, buzz_frac: 1.0, buzz_lift: 0.3, buzz_damp: 0.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 1.0, buzz_first_scale: 0.65, buzz_by_size: [(0.0, 0.0); 3],
             // wires (roll4/roll5, the owner's choice 2026-12-22): four sets of unequal tension (35 N ± 90 %, D: fitted,
             // docs/SNARE.md §7.15), lightly pressed
             wire_strands: 20, wire_groups: 4, wire_nodes: 6, wire_samples: 6,
