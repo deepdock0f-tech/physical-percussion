@@ -140,6 +140,9 @@ pub struct Params {
     /// D: the fingers' spring on the stick while pressing (N/m): the pressing force falls as the tip goes into the head
     /// (buzz_force at the head's surface), so a light grip lets the stick bounce back quickly. 0 = a constant force
     pub buzz_grip_k: f64,
+    /// D: the back fingers trap the rebound: while pressing, the stick's motion away from the head is damped at this
+    /// rate (1/s); its motion towards the head is not. 0 = none
+    pub buzz_trap: f64,
     /// analysis only: the table modes' radiation loss at most this (1/s); infinity = as computed
     pub gamma_rad_cap: f64,
     /// D: the snare beds: the snare head's bearing edge dips this far (m) where the wires cross it (φ = 0 and π), over
@@ -275,7 +278,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -1241,7 +1244,9 @@ impl Model for Snare {
             let press = if ms.press_left > 0 {
                 ms.press_left -= 1;
                 if ms.press_left == 0 { ms.y_prev = ms.y + self.p.buzz_lift * dt; ms.touched = true; }
-                (ms.press_acc - self.p.buzz_grip_k / ms.c.mass * ms.y) * dt * dt - self.p.buzz_damp * dt * (ms.y - ms.y_prev)
+                let dy = ms.y - ms.y_prev;
+                (ms.press_acc - self.p.buzz_grip_k / ms.c.mass * ms.y) * dt * dt - self.p.buzz_damp * dt * dy
+                    - if dy < 0.0 { self.p.buzz_trap * dt * dy } else { 0.0 }
             } else { 0.0 };
             let yfree = 2.0 * ms.y - ms.y_prev + press;
             let dfree = yfree - tip - head;
