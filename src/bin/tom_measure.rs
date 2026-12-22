@@ -181,7 +181,7 @@ fn main() {
     let mut beaters: Vec<percussion_core::kind::Beater> = Kind::Tomtom.beaters().to_vec();
     if let Ok(v) = std::env::var("STICK_H") { beaters[0].hardness = v.parse().unwrap(); }
     if let Ok(v) = std::env::var("STICK_R") { beaters[0].radius_mm = v.parse().unwrap(); }
-    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, position: pos, beater: beaters[b], muffle: false };
+    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: beaters[b], muffle: false };
     let names = ["6in", "8in", "10in", "12in", "14in", "16in"];
 
     println!("== modes ==");
@@ -240,7 +240,7 @@ fn main() {
 
     println!("\n== roll (stick, 12in, CC 127 strokes after the first, 16 strokes/s) and CPU ==");
     let mut gc = drum(3);
-    let strokes: Vec<(f64, Stroke)> = (0..64).map(|k| (0.01 + k as f64 / 16.0, Stroke { in_roll: k > 0, ..st(1.0, 0, 0.5, Art::Hit) })).collect();
+    let strokes: Vec<(f64, Stroke)> = (0..64).map(|k| (0.01 + k as f64 / 16.0, Stroke { in_roll: k > 0, roll_interval: 1.0 / 16.0, ..st(1.0, 0, 0.5, Art::Hit) })).collect();
     let t0 = std::time::Instant::now();
     let (x, _) = render(&mut gc, &strokes, 4.5);
     let el = t0.elapsed().as_secs_f64();

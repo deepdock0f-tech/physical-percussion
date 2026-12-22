@@ -104,7 +104,7 @@ fn main() {
     let wav_dir = args.iter().position(|a| a == "--wav").map(|i| args[i + 1].clone());
     if let Some(d) = &wav_dir { std::fs::create_dir_all(d).unwrap(); }
     let beaters = Kind::GranCassa.beaters();
-    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, position: pos, beater: beaters[b], muffle: false };
+    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: beaters[b], muffle: false };
 
     println!("== modes ==");
     for (si, name) in ["32in", "36in", "40in"].iter().enumerate() {
