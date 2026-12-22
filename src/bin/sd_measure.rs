@@ -34,7 +34,7 @@ fn params() -> Params {
     let mut p = if std::env::var("SD_FULL").is_ok() { Params::full() } else { Params::default() };
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
     macro_rules! set { ($($f:ident),*) => { $( if let Some(v) = get(&format!("SD_{}", stringify!($f).to_uppercase())) { p.$f = v as _; } )* } }
-    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_grip_k, gamma_rad_cap, bed_depth, zone_drive, bed_half, bed_taper, buzz_var, roll_speed_scale, buzz_mass_scale, buzz_speed_scale, buzz_first_scale);
+    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_grip_k, contact_lambda, gamma_rad_cap, bed_depth, zone_drive, bed_half, bed_taper, buzz_var, roll_speed_scale, buzz_mass_scale, buzz_speed_scale, buzz_first_scale);
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     // a trial tension or preload applies to every size
@@ -99,6 +99,16 @@ fn main() {
                 }
                 k_e += 1; y }).collect();
             if energy { println!("    newton max iterations {}", sd.newton_max); }
+            if std::env::var("SD_STICKE").is_ok() {
+                // one stroke's energy: the stick's before, the stick's after it leaves, the head's (scheme energy) after
+                let mut sd2 = Snare::with_params(s as u8, sr(), params());
+                sd2.strike(stroke(vel, art));
+                let e_in = sd2.stick_ke().0;
+                let (mut e_out, mut seen) = (0.0, false);
+                for _ in 0..(0.03 * sr()) as usize { sd2.tick(); let (e, on) = sd2.stick_ke(); if on { seen = true; } else if seen && e > 0.0 { e_out = e; } }
+                let (a, b, c) = sd2.energies_scheme(320.0);
+                println!("    stick energy {tag}: in {:.4e} J, stick out {:.4e}, head+wires {:.4e}, lost {:.2} %", e_in, e_out, a + b + c, 100.0 * (1.0 - (e_out + a + b + c) / e_in));
+            }
             if trace {
                 let n = (0.0005 * sr()) as usize;
                 for (k, c) in wf.chunks(n).take(80).enumerate() {

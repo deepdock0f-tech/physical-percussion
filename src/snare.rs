@@ -26,6 +26,39 @@ const ST_MODES: usize = 20;
 
 /// Dot product with four partial sums (lets the compiler use SIMD; the order of the additions differs from a plain loop)
 #[inline]
+/// Eigenvalues and eigenvectors (columns of v, row-major n×n) of a symmetric matrix, cyclic Jacobi (analysis paths only)
+fn jacobi_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut a = a.to_vec();
+    let mut v = vec![0.0; n * n];
+    for i in 0..n { v[i * n + i] = 1.0; }
+    for _sweep in 0..60 {
+        let off: f64 = (0..n).flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| (i, j))).map(|(i, j)| a[i * n + j] * a[i * n + j]).sum();
+        let diag: f64 = (0..n).map(|i| a[i * n + i] * a[i * n + i]).sum();
+        if off <= 1e-24 * diag { break; }
+        for p in 0..n { for q in p + 1..n {
+            let apq = a[p * n + q];
+            if apq.abs() < 1e-300 { continue; }
+            let th = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
+            let t = th.signum() / (th.abs() + (th * th + 1.0).sqrt());
+            let t = if th == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt(); let sn = t * c;
+            for k in 0..n {
+                let (akp, akq) = (a[k * n + p], a[k * n + q]);
+                a[k * n + p] = c * akp - sn * akq; a[k * n + q] = sn * akp + c * akq;
+            }
+            for k in 0..n {
+                let (apk, aqk) = (a[p * n + k], a[q * n + k]);
+                a[p * n + k] = c * apk - sn * aqk; a[q * n + k] = sn * apk + c * aqk;
+            }
+            for k in 0..n {
+                let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
+                v[k * n + p] = c * vkp - sn * vkq; v[k * n + q] = sn * vkp + c * vkq;
+            }
+        } }
+    }
+    ((0..n).map(|i| a[i * n + i]).collect(), v)
+}
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     let n = a.len().min(b.len());
     let (a, b) = (&a[..n], &b[..n]);
@@ -166,6 +199,8 @@ pub struct Params {
     /// over the sampling points; the high modes' zones on their diagonal), the high modes' displacement fed back.
     /// false = the earlier per-node implicit (backward) step, which loses energy at every contact
     pub wire_cons: bool,
+    /// analysis only: the stick contact's Hunt–Crossley damping λ in place of the beater's (< 0 = the beater's)
+    pub contact_lambda: f64,
     /// level only: velocity 127 peaks below −1 dBFS in every size, snares on or off (as the Gran Cassa)
     pub out_gain: f64,
     /// D/F: the wires' own rattle above what the head's modes carry (§5.4): each node's rise in contact force this
@@ -242,7 +277,7 @@ impl Default for Params {
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
-            wire_hi_gamma: 100.0, wire_cons: false,
+            wire_hi_gamma: 100.0, wire_cons: false, contact_lambda: -1.0,
             out_gain: 0.02,
             sizzle_gain: 0.1, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0, sizzle_by_size: [0.12, 0.0, 0.0], sizzle_tau_by_size: [0.01, 0.0, 0.0],
             hi_gain: 0.04, hi_tau: 0.015, hi_hp: 3500.0, hi_mid: 5500.0, hi_gain2: 0.06, hi_tau2: 0.003, hi_lp: 10000.0,
@@ -361,7 +396,7 @@ pub struct Snare {
     snares_on: bool,
     // wire_cons: the head's compliance between sampling points (Σ b φ φ) and of each zone (diagonal), the penetration of
     // each node at the last two steps, Newton's warm start and scratch
-    hlo: Vec<f64>, hz: Vec<f64>, hzf: Vec<f64>, ylo_p: Vec<f64>, yz_p: Vec<f64>, wd0: Vec<f64>, wdm1: Vec<f64>, wire_hist: bool, rest_wd: Vec<f64>,
+    hlo: Vec<f64>, hz: Vec<f64>, hzf: Vec<f64>, zpc: Vec<f64>, zbpc: Vec<f64>, ylo_p: Vec<f64>, yz_p: Vec<f64>, wd0: Vec<f64>, wdm1: Vec<f64>, wire_hist: bool, rest_wd: Vec<f64>,
     ylo: Vec<f64>, yz: Vec<f64>, zd: Vec<f64>, w_s: Vec<f64>, w_f: Vec<f64>, w_k: Vec<f64>, w_x: Vec<f64>, w_uf: Vec<f64>,
     w_glo: Vec<f64>, w_gz: Vec<f64>, w_rlo: Vec<f64>, w_rz: Vec<f64>, w_a: Vec<f64>, w_j: Vec<f64>, w_wz: Vec<f64>, w_kz: Vec<f64>, w_tmp: Vec<f64>, w_d: Vec<f64>,
     pub newton_max: usize,
@@ -430,7 +465,7 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], zpc: vec![], zbpc: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
             wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
@@ -636,6 +671,9 @@ impl Snare {
         let c0 = Contact::from_beater(&crate::kind::Kind::Snare.beaters()[0]);
         sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false }).collect();
         sd.update_coeffs(false);
+        // wire_cons: start the wires lying on the head's rest shape (no penetration), so the settling does not begin
+        // with a hammer blow of every node at once
+        if sd.p.wire_cons && sd.snares_on { for j in 0..nnodes { sd.u[j] = sd.node_bed[j]; sd.u1[j] = sd.node_bed[j]; } }
         // settle the wires against the head (static deflection), with extra damping, then keep that as the rest state
         let keep = sd.gamma0.clone();
         for g in sd.gamma0.iter_mut() { *g = g.max(300.0); }
@@ -722,6 +760,12 @@ impl Snare {
         (lo, hi, kw)
     }
     pub fn n_high_modes(&self) -> usize { self.nh }
+    /// Diagnostics: the active sticks' kinetic energy (J) and whether any is touching the head
+    pub fn stick_ke(&self) -> (f64, bool) {
+        let mut e = 0.0; let mut on = false;
+        for m in self.mallets.iter().filter(|m| m.active) { let v = (m.y - m.y_prev) / self.dt; e += 0.5 * m.c.mass * v * v; on |= m.free_for == 0 && m.touched; }
+        (e, on)
+    }
     /// (m, f Hz, T60 s) of each mode at rest
     pub fn mode_info(&self, i: usize) -> (u16, f64, f64) { (self.m[i], self.w0[i] / (2.0 * PI), 6.91 / self.gamma0[i]) }
     pub fn radius(&self) -> f64 { self.radius }
@@ -794,8 +838,30 @@ impl Snare {
             } }
             let z2 = self.p.zone_drive * self.p.zone_drive;
             let nz = self.zf.len();
+            // the zones' shapes made orthogonal in the head's compliance (Löwdin: Z' = D^½ G^-½ Z, G = Z B Zᵀ, D = diag G),
+            // so that a zone's force does not move the others' reading within the step and the solve stays per zone
+            // (the shapes stand for the zones' high-frequency motion anyway, §5.3; each keeps its own compliance)
+            let mut g = vec![0.0; nz * nz];
+            for z in 0..nz { for z2i in z..nz {
+                let v = (0..nh).map(|k| self.b[nc + k] * self.zpsi[z * nh + k] * self.zpsi[z2i * nh + k]).sum::<f64>();
+                g[z * nz + z2i] = v; g[z2i * nz + z] = v;
+            } }
+            let d: Vec<f64> = (0..nz).map(|z| g[z * nz + z]).collect();
+            let (ev, vecs) = jacobi_eigen(&g, nz);
+            let emax = ev.iter().cloned().fold(0.0f64, f64::max);
+            // G^-½ = V diag(1/√λ) Vᵀ, then rows scaled by √D
+            let mut t = vec![0.0; nz * nz];
+            for i in 0..nz { for j in 0..nz {
+                let mut v = 0.0;
+                for k in 0..nz { v += vecs[i * nz + k] * vecs[j * nz + k] / ev[k].max(1e-9 * emax).sqrt(); }
+                t[i * nz + j] = v * d[i].sqrt();
+            } }
+            self.zpc = vec![0.0; nz * nh];
+            for z in 0..nz { for j in 0..nz { let c = t[z * nz + j]; if c == 0.0 { continue; }
+                for k in 0..nh { self.zpc[z * nh + k] += c * self.zpsi[j * nh + k]; } } }
+            self.zbpc = (0..nz * nh).map(|i| self.b[nc + i % nh.max(1)] * self.zpc[i]).collect();
             for z in 0..nz { for z2i in 0..nz {
-                self.hzf[z * nz + z2i] = z2 * (0..nh).map(|k| self.b[nc + k] * self.zpsi[z * nh + k] * self.zpsi[z2i * nh + k]).sum::<f64>();
+                self.hzf[z * nz + z2i] = z2 * (0..nh).map(|k| self.b[nc + k] * self.zpc[z * nh + k] * self.zpc[z2i * nh + k]).sum::<f64>();
             } self.hz[z] = self.hzf[z * nz + z]; }
         }
     }
@@ -805,7 +871,8 @@ impl Snare {
         (self.rng >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64) -> usize {
+    fn launch(&mut self, mut c: Contact, r: f64, th: f64, v: f64) -> usize {
+        if self.p.contact_lambda >= 0.0 { c.lambda = self.p.contact_lambda; }
         let slot = match self.mallets.iter().position(|m| !m.active) {
             Some(i) => i,
             None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
@@ -887,7 +954,7 @@ impl Snare {
         let zeta = self.p.zone_drive;
         for i in 0..ns { self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], &self.q[..nc]); }
         self.wc[ns] = 0.0;
-        for z in 0..nz { self.zd[z] = if zeta != 0.0 && nh > 0 { zeta * dot(&self.zpsi[z * nh..(z + 1) * nh], &self.q[nc..nc + nh]) } else { 0.0 }; }
+        for z in 0..nz { self.zd[z] = if zeta != 0.0 && nh > 0 { zeta * dot(&self.zpc[z * nh..(z + 1) * nh], &self.q[nc..nc + nh]) } else { 0.0 }; }
         let damp = (1.0 - self.p.wire_gamma * dt).max(0.0);
         let (kw, end) = (self.p.wire_k, self.wire_end);
         let c = dt * dt / self.node_m;
@@ -1037,7 +1104,7 @@ impl Snare {
             for z in 0..nz {
                 let fz = self.w_gz[z] * zeta;
                 if fz == 0.0 { continue; }
-                let row = &self.zbpsi[z * nh..(z + 1) * nh];
+                let row = &self.zbpc[z * nh..(z + 1) * nh];
                 let q = &mut self.q[nc..nc + nh];
                 for k in 0..nh { q[k] -= row[k] * fz; }
             }
