@@ -167,7 +167,7 @@ impl SlotParams {
             pan: FloatParam::new(format!("Slot {n} pan"), kind.map_or(0.0, |k| k.default_pan()) as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01),
             distance: FloatParam::new(format!("Slot {n} distance"), percussion_core::early::DEFAULT_DISTANCE as f32, FloatRange::Skewed { min: 0.0, max: 10.0, factor: 0.5 }).with_unit(" m").with_step_size(0.05),
             roll_mode: EnumParam::new(format!("Slot {n} roll speed mode"), RollModeP::Free),
-            roll_rate: FloatParam::new(format!("Slot {n} roll speed"), 14.0, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
+            roll_rate: FloatParam::new(format!("Slot {n} roll speed"), kind.map_or(14.0, |k| k.default_roll_rate()) as f32, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
             roll_div: EnumParam::new(format!("Slot {n} roll sync note"), DivP::D32),
             position: FloatParam::new(format!("Slot {n} strike position"), kind.map_or(0.5, |k| k.default_position()) as f32, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01)
                 .with_value_to_string(Arc::new(|v| if v < 0.02 { "center".into() } else if v > 0.995 { "edge (snare: Auto)".into() } else if v > 0.98 { "edge".into() } else if (v - 0.5).abs() < 0.005 { "normal".into() } else { format!("{v:.2}") })),

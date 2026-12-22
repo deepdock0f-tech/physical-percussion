@@ -134,6 +134,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.beater, 0);
         set(setter, &sl.pan, kind.default_pan() as f32);
         set(setter, &sl.position, kind.default_position() as f32);
+        set(setter, &sl.roll_rate, kind.default_roll_rate() as f32);
     }
 }
 

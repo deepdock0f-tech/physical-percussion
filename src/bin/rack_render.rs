@@ -2,7 +2,7 @@
 //! writes the stereo output as a WAV. For checking what the plugin plays, not part of the plugin.
 //!
 //! `cargo run --release --bin rack_render -- in.mid out.wav`
-//! Environment: RR_SIZE (snare size 0 = 5", 1 = 6.5", 2 = piccolo), RR_RATE (roll speed /s, default 14),
+//! Environment: RR_SIZE (snare size 0 = 5", 1 = 6.5", 2 = piccolo), RR_RATE (roll speed /s, default: the instrument's),
 //! RR_DIST (distance m, default 8; below 0.2 = close mic), RR_BLOCK (block size, default 512), RR_HUMANIZE (0.3),
 //! RR_TEMPO (bpm when the file has no tempo, default 120), RR_SR (sample rate, default 48000)
 use percussion_core::kind::Kind;
@@ -67,7 +67,7 @@ fn main() {
     for (i, s) in ss.iter_mut().enumerate() {
         s.channel = i as u8;
         s.distance = env("RR_DIST", percussion_core::early::DEFAULT_DISTANCE);
-        if let Some((k, _)) = cfg[i] { s.position = k.default_position(); s.pan = k.default_pan(); s.roll_rate = env("RR_RATE", 14.0); }
+        if let Some((k, _)) = cfg[i] { s.position = k.default_position(); s.pan = k.default_pan(); s.roll_rate = env("RR_RATE", k.default_roll_rate()); }
     }
     let block: usize = env("RR_BLOCK", 512);
     let end = evs.last().map_or(0.0, |e| e.0) + 1.5;
