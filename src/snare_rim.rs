@@ -1,5 +1,5 @@
 //! The Snare Drum's strokes with the hoop: rimshot, the hoop alone (sul cerchio), closed rimshot
-//! and cross stick with two sticks (docs/SNARE.md §10).
+//! and stick on stick (docs/SNARE.md §10).
 //!
 //! One stick (a free–free rod: two rigid-body motions and its bending modes) can touch two things at once: the batter
 //! head at one point and the hoop at another, each through its own one-sided Hertz contact. The strokes differ
@@ -8,13 +8,15 @@
 //! - hoop alone: the shoulder of the stick on the hoop, no contact with the head;
 //! - closed rimshot (`Art::Extra(3)`; "cross stick" in English): the tip rests on the head under the hand, the stick
 //!   turns about it and its butt half meets the hoop;
-//! - cross stick with two sticks (`Art::Extra(4)`; "stick shot"): one stick rests with its tip on the head and its shaft on
+//! - stick on stick (`Art::Extra(4)`; also "stick shot"): one stick rests with its tip on the head and its shaft on
 //!   the hoop, the other strikes it. No hand on the head.
 //!
-//! The hoop is a ring of die-cast zinc held by the tension rods (an elastic foundation); what the rods take moves the
-//! shell, and the shell's edge moves both heads. Everything here works on the audio thread: no allocation, no lock.
+//! The hoop belongs to the drum's body: both die-cast hoops, the tension rods, the lugs and the maple shell vibrate as one
+//! structure (its modes: src/snare_rim_table.rs, from analysis/sd_rim.py). Struck on the hoop, the wall of the shell is
+//! the main radiator. The shell's motion as a whole takes the edges of both heads along. Everything here works on the audio thread: no allocation, no lock.
 
 use crate::keymap::Art;
+use crate::snare_rim_table::BodyMode;
 use std::f64::consts::PI;
 
 const RHO_AIR: f64 = 1.2;
@@ -24,11 +26,6 @@ pub const RODS: usize = 4;
 pub const NB_ROD: usize = 10;
 /// the stick's modes: two rigid-body motions, then the bending modes
 const NM: usize = NB_ROD + 2;
-/// the hoop's circumferential orders 0 ..= HOOP_N
-const HOOP_N: usize = 14;
-/// orders >= 1 twice (cos and sin)
-const HM: usize = 2 * HOOP_N + 1;
-
 /// Classes as in docs/SNARE.md §10.5 (A physical, B computed, D provisional, F fitted to recordings)
 #[derive(Clone, Copy, Debug)]
 pub struct RimParams {
@@ -39,7 +36,7 @@ pub struct RimParams {
     // the stick (A: hickory, 5B size)
     pub len: f64, pub d: f64, pub e: f64, pub rho: f64,
     /// F: the wood's loss factor; the hand's damping (N s/m) where it holds the stick, for a held stick and for the
-    /// cross stick (the palm)
+    /// closed rimshot (the palm)
     pub eta: f64, pub hand_c: f64, pub hand_c_cross: f64,
     /// A/D: Hertz stiffness (N/m^1.5) of the shaft on the hoop's edge and its Hunt–Crossley damping (s/m)
     pub k_hoop: f64, pub lambda_hoop: f64,
@@ -49,29 +46,24 @@ pub struct RimParams {
     pub x_rim: f64, pub v_rim: f64,
     /// rimshot: the tip's r/a at the usual position; the head comes first by this much (m, scatter ± the same); speed ×
     pub r_shot: f64, pub shot_gap: f64, pub v_shot: f64,
-    /// cross stick: the tip's r/a (beyond the centre), the contact and the palm (m from the tip), how
+    /// closed rimshot: the tip's r/a (beyond the centre), the contact and the palm (m from the tip), how
     /// long the stick is followed on the hoop (s), speed at the hoop × the plain stroke's; the palm lies on the head: this
     /// share of the D key's hand and the E key's together. The palm's steady weight makes no sound and is left out
     pub r_cross: f64, pub x_cross: f64, pub x_palm: f64, pub t_palm: f64, pub v_cross: f64, pub palm: f64,
-    /// two sticks: the resting stick's tip (r/a), where the other strikes it and where its hand holds it (m from its tip),
+    /// stick on stick: the resting stick's tip (r/a), where the other strikes it and where its hand holds it (m from its tip),
     /// the contact on the striking stick (m from its tip), speed × the plain stroke's, the resting hand's damping (N s/m)
     pub r_two: f64, pub x_hit: f64, pub x_hold: f64, pub x_two: f64, pub v_two: f64, pub hand_c_two: f64,
     /// A/D: Hertz stiffness (N/m^1.5) of one stick across the other
     pub k_wood: f64,
-    // the hoop (A/D: die-cast zinc, 14"): density, Young's and shear modulus, section (m²), second moment for bending
-    // out of its plane (m⁴), torsion constant (m⁴)
-    pub h_rho: f64, pub h_e: f64, pub h_g: f64, pub h_area: f64, pub h_i: f64, pub h_j: f64,
-    /// F: the hoop's frequency on the tension rods without bending (Hz); its loss factor
-    pub h_rods_hz: f64, pub h_eta: f64,
-    /// D: the effective section of air the hoop moves (m²), for its radiation
-    pub h_air: f64,
-    /// A/D: the drum without the hoop's own motion: mass (kg), its frequency on the stand (Hz)
-    pub shell_mass: f64, pub stand_hz: f64,
+    /// F: as `k_hoop` for the closed rimshot, whose thick butt half lies across the hoop
+    pub k_cross: f64,
+    /// the drum's body (modes from analysis/sd_rim.py): F: the loss factor of its metal (hoops, rods and their joints);
+    /// A/D: of the maple shell. A mode has both in the shares of its stiffness
+    pub h_eta: f64, pub s_eta: f64,
     /// the direction in which the stick pushes the head in the drum's modes: −1 inwards (the tables count outwards), +1 as
     /// the plain stroke does (docs/SNARE.md §10.7)
     pub push: f64,
-    /// levels, 1 = as computed (B). The stick's is ×2 (F: the recordings of the hoop alone and of the cross stick both
-    /// ask for it; the computed value is a bare rod's in free air)
+    /// levels, 1 = as computed (B): the stick, the hoops, the shell
     pub g_stick: f64, pub g_hoop: f64, pub g_shell: f64,
 }
 
@@ -80,18 +72,16 @@ impl Default for RimParams {
         RimParams {
             on: true, wires: true,
             len: 0.406, d: 0.015, e: 15.6e9, rho: 750.0,
-            eta: 0.012, hand_c: 1.0, hand_c_cross: 30.0,
-            k_hoop: 1.5e8, lambda_hoop: 0.12,
+            eta: 0.012, hand_c: 20.0, hand_c_cross: 30.0,
+            k_hoop: 3.0e8, lambda_hoop: 0.12,
             x_hand: 0.26,
-            x_rim: 0.05, v_rim: 0.8,
+            x_rim: 0.1, v_rim: 0.8,
             r_shot: 0.45, shot_gap: 3.0e-4, v_shot: 1.8,
             r_cross: 0.45, x_cross: 0.31, x_palm: 0.05, t_palm: 0.12, v_cross: 1.0, palm: 0.05,
-            r_two: 0.1, x_hit: 0.14, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8,
-            h_rho: 6600.0, h_e: 85.5e9, h_g: 32.0e9, h_area: 1.9e-4, h_i: 1.3e-8, h_j: 2.2e-9,
-            h_rods_hz: 2400.0, h_eta: 0.004, h_air: 3.5e-4,
-            shell_mass: 4.0, stand_hz: 15.0,
+            r_two: 0.1, x_hit: 0.14, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8, k_cross: 1.0e8,
+            h_eta: 0.002, s_eta: 0.016,
             push: -1.0,
-            g_stick: 2.0, g_hoop: 1.0, g_shell: 1.0,
+            g_stick: 1.0, g_hoop: 1.0, g_shell: 1.0,
         }
     }
 }
@@ -105,7 +95,7 @@ struct Rod {
     q: [f64; NM], q1: [f64; NM], q2: [f64; NM], a1: [f64; NM], a2: [f64; NM], b: [f64; NM],
     p_head: [f64; NM], p_hoop: [f64; NM], p_hand: [f64; NM],
     gap_hoop: f64, d_head: f64, d_hoop: f64,
-    k: f64, alpha: f64, lambda: f64,
+    k: f64, alpha: f64, lambda: f64, k_hoop: f64,
     hand_c: f64, hand_v: f64,
     age: u32, free_for: u32, hold: u32, struck: bool,
     acc: f64,
@@ -121,14 +111,42 @@ pub struct Rim {
     rods: Vec<Rod>,
     any: bool,
     // hoop
-    h_a1: [f64; HM], h_a2: [f64; HM], h_b: [f64; HM], h_q: [f64; HM], h_q1: [f64; HM], h_q2: [f64; HM], h_rad: [f64; HM], h_at: [f64; HM],
+    body: Bank, at: Vec<f64>, axial: Vec<f64>, tilt: Vec<f64>,
     h_on: bool,
-    // shell: axial displacement and tilt (as edge displacement), positive downwards
-    x: [f64; 2], x1: [f64; 2], k_rods: f64, inertia: f64, r_hoop: f64,
+    r_hoop: f64,
     /// per mode of the drum: the force on it per metre the shell's edge goes down (m = 0 and the cos part of m = 1)
     edge: Vec<f64>, edge_idx: Vec<(u32, u8)>,
     // radiation of the stick's bending modes and its rigid motion
     s_rad: [f64; NM], lp: f64, lp_k: f64,
+}
+
+/// modes of a structure (mass-normalised): recursion, force input, radiation, state
+struct Bank { a1: Vec<f64>, a2: Vec<f64>, b: Vec<f64>, rad: Vec<f64>, q: Vec<f64>, q1: Vec<f64>, q2: Vec<f64> }
+impl Bank {
+    fn new(modes: impl Iterator<Item = (f64, f64, f64)>, dt: f64) -> Self {
+        let mut s = Bank { a1: vec![], a2: vec![], b: vec![], rad: vec![], q: vec![], q1: vec![], q2: vec![] };
+        for (f, eta, rad) in modes {
+            let w = 2.0 * PI * f;
+            let (a1, a2, b) = if w * dt < 0.9 * PI { pole(w, 0.5 * eta * w, dt) } else { (0.0, 0.0, 0.0) };
+            s.a1.push(a1); s.a2.push(a2); s.b.push(b); s.rad.push(if b > 0.0 { rad * second(w, dt) } else { 0.0 });
+        }
+        let n = s.b.len();
+        s.q = vec![0.0; n]; s.q1 = vec![0.0; n]; s.q2 = vec![0.0; n];
+        s
+    }
+    fn step(&mut self) {
+        for i in 0..self.q.len() {
+            let n = self.a1[i] * self.q[i] - self.a2[i] * self.q1[i];
+            self.q2[i] = self.q1[i]; self.q1[i] = self.q[i]; self.q[i] = n;
+        }
+    }
+    /// (pressure, the largest mode's part)
+    fn sound(&self) -> (f64, f64) {
+        let (mut y, mut e) = (0.0, 0.0f64);
+        for i in 0..self.q.len() { let v = self.rad[i] * (self.q[i] - 2.0 * self.q1[i] + self.q2[i]); y += v; e = e.max(v.abs()); }
+        (y, e)
+    }
+    fn reset(&mut self) { for x in self.q.iter_mut().chain(self.q1.iter_mut()).chain(self.q2.iter_mut()) { *x = 0.0; } }
 }
 
 /// free–free bending: β L
@@ -167,18 +185,6 @@ fn line_rms(k: f64, l: f64, shape: &dyn Fn(f64) -> f64) -> f64 {
     (s / nt as f64).sqrt()
 }
 
-/// the same for a ring of radius r moving along its axis with cos nφ
-fn ring_rms(k: f64, r: f64, n: usize) -> f64 {
-    let nt = 60;
-    let mut s = 0.0;
-    for it in 0..nt {
-        let mu = (it as f64 + 0.5) / nt as f64;
-        let i = 2.0 * PI * r * crate::bessel::jn(n, k * r * (1.0 - mu * mu).sqrt());
-        s += i * i * mu * mu * if n == 0 { 1.0 } else { 0.5 };
-    }
-    (s / nt as f64).sqrt()
-}
-
 /// a decaying two-pole: (a1, a2, b) for unit mass
 fn pole(w: f64, g: f64, dt: f64) -> (f64, f64, f64) {
     let r = (-g * dt).exp();
@@ -188,34 +194,14 @@ fn pole(w: f64, g: f64, dt: f64) -> (f64, f64, f64) {
 
 impl Rim {
     /// `edge`: per mode (index, order m, force per metre of edge displacement outwards); `n` = number of the drum's modes
-    pub fn new(p: RimParams, radius: f64, depth: f64, sr: f64, n: usize, edge: Vec<(u32, u8, f64)>) -> Self {
+    pub fn new(p: RimParams, tab: &[BodyMode], radius: f64, sr: f64, n: usize, edge: Vec<(u32, u8, f64)>) -> Self {
         let dt = 1.0 / sr;
         let r = radius + 0.009;
-        let rod = Rod { on: false, touch: false, head: false, hoop: false, cross: false, w: vec![0.0; n], g_w: 0.0, q: [0.0; NM], q1: [0.0; NM], q2: [0.0; NM], a1: [0.0; NM], a2: [0.0; NM], b: [0.0; NM], p_head: [0.0; NM], p_hoop: [0.0; NM], p_hand: [0.0; NM], gap_hoop: 0.0, d_head: 0.0, d_hoop: 0.0, k: 0.0, alpha: 1.5, lambda: 0.0, hand_c: 0.0, hand_v: 0.0, age: 0, free_for: 0, hold: 0, struck: false, acc: 0.0, two: false, s: [0.0; NM], s1: [0.0; NM], s2: [0.0; NM], sa1: [0.0; NM], sa2: [0.0; NM], sb: [0.0; NM], p_hit: [0.0; NM], p_s: [0.0; NM], d_hit: 0.0, s_touch: false };
-        let mut s = Rim { p, sr, dt, rods: vec![rod; RODS], any: false, h_a1: [0.0; HM], h_a2: [0.0; HM], h_b: [0.0; HM], h_q: [0.0; HM], h_q1: [0.0; HM], h_q2: [0.0; HM], h_rad: [0.0; HM], h_at: [0.0; HM], h_on: false,
-            x: [0.0; 2], x1: [0.0; 2], k_rods: 0.0, inertia: p.shell_mass * (radius * radius / 2.0 + depth * depth / 12.0), r_hoop: r,
+        let rod = Rod { on: false, touch: false, head: false, hoop: false, cross: false, w: vec![0.0; n], g_w: 0.0, q: [0.0; NM], q1: [0.0; NM], q2: [0.0; NM], a1: [0.0; NM], a2: [0.0; NM], b: [0.0; NM], p_head: [0.0; NM], p_hoop: [0.0; NM], p_hand: [0.0; NM], gap_hoop: 0.0, d_head: 0.0, d_hoop: 0.0, k: 0.0, alpha: 1.5, lambda: 0.0, k_hoop: 0.0, hand_c: 0.0, hand_v: 0.0, age: 0, free_for: 0, hold: 0, struck: false, acc: 0.0, two: false, s: [0.0; NM], s1: [0.0; NM], s2: [0.0; NM], sa1: [0.0; NM], sa2: [0.0; NM], sb: [0.0; NM], p_hit: [0.0; NM], p_s: [0.0; NM], d_hit: 0.0, s_touch: false };
+        let mut s = Rim { p, sr, dt, rods: vec![rod; RODS], any: false, body: Bank::new(tab.iter().map(|m| (m.f, if m.f < 60.0 { 1.0 } else { m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta }, (m.shell * p.g_shell).hypot(m.hoops * p.g_hoop))), dt),
+            at: tab.iter().map(|m| m.at).collect(), axial: tab.iter().map(|m| m.axial).collect(), tilt: tab.iter().map(|m| m.tilt).collect(), h_on: false,
+            r_hoop: r,
             edge: edge.iter().map(|e| e.2).collect(), edge_idx: edge.iter().map(|e| (e.0, e.1)).collect(), s_rad: [0.0; NM], lp: 0.0, lp_k: 0.0 };
-        // the hoop: bending out of its plane with twist, on the rods' foundation
-        let ra = p.h_rho * p.h_area;
-        let wf = 2.0 * PI * p.h_rods_hz;
-        let mass = ra * 2.0 * PI * r;
-        s.k_rods = mass * wf * wf;
-        let mut i = 0;
-        for n in 0..=HOOP_N { for sin in 0..if n == 0 { 1 } else { 2 } {
-            let nn = (n * n) as f64;
-            let wb2 = if n < 2 { 0.0 } else { p.h_e * p.h_i / (ra * r.powi(4)) * nn * (nn - 1.0) * (nn - 1.0) / (nn + p.h_e * p.h_i / (p.h_g * p.h_j)) };
-            // the rods stand at ten points and the casting is not even: the pairs split by about ±1 % (D)
-            let w = (wb2 + wf * wf).sqrt() * (1.0 + if n == 0 { 0.0 } else if sin == 1 { 0.011 } else { -0.009 });
-            if w * dt < 0.9 * PI {
-                let (a1, a2, b) = pole(w, 0.5 * p.h_eta * w, dt);
-                s.h_a1[i] = a1; s.h_a2[i] = a2; s.h_b[i] = b / (mass * if n == 0 { 1.0 } else { 0.5 });
-                s.h_rad[i] = RHO_AIR * p.h_air * w / (4.0 * PI * C_AIR) * ring_rms(w / C_AIR, r, n) * second(w, dt);
-                // the player's side of the hoop lies at a general angle to the pairs' axes
-                let th = 0.6 * n as f64;
-                s.h_at[i] = if sin == 1 { th.sin() } else { th.cos() };
-            }
-            i += 1;
-        } }
         // the stick's bending modes
         let c = p.d / 4.0 * (p.e / p.rho).sqrt();
         let s_air = 2.0 * PI * p.d * p.d / 4.0;
@@ -236,7 +222,7 @@ impl Rim {
     pub fn reset(&mut self) {
         for r in self.rods.iter_mut() { r.on = false; r.touch = false; }
         self.any = false; self.h_on = false; self.lp = 0.0;
-        self.h_q = [0.0; HM]; self.h_q1 = [0.0; HM]; self.h_q2 = [0.0; HM]; self.x = [0.0; 2]; self.x1 = [0.0; 2];
+        self.body.reset();
     }
 
     /// r/a of the tip on the head for this stroke, and the angle (the stick lies along a diameter through the player's side)
@@ -290,7 +276,7 @@ impl Rim {
             r.s[0] = head - 2.0 * dt * v0; r.s[1] = -2.0 * dt * v1;
             r.s1[0] = r.s[0] - dt * v0; r.s1[1] = r.s[1] - dt * v1;
         }
-        // the stick turns about the hand (held) or about its tip (cross stick): speed u(x) = vm (x − x0) / (x1 − x0)
+        // the stick turns about the hand (held) or about its tip (closed rimshot): speed u(x) = vm (x − x0) / (x1 − x0)
         let (x0, x1, vm) = if two { (0.0, 1.0, 0.0) } else if cross { (x_tip, x_hoop, v * p.v_cross) } else if shot { (x_hand, x_tip, v * p.v_shot) } else { (x_hand, x_hoop, v * p.v_rim) };
         let slope = vm / (x1 - x0) * p.len;             // per ξ
         let v0 = slope * (0.5 - x0 / p.len);
@@ -303,7 +289,7 @@ impl Rim {
         r.q2[0] = r.q1[0]; r.q2[1] = r.q1[1];
         // the hoop's surface where the shaft would be with the tip at the head, further by the gap of a rimshot
         r.gap_hoop = head + if shot { p.shot_gap * (1.0 + u) } else { 0.0 };
-        r.g_w = g_w; r.k = k; r.alpha = alpha; r.lambda = lambda;
+        r.g_w = g_w; r.k = k; r.k_hoop = if cross { p.k_cross } else { p.k_hoop }; r.alpha = alpha; r.lambda = lambda;
         r.d_head = -1.0; r.d_hoop = -1.0;
         r.hand_c = hc; r.hand_v = slope * (x_hand - x0) / p.len;
         r.on = true; r.touch = true; r.head = cross || shot || two; r.hoop = true; r.cross = cross || two;
@@ -321,11 +307,8 @@ impl Rim {
         // hoop: free step
         let mut hoop_u = 0.0;
         let mut hoop_c = 0.0;
-        for i in 0..HM {
-            let n = self.h_a1[i] * self.h_q[i] - self.h_a2[i] * self.h_q1[i];
-            self.h_q2[i] = self.h_q1[i]; self.h_q1[i] = self.h_q[i]; self.h_q[i] = n;
-            hoop_u += self.h_at[i] * n; hoop_c += self.h_at[i] * self.h_at[i] * self.h_b[i];
-        }
+        if self.h_on { self.body.step(); }
+        for i in 0..self.at.len() { hoop_u += self.at[i] * self.body.q[i]; hoop_c += self.at[i] * self.at[i] * self.body.b[i]; }
         let mut f_hoop_all = 0.0;
         let mut acc = 0.0;
         let mut any = false;
@@ -340,7 +323,7 @@ impl Rim {
                 r.s2[i] = r.s1[i]; r.s1[i] = r.s[i]; r.s[i] = n;
             } }
             if r.touch {
-                // the hand: carries the stick on until it lands, then stops; the palm presses (cross stick)
+                // the hand: carries the stick on until it lands, then stops; the palm presses (closed rimshot)
                 let vh = (r.p_hand[0] * (r.q1[0] - r.q2[0]) + r.p_hand[1] * (r.q1[1] - r.q2[1])) / dt;
                 let fh = -r.hand_c * (vh - if r.struck { 0.0 } else { r.hand_v });
                 for i in 0..2 { r.q[i] += r.b[i] * r.p_hand[i] * fh; }
@@ -366,7 +349,7 @@ impl Rim {
                         let o = (f1, f2, f3);
                         f3 = if r.s_touch { hertz(d3 + c13 * f1 + c23 * f2, c33, self.p.k_wood, 1.5, self.p.lambda_hoop, r.d_hit, dt) } else { 0.0 };
                         f1 = hertz(d1 - c12 * f2 + c13 * f3, c11, r.k, r.alpha, r.lambda, r.d_head, dt);
-                        f2 = hertz(d2 - c12 * f1 + c23 * f3, c22, self.p.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt);
+                        f2 = hertz(d2 - c12 * f1 + c23 * f3, c22, r.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt);
                         if (f1 - o.0).abs() + (f2 - o.1).abs() + (f3 - o.2).abs() < 1e-6 { break; }
                     }
                     let gone = r.d_hit > 0.0 && f3 == 0.0;
@@ -383,7 +366,7 @@ impl Rim {
                     for _ in 0..12 {
                         let o = (f1, f2);
                         f1 = if r.head { hertz(d1 - c12 * f2, c11, r.k, r.alpha, r.lambda, r.d_head, dt) } else { 0.0 };
-                        f2 = hertz(d2 - c12 * f1, c22, self.p.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt);
+                        f2 = hertz(d2 - c12 * f1, c22, r.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt);
                         if (f1 - o.0).abs() + (f2 - o.1).abs() < 1e-6 { break; }
                     }
                 }
@@ -397,7 +380,7 @@ impl Rim {
                     r.free_for = 0;
                 } else if r.struck { r.free_for += 1; }
                 acc -= (f1 + f2) * r.b[0] / (dt * dt);
-                // the hand takes the stick away after the rebound; the cross stick stays until the palm lifts
+                // the hand takes the stick away after the rebound; the closed rimshot stays until the palm lifts
                 if (!r.cross && r.free_for as f64 > 0.004 * self.sr) || (r.cross && r.age > r.hold) || r.age as f64 > 0.5 * self.sr { r.touch = false; }
             }
             let mut e = 0.0f64;
@@ -413,23 +396,16 @@ impl Rim {
         // the stick's motion as a whole
         self.lp = self.lp_k * self.lp + (1.0 - self.lp_k) * acc;
         out += self.p.g_stick * self.s_rad[0] * (acc - self.lp);
-        // the hoop
-        if f_hoop_all > 0.0 { self.h_on = true; for i in 0..HM { self.h_q[i] += self.h_b[i] * self.h_at[i] * f_hoop_all; } }
+        // the body: hoops, rods, lugs, shell
+        if f_hoop_all > 0.0 { self.h_on = true; for i in 0..self.at.len() { self.body.q[i] += self.body.b[i] * self.at[i] * f_hoop_all; } }
         if self.h_on {
-            let mut e = 0.0f64;
-            for i in 0..HM { let v = self.h_rad[i] * (self.h_q[i] - 2.0 * self.h_q1[i] + self.h_q2[i]); out += self.p.g_hoop * v; e = e.max(v.abs()); }
-            // the rods pull the shell after the hoop: along the axis (order 0) and as a tilt (order 1, towards the player)
-            let ws = 2.0 * PI * self.p.stand_hz;
-            let tilt = self.h_at[1] * self.h_q[1] + self.h_at[2] * self.h_q[2];
-            let a0 = self.k_rods * self.h_q[0] / self.p.shell_mass;
-            let a1 = self.k_rods * 0.5 * tilt * self.r_hoop * self.r_hoop / self.inertia;
-            for (j, a) in [a0, a1].into_iter().enumerate() {
-                let n = 2.0 * self.x[j] - self.x1[j] + dt * dt * (a - ws * ws * self.x[j]) - ws * dt * (self.x[j] - self.x1[j]);
-                self.x1[j] = self.x[j]; self.x[j] = n;
-            }
-            let g = self.p.g_shell;
-            for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) { q[i as usize] += self.p.push * g * b[i as usize] * f * self.x[(m & 1) as usize]; }
-            if e < 1e-7 && !any && self.x.iter().all(|x| x.abs() < 1e-10) { self.h_on = false; self.h_q = [0.0; HM]; self.h_q1 = [0.0; HM]; self.h_q2 = [0.0; HM]; self.x = [0.0; 2]; self.x1 = [0.0; 2]; }
+            let (y, e) = self.body.sound();
+            out += y;
+            // the shell's motion as a whole takes the heads' edges along: along the axis (order 0) and as a tilt (order 1)
+            let (mut x0, mut x1) = (0.0, 0.0);
+            for i in 0..self.at.len() { x0 += self.axial[i] * self.body.q[i]; x1 += self.tilt[i] * self.body.q[i]; }
+            for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) { q[i as usize] += self.p.push * b[i as usize] * f * if m & 1 == 0 { x0 } else { x1 }; }
+            if e < 1e-7 && !any { self.h_on = false; self.body.reset(); }
         }
         (f_head, out)
     }

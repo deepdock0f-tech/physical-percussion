@@ -264,7 +264,7 @@ pub struct Params {
     /// D: the snares of each drum are set by its player: per size (in the order of the size presets), the wires'
     /// tension (N) and preload (m) in place of `wire_tension` / `wire_preload` (0 = use those)
     pub wire_by_size: [(f64, f64); 3],
-    /// the strokes with the hoop: rimshot, hoop alone, cross stick (docs/SNARE.md §10)
+    /// the strokes with the hoop: rimshot, hoop alone, closed rimshot, stick on stick (docs/SNARE.md §10)
     pub rim: RimParams,
 }
 
@@ -688,7 +688,7 @@ impl Snare {
         let rad = sd.radial.clone();
         sd.radial = perm.iter().flat_map(|&i| rad[i * NR..(i + 1) * NR].iter().cloned()).collect();
         let edge = (0..n).filter(|&i| sd.edge_f[i] != 0.0).map(|i| (i as u32, sd.m[i] as u8, sd.edge_f[i])).collect();
-        if p.rim.on { sd.rim = Some(Rim::new(p.rim, a, l, sr, n, edge)); }
+        if p.rim.on { sd.rim = Some(Rim::new(p.rim, crate::snare_rim_table::BODIES[si], a, sr, n, edge)); }
         sd.nc = sd.cidx.len(); sd.nh = sd.hidx.len();
         sd.zpsi = zone_mid.iter().flat_map(|&j| psi_rows[j].iter().cloned()).collect();
         sd.psi = psi_rows.into_iter().flatten().collect();
@@ -1613,8 +1613,8 @@ mod tests {
         assert!(tail(&x) < tail(&y));
     }
 
-    /// §10: the three strokes with the hoop: finite, louder with velocity, below full scale, quiet at the end, and the
-    /// stick's place decides the sound: the hoop alone has little of the head's low modes, the cross stick rings at the
+    /// §10: the strokes with the hoop: finite, louder with velocity, below full scale, quiet at the end, and the
+    /// stick's place decides the sound: the hoop alone has little of the head's low modes, the closed rimshot rings at the
     /// stick's own bending modes near 1 kHz
     #[test]
     fn strokes_with_the_hoop() {
@@ -1641,7 +1641,7 @@ mod tests {
             assert!(low[0].0 > 10.0 * low[1].0, "rimshot: the head sounds, unlike with the hoop alone");
             assert!(low[1].2 > 10.0 * low[1].0, "hoop alone: no head");
             assert!(low[2].1 / low[2].0 > 2.0 * low[0].1 / low[0].0, "closed rimshot: the stick's second mode over the head, more than in an open one");
-            assert!(low[3].0 > low[1].0, "two sticks: the head sounds more than with the hoop alone");
+            assert!(low[3].0 > low[1].0, "stick on stick: the head sounds more than with the hoop alone");
             // every kind of stroke right after another, and a stop
             for (i, art) in [Art::Extra(3), Art::Hit, Art::Extra(0), Art::Extra(2), Art::Extra(1), Art::Extra(4), Art::Extra(3), Art::Muted, Art::Extra(4), Art::Extra(1)].into_iter().cycle().take(40).enumerate() {
                 sd.strike(stroke(1.0, art, false));
