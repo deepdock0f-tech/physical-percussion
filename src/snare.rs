@@ -119,6 +119,8 @@ pub struct Params {
     /// D: r/a of the usual strike spot (strike position 0.5); the hands at θ = ±hand_dth; scatter of the spot
     pub r_usual: f64,
     pub hand_dth: f64,
+    /// D: r/a of the strike spot of buzz-roll strokes (players move towards the edge for soft rolls); 0 = r_usual
+    pub roll_r: f64,
     pub strike_jitter: f64,
     /// D: the mass that takes part in the impact / the stick's mass (the stick pivots in the hand)
     pub beater_mass_scale: f64,
@@ -276,7 +278,7 @@ impl Default for Params {
             listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_by_size: [true, false, false],
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
-            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
+            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
             buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
@@ -1147,7 +1149,9 @@ impl Model for Snare {
         self.set_snares(s.art != Art::Extra(2));
         self.hand = !self.hand;
         let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
-        let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
+        let buzz_roll = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && self.p.roll_r > 0.0;
+        let r_usual = if buzz_roll { self.p.roll_r } else { self.p.r_usual };
+        let r = (position_to_r(s.position, r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
         let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
         let v = vel_to_speed(s.vel);
         let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
