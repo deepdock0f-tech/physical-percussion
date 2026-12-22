@@ -760,6 +760,8 @@ impl Snare {
         (lo, hi, kw)
     }
     pub fn n_high_modes(&self) -> usize { self.nh }
+    /// Diagnostics: the snare head's largest displacement at the wires' sampling points (m, low modes, rest shape included)
+    pub fn carry_disp_max(&self) -> f64 { self.wc.iter().fold(0.0f64, |m, v| m.max(v.abs())) }
     /// Diagnostics: the active sticks' kinetic energy (J) and whether any is touching the head
     pub fn stick_ke(&self) -> (f64, bool) {
         let mut e = 0.0; let mut on = false;

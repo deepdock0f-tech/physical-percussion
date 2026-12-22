@@ -93,7 +93,7 @@ fn main() {
                 if energy && k_e % (0.01 * sr()) as usize == 0 && k_e < (0.4 * sr()) as usize { let (lo, hi, kw) = if std::env::var("SD_ENERGY").map(|v| v == "2").unwrap_or(false) { sd.energies_scheme(320.0) } else { sd.energies(320.0) }; println!("    E {tag} t {:5.0} ms  head<320 {:10.3e}  head>320 {:10.3e}  wires KE {:10.3e}", k_e as f64 / sr() * 1e3, lo, hi, kw); }
                 if std::env::var("SD_CONTACT").is_ok() && tag == "on" && [0usize, 2, 5, 10, 20, 50, 100].iter().any(|&ms| k_e == (ms as f64 * 1e-3 * sr()) as usize) {
                     let c = sd.wire_contact();
-                    println!("    C t {:4.0} ms  in contact: {}", k_e as f64 / sr() * 1e3, c.iter().map(|x| format!("{:3.0}%", 100.0 * x.0)).collect::<Vec<_>>().join(" "));
+                    println!("    C t {:4.0} ms  head {:6.1} um  in contact: {}", k_e as f64 / sr() * 1e3, sd.carry_disp_max() * 1e6, c.iter().map(|x| format!("{:3.0}%", 100.0 * x.0)).collect::<Vec<_>>().join(" "));
                     println!("                force N   : {}", c.iter().map(|x| format!("{:5.2}", x.1)).collect::<Vec<_>>().join(" "));
                     println!("                gap um    : {}", c.iter().map(|x| format!("{:5.1}", -x.2 * 1e6)).collect::<Vec<_>>().join(" "));
                 }
