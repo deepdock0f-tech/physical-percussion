@@ -26,6 +26,39 @@ const ST_MODES: usize = 20;
 
 /// Dot product with four partial sums (lets the compiler use SIMD; the order of the additions differs from a plain loop)
 #[inline]
+/// Eigenvalues and eigenvectors (columns of v, row-major n×n) of a symmetric matrix, cyclic Jacobi (analysis paths only)
+fn jacobi_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut a = a.to_vec();
+    let mut v = vec![0.0; n * n];
+    for i in 0..n { v[i * n + i] = 1.0; }
+    for _sweep in 0..60 {
+        let off: f64 = (0..n).flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| (i, j))).map(|(i, j)| a[i * n + j] * a[i * n + j]).sum();
+        let diag: f64 = (0..n).map(|i| a[i * n + i] * a[i * n + i]).sum();
+        if off <= 1e-24 * diag { break; }
+        for p in 0..n { for q in p + 1..n {
+            let apq = a[p * n + q];
+            if apq.abs() < 1e-300 { continue; }
+            let th = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
+            let t = th.signum() / (th.abs() + (th * th + 1.0).sqrt());
+            let t = if th == 0.0 { 1.0 } else { t };
+            let c = 1.0 / (t * t + 1.0).sqrt(); let sn = t * c;
+            for k in 0..n {
+                let (akp, akq) = (a[k * n + p], a[k * n + q]);
+                a[k * n + p] = c * akp - sn * akq; a[k * n + q] = sn * akp + c * akq;
+            }
+            for k in 0..n {
+                let (apk, aqk) = (a[p * n + k], a[q * n + k]);
+                a[p * n + k] = c * apk - sn * aqk; a[q * n + k] = sn * apk + c * aqk;
+            }
+            for k in 0..n {
+                let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
+                v[k * n + p] = c * vkp - sn * vkq; v[k * n + q] = sn * vkp + c * vkq;
+            }
+        } }
+    }
+    ((0..n).map(|i| a[i * n + i]).collect(), v)
+}
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     let n = a.len().min(b.len());
     let (a, b) = (&a[..n], &b[..n]);
@@ -66,6 +99,15 @@ pub struct Params {
     pub listener_theta: f64,
     pub listener_phi: f64,
     pub listener_r: f64,
+    /// B: the far field of the table's modes (below `free_fmax`, Hz) as from the drum in free air (two heads on a closed
+    /// shell, air going round the rim), not from baffled heads: analysis/sd_unbaffled.py, src/snare_free_table.rs (§7.13)
+    pub free_field: bool,
+    pub free_fmax: f64,
+    /// B: the radiation loss of each table mode from the same free-air solution (radiated power over what `gamma_rad`
+    /// stands for, src/snare_free_table.rs POWER), every size; off = the baffled-head loss (§7.16)
+    pub free_loss: bool,
+    /// per size (5", 6.5", piccolo): free_field for that size only (the owner's choice, 2026-12-21: the 5")
+    pub free_by_size: [bool; 3],
     /// D: the hand on the batter head (muted strokes): a disc at r/a, θ = π, radius (m), mass, damping, stiffness per area
     pub mute_r: f64,
     pub mute_radius: f64,
@@ -80,6 +122,19 @@ pub struct Params {
     /// D: r/a of the usual strike spot (strike position 0.5); the hands at θ = ±hand_dth; scatter of the spot
     pub r_usual: f64,
     pub hand_dth: f64,
+    /// D: r/a of the strike spot of buzz-roll strokes (players move towards the edge for soft rolls); 0 = r_usual
+    pub roll_r: f64,
+    /// D: the stroke speed (m/s) at which a buzz-roll stroke is pressed with `buzz_force`; the force follows the speed
+    /// (2.14 m/s: a roll stroke at velocity 72, as auditioned, docs/SNARE.md §7.17). 0 = a fixed force
+    pub buzz_v_ref: f64,
+    /// D: strike spot by dynamics (owner: p at about 8–9 of 10 from the centre, f at about 3); r/a at p (velocity 49)
+    /// and at f (velocity 96), linear between and held outside; r_soft 0 = off (r_usual)
+    pub r_soft: f64,
+    pub r_loud: f64,
+    /// D: `r_soft` per size where `r_soft` is 0 (the owner's choice, 2026-12-22: 6.5" only, docs/SNARE.md §7.16)
+    pub r_soft_by_size: [f64; 3],
+    /// the spot of the position's Auto setting (r/a at p, at f): the owner's description of the playing (A')
+    pub r_auto: (f64, f64),
     pub strike_jitter: f64,
     /// D: the mass that takes part in the impact / the stick's mass (the stick pivots in the hand)
     pub beater_mass_scale: f64,
@@ -98,6 +153,24 @@ pub struct Params {
     pub buzz_lift: f64,
     /// D: while pressing, the hand also damps the stick's motion at this rate (1/s), so the bounces die away
     pub buzz_damp: f64,
+    /// D: the fingers' spring on the stick while pressing (N/m): the pressing force falls as the tip goes into the head
+    /// (buzz_force at the head's surface), so a light grip lets the stick bounce back quickly. 0 = a constant force
+    pub buzz_grip_k: f64,
+    /// D: the back fingers trap the rebound: while pressing, the stick's motion away from the head is damped at this
+    /// rate (1/s); its motion towards the head is not. 0 = none
+    pub buzz_trap: f64,
+    /// analysis only: the table modes' radiation loss at most this (1/s); infinity = as computed
+    pub gamma_rad_cap: f64,
+    /// D: the snare beds: the snare head's bearing edge dips this far (m) where the wires cross it (φ = 0 and π), over
+    /// ± bed_half (rad) and tapering to the full edge over bed_taper (rad) more. The head's rest shape is then the
+    /// harmonic function with those edge values; the wires meet that shape. 0 = no beds (the head flat)
+    pub bed_depth: f64,
+    /// analysis only: 0 = the wires' forces do not drive the snare head's modes above wire_fmax
+    pub zone_drive: f64,
+    pub bed_half: f64,
+    pub bed_taper: f64,
+    /// analysis only: the stick meets a rigid, unmoving surface at the head's rest position (the head is not driven)
+    pub rigid_head: bool,
     /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
     pub buzz_var: f64,
     /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
@@ -142,6 +215,13 @@ pub struct Params {
     /// D: extra loss of the snare head's high modes (above wire_fmax) while the snares lie on it (1/s): the wires
     /// damp them, and their motion is not fed back to the contact that would do it (§5.3)
     pub wire_hi_gamma: f64,
+    /// the wires' contact solved so that it keeps energy (docs/SNARE.md §7.14): the force is the contact potential's
+    /// difference over two steps (centred, after Bilbao), all nodes at once with the head's shared compliance (Newton
+    /// over the sampling points; the high modes' zones on their diagonal), the high modes' displacement fed back.
+    /// false = the earlier per-node implicit (backward) step, which loses energy at every contact
+    pub wire_cons: bool,
+    /// analysis only: the stick contact's Hunt–Crossley damping λ in place of the beater's (< 0 = the beater's)
+    pub contact_lambda: f64,
     /// level only: velocity 127 peaks below −1 dBFS in every size, snares on or off (as the Gran Cassa)
     pub out_gain: f64,
     /// D/F: the wires' own rattle above what the head's modes carry (§5.4): each node's rise in contact force this
@@ -185,6 +265,11 @@ pub struct Params {
     pub wire_by_size: [(f64, f64); 3],
 }
 
+/// Strike position (0..1, docs/SPEC.md §4b): at or above `POSITION_AUTO` the spot follows the dynamics (Auto); the
+/// manual range reaches the edge at `POSITION_EDGE` (the parameter's step below its top; CC 126 is above it too)
+pub const POSITION_AUTO: f64 = 0.995;
+pub const POSITION_EDGE: f64 = 0.99;
+
 impl Params {
     /// The full physical model (docs/SNARE.md §7.7): the heads' modes to 10 / 12 kHz, the wires at about one node per
     /// coil turn, no noise rattle. Slow (about 6 times the default); the references are matched with this first, and
@@ -209,18 +294,22 @@ impl Default for Params {
             batter_fmax: 4000.0, carry_fmax: 2500.0, m_hi: 30,
             gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 2.0, shell_mobility: 6.0e-11,
             e_mod: 1.5e9, poisson: 0.38, berger: true,
-            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0,
+            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_loss: false, free_by_size: [true, false, false],
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
-            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
-            beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
-            wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
-            wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
+            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, buzz_v_ref: 2.14, r_soft: 0.0, r_loud: 0.3, r_soft_by_size: [0.0, 0.85, 0.0], r_auto: (0.85, 0.3), strike_jitter: 0.02,
+            // roll (the owner's choice 2026-12-22, docs/SNARE.md §7.15, "roll5"): the stick flies free between bounces
+            // (no grip spring, no damping, pressed for the whole stroke), struck harder
+            beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 1.5, roll_max_speed: 3.0,
+            buzz_force: 1.7, buzz_frac: 1.0, buzz_lift: 0.3, buzz_damp: 0.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 1.0, buzz_first_scale: 0.65, buzz_by_size: [(0.0, 0.0); 3],
+            // wires (roll4/roll5, the owner's choice 2026-12-22): four sets of unequal tension (35 N ± 90 %, D: fitted,
+            // docs/SNARE.md §7.15), lightly pressed
+            wire_strands: 20, wire_groups: 4, wire_nodes: 6, wire_samples: 6,
+            wire_mu: 1.5e-3, wire_tension: 35.0, wire_width: 0.08, wire_spread: 1.8, wire_preload: 5.0e-5, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
-            wire_hi_gamma: 100.0,
+            wire_hi_gamma: 100.0, wire_cons: false, contact_lambda: -1.0,
             out_gain: 0.02,
-            sizzle_gain: 0.1, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0, sizzle_by_size: [0.12, 0.0, 0.0], sizzle_tau_by_size: [0.01, 0.0, 0.0],
+            sizzle_gain: 0.05, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0, sizzle_by_size: [0.0, 0.0, 0.0], sizzle_tau_by_size: [0.01, 0.0, 0.0],
             hi_gain: 0.04, hi_tau: 0.015, hi_hp: 3500.0, hi_mid: 5500.0, hi_gain2: 0.06, hi_tau2: 0.003, hi_lp: 10000.0,
             stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
             stick_f_max: 16000.0, stick_sigma_exp: 2.0,
@@ -246,6 +335,8 @@ struct Mallet {
     press_acc: f64,
     /// the stick's own modes ring (bank of this slot)
     stick: bool,
+    /// the contact force in the last tick (N), for analysis
+    f_now: f64,
 }
 
 /// Radiation loss (1/s, amplitude) of a mode of unit modal mass radiating from one side of a baffled head (Rayleigh
@@ -328,12 +419,19 @@ pub struct Snare {
     node_c: Vec<f64>,
     node_den: Vec<f64>,
     node_li: Vec<usize>,
+    node_bed: Vec<f64>,
     node_ri: Vec<usize>,
     // the head at the sampling points, and the forces on them; one more slot at the end that stays 0 (the rim)
     wc: Vec<f64>,
     fc: Vec<f64>,
     wire_end: f64,
     snares_on: bool,
+    // wire_cons: the head's compliance between sampling points (Σ b φ φ) and of each zone (diagonal), the penetration of
+    // each node at the last two steps, Newton's warm start and scratch
+    hlo: Vec<f64>, hz: Vec<f64>, hzf: Vec<f64>, zpc: Vec<f64>, zbpc: Vec<f64>, ylo_p: Vec<f64>, yz_p: Vec<f64>, wd0: Vec<f64>, wdm1: Vec<f64>, wire_hist: bool, rest_wd: Vec<f64>,
+    ylo: Vec<f64>, yz: Vec<f64>, zd: Vec<f64>, w_s: Vec<f64>, w_f: Vec<f64>, w_k: Vec<f64>, w_x: Vec<f64>, w_uf: Vec<f64>,
+    w_glo: Vec<f64>, w_gz: Vec<f64>, w_rlo: Vec<f64>, w_rz: Vec<f64>, w_a: Vec<f64>, w_j: Vec<f64>, w_wz: Vec<f64>, w_kz: Vec<f64>, w_tmp: Vec<f64>, w_d: Vec<f64>,
+    pub newton_max: usize,
     pub wire_force: f64,
     // rest state with the snares on (the heads pressed by the wires), to return to on silence
     rest_q: Vec<f64>,
@@ -379,6 +477,7 @@ impl Snare {
             if t > 0.0 { p.wire_tension = t; }
             if pre > 0.0 { p.wire_preload = pre; }
         }
+        if let Some(&r) = p.r_soft_by_size.get(si) { if r > 0.0 && p.r_soft == 0.0 { p.r_soft = r; } }
         if let Some(&g) = p.sizzle_by_size.get(si) { if g > 0.0 && p.sizzle_gain > 0.0 { p.sizzle_gain = g; } }
         if let Some(&t) = p.sizzle_tau_by_size.get(si) { if t > 0.0 { p.sizzle_tau = t; } }
         if let Some(&(f, m)) = p.buzz_by_size.get(si) {
@@ -399,8 +498,8 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_ri: vec![], wc: vec![], fc: vec![],
-            wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], zpc: vec![], zbpc: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
+            wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
             rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
@@ -441,6 +540,16 @@ impl Snare {
         let pad = samples.len();
         sd.node_li = sd.node_left.iter().map(|&l| if l == usize::MAX { pad } else { l }).collect();
         sd.node_ri = sd.node_right.iter().map(|&r| if r == usize::MAX { pad } else { r }).collect();
+        // the head's rest shape over the snare beds at each node (Poisson integral of the edge's dips)
+        sd.node_bed = if p.bed_depth > 0.0 {
+            const NF: usize = 400;
+            let edge = |ph: f64| { let d = ph.sin().atan2(ph.cos()).abs(); let d = d.min(PI - d);
+                if d <= p.bed_half { -p.bed_depth } else if d < p.bed_half + p.bed_taper { -p.bed_depth * (1.0 - (d - p.bed_half) / p.bed_taper) } else { 0.0 } };
+            let nq = 4096;
+            let coef: Vec<f64> = (0..=NF).map(|n| { let mut c = 0.0; for i in 0..nq { let ph = 2.0 * PI * (i as f64 + 0.5) / nq as f64; c += edge(ph) * (n as f64 * ph).cos(); } c * 2.0 / nq as f64 }).collect();
+            nodes.iter().map(|&(x, y)| { let r = ((x * x + y * y).sqrt() / a).min(1.0); let ph = y.atan2(x);
+                let mut w = 0.5 * coef[0]; let mut rn = 1.0; for n in 1..=NF { rn *= r; if rn < 1e-12 { break; } w += coef[n] * rn * (n as f64 * ph).cos(); } w }).collect()
+        } else { vec![0.0; nodes.len()] };
         let zl = p.wire_zone.max(1).min(nn);
         let zpg = (nn + zl - 1) / zl;
         sd.node_zone = (0..nodes.len()).map(|j| (j / nn) * zpg + (j % nn) / zl).collect();
@@ -451,7 +560,7 @@ impl Snare {
         sd.zf = vec![0.0; ng * zpg];
         let mut psi_rows: Vec<Vec<f64>> = vec![vec![]; nodes.len()];
         let mut phi_rows: Vec<Vec<f64>> = vec![vec![]; samples.len()];
-        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64| {
+        let add = |sd: &mut Snare, phi_rows: &mut Vec<Vec<f64>>, psi_rows: &mut Vec<Vec<f64>>, m: usize, f: f64, gamma_rad: f64, rb: &[f64], rc: Option<&[f64]>, kb: f64, kc: f64, keff: f64, rad: f64| {
             for &is_sin in if m == 0 { &[false][..] } else { &[false, true][..] } {
                 let f = if m > 0 && p.pair_split > 0.0 {
                     let mut hsh = (m as u64 * 0x9E3779B97F4A7C15) ^ (f.to_bits().wrapping_mul(0xBF58476D1CE4E5B9));
@@ -471,8 +580,8 @@ impl Snare {
                 let kap = w / C_AIR * sth;
                 let trig = |th: f64| if m == 0 { 1.0 } else if is_sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
                 let m0 = if m == 0 { 0.5 } else { 1.0 };
-                let gbv = RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a);
-                let gcv = rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a));
+                let gbv = rad * RHO_AIR * m0 * trig(p.listener_phi) * hankel(rb, m, kap, a);
+                let gcv = rad * rc.map_or(0.0, |rc| RHO_AIR * m0 * trig(p.listener_phi) * hankel(rc, m, kap, a));
                 let mute = patch_integral(rb, m, is_sin, a, p.mute_r, PI, &[0.0], p.mute_radius);
                 let damp = patch_integral(rb, m, is_sin, a, 0.5, PI, &[0.0], p.damp_radius);
                 let idx = sd.m.len();
@@ -508,8 +617,15 @@ impl Snare {
         // 1) coupled low modes
         let mut covered_b = vec![0usize; tab::M_MAX + 1];
         let mut covered_c = vec![0usize; tab::M_MAX + 1];
-        for md in ts.modes {
+        for (im, md) in ts.modes.iter().enumerate() {
             let m = md.m as usize;
+            // the drum in free air instead of baffled heads (§7.13): |free| / |baffled| toward the listener, by mode
+            let rad = if (p.free_field || p.free_by_size.get(si).copied().unwrap_or(false)) && md.f < p.free_fmax {
+                let row = &crate::snare_free_table::FREE[si][im];
+                let x = (p.listener_theta.to_degrees() / crate::snare_free_table::THETA_STEP_DEG).clamp(0.0, 5.999);
+                let (i0, fr) = (x as usize, x - x.floor());
+                row[i0] * (1.0 - fr) + row[i0 + 1] * fr
+            } else { 1.0 };
             let z = &zeros[m];
             let (rb, kb) = shape(m, z, &md.cb);
             let (rc, kc) = shape(m, z, &md.cc);
@@ -517,7 +633,8 @@ impl Snare {
             let ec: f64 = md.cc.iter().map(|x| x * x).sum();
             let keff = if eb > 1e-30 { (kb / eb).sqrt() } else { (kc / ec.max(1e-30)).sqrt() };
             if md.share_b > 0.5 { covered_b[m] += 1; } else { covered_c[m] += 1; }
-            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad, &rb, Some(&rc), kb, kc, keff);
+            let g_rad = if p.free_loss { md.gamma_rad * crate::snare_free_table::POWER[si][im] } else { md.gamma_rad };
+            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, g_rad.min(p.gamma_rad_cap), &rb, Some(&rc), kb, kc, keff, rad);
         }
         // 2) higher modes of each head alone
         for m in 0..=p.m_hi {
@@ -530,8 +647,8 @@ impl Snare {
                     let c = 1.0 / mass.sqrt();
                     let nj = norm(m, z, a);
                     let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
-                    let g = rad_gamma(&rb, m, 2.0 * PI * f, a);
-                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k);
+                    let g = rad_gamma(&rb, m, 2.0 * PI * f, a).min(p.gamma_rad_cap);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k, 1.0);
                 }
                 if z < jc_max && !(m <= tab::M_MAX && n < covered_c[m]) {
                     let mass = ts.sigma_c + air;
@@ -540,8 +657,8 @@ impl Snare {
                     let nj = norm(m, z, a);
                     let rc: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                     let zero = vec![0.0; NR];
-                    let g = rad_gamma(&rc, m, 2.0 * PI * f, a);
-                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k);
+                    let g = rad_gamma(&rc, m, 2.0 * PI * f, a).min(p.gamma_rad_cap);
+                    add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k, 1.0);
                 }
             }
         }
@@ -567,6 +684,15 @@ impl Snare {
         sd.fmode = vec![0.0; sd.cidx.len()];
         let nnodes = nodes.len();
         sd.u = vec![sd.wire_end; nnodes]; sd.u1 = sd.u.clone(); sd.dprev = vec![0.0; nnodes]; sd.fprev = vec![0.0; nnodes];
+        {
+            let (mlo, nz) = (sd.wc.len(), sd.zf.len());
+            sd.wd0 = vec![0.0; nnodes]; sd.wdm1 = vec![0.0; nnodes]; sd.rest_wd = vec![0.0; 2 * nnodes];
+            sd.w_s = vec![0.0; nnodes]; sd.w_f = vec![0.0; nnodes]; sd.w_k = vec![0.0; nnodes]; sd.w_x = vec![0.0; nnodes]; sd.w_uf = vec![0.0; nnodes];
+            sd.ylo = vec![0.0; mlo]; sd.w_glo = vec![0.0; mlo]; sd.w_rlo = vec![0.0; mlo]; sd.w_tmp = vec![0.0; mlo]; sd.w_d = vec![0.0; mlo];
+            sd.w_a = vec![0.0; mlo * mlo]; sd.w_j = vec![0.0; mlo * mlo]; sd.hlo = vec![0.0; mlo * mlo];
+            sd.yz = vec![0.0; nz]; sd.zd = vec![0.0; nz]; sd.hz = vec![0.0; nz]; sd.w_gz = vec![0.0; nz]; sd.w_rz = vec![0.0; nz]; sd.w_kz = vec![0.0; nz];
+            sd.w_wz = vec![0.0; nz * mlo]; sd.hzf = vec![0.0; nz * nz]; sd.ylo_p = vec![0.0; mlo]; sd.yz_p = vec![0.0; nz];
+        }
         let strands_per = p.wire_strands as f64 / ng as f64;
         sd.node_m = p.wire_mu * strands_per * h;
         sd.node_kt = (0..ng).map(|g| {
@@ -577,8 +703,11 @@ impl Snare {
         }).collect();
         sd.node_ktv = (0..nnodes).map(|j| sd.node_kt[j / nn]).collect();
         let c0 = Contact::from_beater(&crate::kind::Kind::Snare.beaters()[0]);
-        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false }).collect();
+        sd.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false, f_now: 0.0 }).collect();
         sd.update_coeffs(false);
+        // wire_cons: start the wires lying on the head's rest shape (no penetration), so the settling does not begin
+        // with a hammer blow of every node at once
+        if sd.p.wire_cons && sd.snares_on { for j in 0..nnodes { sd.u[j] = sd.node_bed[j]; sd.u1[j] = sd.node_bed[j]; } }
         // settle the wires against the head (static deflection), with extra damping, then keep that as the rest state
         let keep = sd.gamma0.clone();
         for g in sd.gamma0.iter_mut() { *g = g.max(300.0); }
@@ -592,6 +721,7 @@ impl Snare {
         for i in 0..n { sd.q1[i] = sd.q[i]; }
         sd.u1.copy_from_slice(&sd.u.clone());
         sd.rest_q = sd.q.clone(); sd.rest_u = sd.u.clone();
+        { let nn = sd.u.len(); sd.rest_wd[..nn].copy_from_slice(&sd.wd0); sd.rest_wd[nn..].copy_from_slice(&sd.wd0); sd.wdm1.copy_from_slice(&sd.wd0); }
         sd.sb_prev = 0.0; sd.sc_prev = 0.0;
         sd.silence();
         sd
@@ -599,7 +729,81 @@ impl Snare {
 
     pub fn n_modes(&self) -> usize { self.m.len() }
     pub fn n_contact_modes(&self) -> usize { self.nc }
+    /// Diagnostics (analysis only): per tenth of the wires' length, the share of nodes in contact and the summed force (N),
+    /// with the node's offset from the head (m, + = clear of it) averaged
+    pub fn wire_contact(&self) -> Vec<(f64, f64, f64)> {
+        let nn = self.p.wire_nodes.max(1);
+        let ng = if nn > 0 { self.u.len() / nn } else { 0 };
+        let mut out = vec![(0.0, 0.0, 0.0); 10];
+        let ns = self.wc.len().saturating_sub(1);
+        for g in 0..ng { for k in 0..nn {
+            let j = g * nn + k; let b = k * 10 / nn;
+            let (l, r, t) = (self.node_li[j] as usize, self.node_ri[j] as usize, self.node_t[j]);
+            let head = if ns > 0 { (1.0 - t) * self.wc[l] + t * self.wc[r] } else { 0.0 } + self.node_bed[j];
+            if self.fprev[j] > 0.0 { out[b].0 += 1.0; }
+            out[b].1 += self.fprev[j];
+            out[b].2 += self.u[j] - head;
+        } }
+        let per = (ng * nn / 10).max(1) as f64;
+        for o in out.iter_mut() { o.0 /= per; o.2 /= per; }
+        out
+    }
+    /// Diagnostics (analysis only): the heads' modal energy below / above `f_split` (Hz), and the wires' kinetic energy (J)
+    pub fn energies(&self, f_split: f64) -> (f64, f64, f64) {
+        let (mut lo, mut hi) = (0.0, 0.0);
+        for i in 0..self.m.len() {
+            let v = (self.q[i] - self.q1[i]) / self.dt;
+            let e = 0.5 * v * v + 0.5 * self.w0[i] * self.w0[i] * self.q[i] * self.q[i];
+            if self.w0[i] < 2.0 * PI * f_split { lo += e } else { hi += e }
+        }
+        let mut kw: f64 = self.u.iter().zip(&self.u1).map(|(a, b)| { let v = (a - b) / self.dt; 0.5 * self.node_m * v * v }).sum();
+        // + the strings' potential energy (tension springs between nodes, to the fixed ends) and the contacts'
+        let nn = self.p.wire_nodes.max(1);
+        for j in 0..self.u.len() {
+            let k = j % nn;
+            let left = if k == 0 { self.wire_end } else { self.u[j - 1] };
+            let d = self.u[j] - left; kw += 0.5 * self.node_ktv[j] * d * d;
+            if k + 1 == nn { let d = self.wire_end - self.u[j]; kw += 0.5 * self.node_ktv[j] * d * d; }
+            if self.fprev[j] > 0.0 { kw += 0.5 * self.fprev[j] * self.fprev[j] / self.p.wire_k; }
+        }
+        (lo, hi, kw)
+    }
+    /// Diagnostics (analysis only): the energy the time-stepping keeps (with no losses) at the half step: each mode's
+    /// (q² − a1 q q₁ + a2 q₁²) / 2b, the wires' kinetic energy, their strings' and the contacts' energies averaged over the
+    /// two steps (the contacts' as wire_cons forms its force). Splits the head's modes at f_split
+    pub fn energies_scheme(&self, f_split: f64) -> (f64, f64, f64) {
+        let (mut lo, mut hi) = (0.0, 0.0);
+        for i in 0..self.m.len() {
+            let (q, q1) = (self.q[i], self.q1[i]);
+            let e = (q * q - self.a1[i] * q * q1 + self.a2[i] * q1 * q1) / (2.0 * self.b[i]);
+            if self.w0[i] < 2.0 * PI * f_split { lo += e } else { hi += e }
+        }
+        let mut kw: f64 = self.u.iter().zip(&self.u1).map(|(a, b)| { let v = (a - b) / self.dt; 0.5 * self.node_m * v * v }).sum();
+        let nn = self.p.wire_nodes.max(1);
+        let end = self.wire_end;
+        for j in 0..self.u.len() {
+            let k = j % nn;
+            let (l, l1) = if k == 0 { (end, end) } else { (self.u[j - 1], self.u1[j - 1]) };
+            kw += 0.5 * self.node_ktv[j] * (self.u[j] - l) * (self.u1[j] - l1);
+            if k + 1 == nn { kw += 0.5 * self.node_ktv[j] * (end - self.u[j]) * (end - self.u1[j]); }
+            if self.p.wire_cons && self.snares_on {
+                let ph = |d: f64| if d > 0.0 { 0.5 * self.p.wire_k * d * d } else { 0.0 };
+                kw += 0.5 * (ph(self.wd0[j]) + ph(self.wdm1[j]));
+            } else if self.fprev[j] > 0.0 { kw += 0.5 * self.fprev[j] * self.fprev[j] / self.p.wire_k; }
+        }
+        (lo, hi, kw)
+    }
     pub fn n_high_modes(&self) -> usize { self.nh }
+    /// analysis: per mallet slot (active, tip velocity into the head m/s, contact force N)
+    pub fn mallet_trace(&self) -> Vec<(bool, f64, f64)> { self.mallets.iter().map(|m| (m.active, (m.y - m.y_prev) / self.dt, m.f_now)).collect() }
+    /// Diagnostics: the snare head's largest displacement at the wires' sampling points (m, low modes, rest shape included)
+    pub fn carry_disp_max(&self) -> f64 { self.wc.iter().fold(0.0f64, |m, v| m.max(v.abs())) }
+    /// Diagnostics: the active sticks' kinetic energy (J) and whether any is touching the head
+    pub fn stick_ke(&self) -> (f64, bool) {
+        let mut e = 0.0; let mut on = false;
+        for m in self.mallets.iter().filter(|m| m.active) { let v = (m.y - m.y_prev) / self.dt; e += 0.5 * m.c.mass * v * v; on |= m.free_for == 0 && m.touched; }
+        (e, on)
+    }
     /// (m, f Hz, T60 s) of each mode at rest
     pub fn mode_info(&self, i: usize) -> (u16, f64, f64) { (self.m[i], self.w0[i] / (2.0 * PI), 6.91 / self.gamma0[i]) }
     pub fn radius(&self) -> f64 { self.radius }
@@ -664,6 +868,40 @@ impl Snare {
             self.node_c[j] = c;
             self.node_den[j] = 1.0 + kw * c;
         }
+        if self.p.wire_cons && !self.hlo.is_empty() {
+            let mlo = self.wc.len();
+            for i in 0..mlo { for i2 in 0..mlo {
+                self.hlo[i * mlo + i2] = if i == ns || i2 == ns { 0.0 } else {
+                    (0..nc).map(|k| self.b[k] * self.phi[i * nc + k] * self.phi[i2 * nc + k]).sum::<f64>() };
+            } }
+            let z2 = self.p.zone_drive * self.p.zone_drive;
+            let nz = self.zf.len();
+            // the zones' shapes made orthogonal in the head's compliance (Löwdin: Z' = D^½ G^-½ Z, G = Z B Zᵀ, D = diag G),
+            // so that a zone's force does not move the others' reading within the step and the solve stays per zone
+            // (the shapes stand for the zones' high-frequency motion anyway, §5.3; each keeps its own compliance)
+            let mut g = vec![0.0; nz * nz];
+            for z in 0..nz { for z2i in z..nz {
+                let v = (0..nh).map(|k| self.b[nc + k] * self.zpsi[z * nh + k] * self.zpsi[z2i * nh + k]).sum::<f64>();
+                g[z * nz + z2i] = v; g[z2i * nz + z] = v;
+            } }
+            let d: Vec<f64> = (0..nz).map(|z| g[z * nz + z]).collect();
+            let (ev, vecs) = jacobi_eigen(&g, nz);
+            let emax = ev.iter().cloned().fold(0.0f64, f64::max);
+            // G^-½ = V diag(1/√λ) Vᵀ, then rows scaled by √D
+            let mut t = vec![0.0; nz * nz];
+            for i in 0..nz { for j in 0..nz {
+                let mut v = 0.0;
+                for k in 0..nz { v += vecs[i * nz + k] * vecs[j * nz + k] / ev[k].max(1e-9 * emax).sqrt(); }
+                t[i * nz + j] = v * d[i].sqrt();
+            } }
+            self.zpc = vec![0.0; nz * nh];
+            for z in 0..nz { for j in 0..nz { let c = t[z * nz + j]; if c == 0.0 { continue; }
+                for k in 0..nh { self.zpc[z * nh + k] += c * self.zpsi[j * nh + k]; } } }
+            self.zbpc = (0..nz * nh).map(|i| self.b[nc + i % nh.max(1)] * self.zpc[i]).collect();
+            for z in 0..nz { for z2i in 0..nz {
+                self.hzf[z * nz + z2i] = z2 * (0..nh).map(|k| self.b[nc + k] * self.zpc[z * nh + k] * self.zpc[z2i * nh + k]).sum::<f64>();
+            } self.hz[z] = self.hzf[z * nz + z]; }
+        }
     }
 
     fn rand(&mut self) -> f64 {
@@ -671,7 +909,8 @@ impl Snare {
         (self.rng >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn launch(&mut self, c: Contact, r: f64, th: f64, v: f64) -> usize {
+    fn launch(&mut self, mut c: Contact, r: f64, th: f64, v: f64) -> usize {
+        if self.p.contact_lambda >= 0.0 { c.lambda = self.p.contact_lambda; }
         let slot = match self.mallets.iter().position(|m| !m.active) {
             Some(i) => i,
             None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
@@ -688,7 +927,7 @@ impl Snare {
             g_w += self.b[i] * w[i] * w[i];
         }
         let y = wh - 2.0 * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false, f_now: 0.0 };
         self.sleeping = false;
         self.quiet_count = 0;
         slot
@@ -721,11 +960,202 @@ impl Snare {
         }
     }
 
+    /// One node's contact with the centred force F = (φ(x) − φ(a)) / (x − a), φ(d) = k/2 [d]₊², solved with the node's
+    /// own step x = s − c F (s: the penetration with no force). Returns (x, F, dF/ds)
+    fn wire_local(s: f64, a: f64, c: f64, k: f64) -> (f64, f64, f64) {
+        let ck = c * k;
+        if a <= 0.0 {
+            if s <= 0.0 { return (s, 0.0, 0.0); }
+            let p = a + s;
+            let x = (p + (p * p - (2.0 + ck) * 2.0 * s * a).max(0.0).sqrt()) / (2.0 + ck);
+            let gp = k * (x * x - 2.0 * a * x) / (2.0 * (x - a) * (x - a));
+            (x, ((s - x) / c).max(0.0), gp / (1.0 + c * gp))
+        } else {
+            let x = (s - 0.5 * ck * a) / (1.0 + 0.5 * ck);
+            if x > 0.0 { let gp = 0.5 * k; return (x, (s - x) / c, gp / (1.0 + c * gp)); }
+            let x = (((a + s) - ((a - s) * (a - s) + 2.0 * ck * a * a).sqrt()) * 0.5).min(0.0);
+            let gp = k * a * a / (2.0 * (a - x) * (a - x));
+            (x, ((s - x) / c).max(0.0), gp / (1.0 + c * gp))
+        }
+    }
+
+    /// The wires against the snare head, keeping energy (wire_cons). Unknown: y, the head's give at the sampling points
+    /// (and per zone) under this step's wire forces; each node's force follows from y in closed form; Newton on
+    /// y = H g(y), the zones eliminated (diagonal), a dense solve over the sampling points
+    fn wires_cons(&mut self, dt: f64) -> f64 {
+        let (nc, nh) = (self.nc, self.nh);
+        let nn = self.p.wire_nodes.max(1);
+        let nnodes = self.u.len();
+        let mlo = self.wc.len();
+        let ns = mlo - 1;
+        let nz = self.zf.len();
+        let zeta = self.p.zone_drive;
+        for i in 0..ns { self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], &self.q[..nc]); }
+        self.wc[ns] = 0.0;
+        for z in 0..nz { self.zd[z] = if zeta != 0.0 && nh > 0 { zeta * dot(&self.zpc[z * nh..(z + 1) * nh], &self.q[nc..nc + nh]) } else { 0.0 }; }
+        let damp = (1.0 - self.p.wire_gamma * dt).max(0.0);
+        let (kw, end) = (self.p.wire_k, self.wire_end);
+        let c = dt * dt / self.node_m;
+        // the nodes' free step (the string with last step's neighbours) and the penetration with no force
+        for j in 0..nnodes {
+            let k = j % nn;
+            let ul = if k == 0 { end } else { self.u[j - 1] };
+            let ur = if k + 1 == nn { end } else { self.u[j + 1] };
+            let uj = self.u[j];
+            let uf = uj + damp * (uj - self.u1[j]) + self.node_kd[j] * (ul - 2.0 * uj + ur);
+            self.w_uf[j] = uf;
+            let (l, r, t) = (self.node_li[j], self.node_ri[j], self.node_t[j]);
+            self.w_s[j] = (1.0 - t) * self.wc[l] + t * self.wc[r] + self.node_sign[j] * self.zd[self.node_zone[j]] + self.node_bed[j] - uf;
+        }
+        if !self.wire_hist {
+            self.wd0.copy_from_slice(&self.w_s); self.wdm1.copy_from_slice(&self.w_s);
+            self.wire_hist = true;
+        }
+        let tol = 1e-15;
+        let mut iters = 0;
+        let (mut prev_err, mut halvings) = (f64::INFINITY, 0);
+        loop {
+            // each node's force for the current y; the generalized forces; the residual
+            for x in self.w_glo.iter_mut() { *x = 0.0; }
+            for x in self.w_gz.iter_mut() { *x = 0.0; }
+            for j in 0..nnodes {
+                let (l, r, t, z, sg) = (self.node_li[j], self.node_ri[j], self.node_t[j], self.node_zone[j], self.node_sign[j]);
+                let sp = self.w_s[j] - ((1.0 - t) * self.ylo[l] + t * self.ylo[r] + sg * self.yz[z]);
+                let (x, f, kap) = Self::wire_local(sp, self.wdm1[j], c, kw);
+                self.w_x[j] = x; self.w_f[j] = f; self.w_k[j] = kap;
+                if f != 0.0 { self.w_glo[l] += (1.0 - t) * f; self.w_glo[r] += t * f; self.w_gz[z] += sg * f; }
+            }
+            let mut err = 0.0f64;
+            for i in 0..mlo {
+                let h = &self.hlo[i * mlo..(i + 1) * mlo];
+                self.w_rlo[i] = self.ylo[i] - dot(h, &self.w_glo);
+                err = err.max(self.w_rlo[i].abs());
+            }
+            for z in 0..nz {
+                let h = &self.hzf[z * nz..(z + 1) * nz];
+                self.w_rz[z] = self.yz[z] - dot(h, &self.w_gz);
+                err = err.max(self.w_rz[z].abs());
+            }
+            if err < tol || iters >= 80 { break; }
+            iters += 1;
+            // a step that made things worse is halved (the forces are piecewise smooth: Newton can overshoot a kink)
+            if err > prev_err && halvings < 30 {
+                halvings += 1;
+                for i in 0..mlo { self.ylo[i] = 0.5 * (self.ylo[i] + self.ylo_p[i]); }
+                for z in 0..nz { self.yz[z] = 0.5 * (self.yz[z] + self.yz_p[z]); }
+                continue;
+            }
+            halvings = 0;
+            prev_err = err;
+            self.ylo_p.copy_from_slice(&self.ylo); self.yz_p.copy_from_slice(&self.yz);
+            // Newton: (I + H M) δ = −R, M = Σ κ e eᵀ; the zones eliminated
+            for x in self.w_a.iter_mut() { *x = 0.0; }
+            for x in self.w_wz.iter_mut() { *x = 0.0; }
+            for x in self.w_kz.iter_mut() { *x = 0.0; }
+            for j in 0..nnodes {
+                let kap = self.w_k[j];
+                if kap == 0.0 { continue; }
+                let (l, r, t, z, sg) = (self.node_li[j], self.node_ri[j], self.node_t[j], self.node_zone[j], self.node_sign[j]);
+                let (wl, wr) = (1.0 - t, t);
+                self.w_a[l * mlo + l] += kap * wl * wl; self.w_a[l * mlo + r] += kap * wl * wr;
+                self.w_a[r * mlo + l] += kap * wr * wl; self.w_a[r * mlo + r] += kap * wr * wr;
+                self.w_wz[z * mlo + l] += kap * sg * wl; self.w_wz[z * mlo + r] += kap * sg * wr;
+                self.w_kz[z] += kap;
+            }
+            for x in self.w_tmp.iter_mut() { *x = 0.0; }
+            for z in 0..nz {
+                if self.w_kz[z] == 0.0 || self.hz[z] == 0.0 { continue; }
+                let dz = 1.0 + self.hz[z] * self.w_kz[z];
+                let co = self.hz[z] / dz;
+                let w = &self.w_wz[z * mlo..(z + 1) * mlo];
+                for p in 0..mlo { if w[p] == 0.0 { continue; }
+                    self.w_tmp[p] += w[p] * self.w_rz[z] / dz;
+                    for q in 0..mlo { if w[q] != 0.0 { self.w_a[p * mlo + q] -= co * w[p] * w[q]; } } }
+            }
+            // J = I + Hlo A, rhs = −Rlo + Hlo tmp
+            for i in 0..mlo {
+                let h = &self.hlo[i * mlo..(i + 1) * mlo];
+                self.w_d[i] = -self.w_rlo[i] + dot(h, &self.w_tmp);
+                for q in 0..mlo { self.w_j[i * mlo + q] = if i == q { 1.0 } else { 0.0 }; }
+            }
+            for p in 0..mlo { for q in 0..mlo {
+                let a = self.w_a[p * mlo + q];
+                if a == 0.0 { continue; }
+                for i in 0..mlo { self.w_j[i * mlo + q] += self.hlo[i * mlo + p] * a; }
+            } }
+            // Gaussian elimination with partial pivoting (δlo into w_d)
+            {
+                let (jm, d) = (&mut self.w_j, &mut self.w_d);
+                for col in 0..mlo {
+                    let mut piv = col;
+                    for r in col + 1..mlo { if jm[r * mlo + col].abs() > jm[piv * mlo + col].abs() { piv = r; } }
+                    if piv != col { for q in 0..mlo { jm.swap(col * mlo + q, piv * mlo + q); } d.swap(col, piv); }
+                    let pv = jm[col * mlo + col];
+                    for r in col + 1..mlo {
+                        let f = jm[r * mlo + col] / pv;
+                        if f == 0.0 { continue; }
+                        for q in col..mlo { jm[r * mlo + q] -= f * jm[col * mlo + q]; }
+                        d[r] -= f * d[col];
+                    }
+                }
+                for col in (0..mlo).rev() {
+                    let mut v = d[col];
+                    for q in col + 1..mlo { v -= jm[col * mlo + q] * d[q]; }
+                    d[col] = v / jm[col * mlo + col];
+                }
+            }
+            for z in 0..nz {
+                let dz = 1.0 + self.hz[z] * self.w_kz[z];
+                let w = &self.w_wz[z * mlo..(z + 1) * mlo];
+                self.yz[z] += (-self.w_rz[z] - self.hz[z] * dot(w, &self.w_d)) / dz;
+            }
+            for i in 0..mlo { self.ylo[i] += self.w_d[i]; }
+        }
+        self.newton_max = self.newton_max.max(iters);
+        // apply
+        let mut wire_motion = 0.0f64;
+        let mut wire_force = 0.0;
+        let mut exc = 0.0;
+        for j in 0..nnodes {
+            let f = self.w_f[j];
+            let un = self.w_uf[j] + c * f;
+            wire_motion = wire_motion.max((un - self.u[j]).abs());
+            self.u1[j] = self.u[j];
+            self.u[j] = un;
+            self.wdm1[j] = self.wd0[j];
+            self.wd0[j] = self.w_x[j];
+            wire_force += f;
+            exc += (f - self.fprev[j]).max(0.0);
+            self.fprev[j] = f;
+        }
+        self.wire_force = wire_force;
+        self.sz_exc = exc;
+        for k in 0..nc { self.fmode[k] = 0.0; }
+        for i in 0..ns {
+            let f = self.w_glo[i];
+            if f == 0.0 { continue; }
+            let row = &self.phi[i * nc..(i + 1) * nc];
+            for k in 0..nc { self.fmode[k] += row[k] * f; }
+        }
+        for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
+        if zeta != 0.0 {
+            for z in 0..nz {
+                let fz = self.w_gz[z] * zeta;
+                if fz == 0.0 { continue; }
+                let row = &self.zbpc[z * nh..(z + 1) * nh];
+                let q = &mut self.q[nc..nc + nh];
+                for k in 0..nh { q[k] -= row[k] * fz; }
+            }
+        }
+        wire_motion
+    }
+
     fn set_snares(&mut self, on: bool) {
         if on != self.snares_on {
             self.snares_on = on;
-            self.wire_end = if on { -self.p.wire_preload } else { self.p.wire_gap_off };
+            self.wire_end = if on { -(self.p.wire_preload + self.p.bed_depth) } else { self.p.wire_gap_off };
             self.update_coeffs(true);
+            self.wire_hist = false;
             if !on {
                 // the throw-off lifts the wires clear of the head (they are held by the strainer, not left to fall)
                 for j in 0..self.u.len() { let d = self.wire_end - self.u[j]; self.u[j] += d; self.u1[j] += d; }
@@ -744,7 +1174,17 @@ impl Model for Snare {
         self.set_snares(s.art != Art::Extra(2));
         self.hand = !self.hand;
         let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
-        let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
+        let buzz_roll = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && self.p.roll_r > 0.0;
+        // the strike spot by dynamics: r/a `soft` at velocity 49 (p), `loud` at 96 (f), straight between, held outside
+        let by_dyn = |soft: f64, loud: f64| soft + (loud - soft) * ((s.vel * 127.0 - 49.0) / (96.0 - 49.0)).clamp(0.0, 1.0);
+        // the position at its top (CC 127, the parameter at 1) is Auto: the spot follows each stroke's dynamics (the
+        // velocity of a single stroke, the roll's dynamics CC in a roll), in every size (docs/SPEC.md §4b). Just below
+        // it is the edge, so that the edge can still be set by hand.
+        let auto = s.position >= POSITION_AUTO;
+        let r_usual = if buzz_roll { self.p.roll_r } else if auto { by_dyn(self.p.r_auto.0, self.p.r_auto.1) }
+            else if self.p.r_soft > 0.0 { by_dyn(self.p.r_soft, self.p.r_loud) } else { self.p.r_usual };
+        let pos = if auto { 0.5 } else if s.position > 0.5 { 0.5 + 0.5 * ((s.position - 0.5) / (POSITION_EDGE - 0.5)).min(1.0) } else { s.position };
+        let r = (position_to_r(pos, r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
         let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
         let v = vel_to_speed(s.vel);
         let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
@@ -757,7 +1197,10 @@ impl Model for Snare {
         c.k_c *= self.p.stick_k_scale;
         let slot = self.launch(c, r, th, v);
         if buzz {
-            let f = self.p.buzz_force * (1.0 + 2.0 * self.p.buzz_var * (self.rand() - 0.5));
+            // the player presses harder on a harder roll, so that the bounces keep about the same spacing
+            // (the flight between bounces lasts 2 v / (F / m)); buzz_v_ref = 0: a fixed force
+            let by_speed = if self.p.buzz_v_ref > 0.0 { v / self.p.buzz_v_ref } else { 1.0 };
+            let f = self.p.buzz_force * by_speed * (1.0 + 2.0 * self.p.buzz_var * (self.rand() - 0.5));
             let m = &mut self.mallets[slot];
             m.press_left = (self.p.buzz_frac * s.roll_interval * self.sr).max(1.0) as u32;
             m.press_acc = f / m.c.mass;
@@ -773,10 +1216,13 @@ impl Model for Snare {
         if self.snares_on && !self.rest_q.is_empty() {
             self.q.copy_from_slice(&self.rest_q); self.q1.copy_from_slice(&self.rest_q);
             self.u.copy_from_slice(&self.rest_u); self.u1.copy_from_slice(&self.rest_u);
+            let nn = self.u.len(); self.wd0.copy_from_slice(&self.rest_wd[..nn]); self.wdm1.copy_from_slice(&self.rest_wd[nn..]); self.wire_hist = true;
         } else {
             for x in self.q.iter_mut().chain(self.q1.iter_mut()) { *x = 0.0; }
             for j in 0..self.u.len() { self.u[j] = self.wire_end; self.u1[j] = self.wire_end; }
+            self.wire_hist = false;
         }
+        for x in self.ylo.iter_mut().chain(self.yz.iter_mut()) { *x = 0.0; }
         for x in self.delay.iter_mut().chain(self.dprev.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.active = false; }
         for x in self.fprev.iter_mut() { *x = 0.0; }
@@ -832,18 +1278,21 @@ impl Model for Snare {
             ms.age += 1;
             let k0 = slot * ST_MODES;
             let (tip, gt) = if ms.stick { (2.0 * self.st_q[k0..k0 + ST_MODES].iter().sum::<f64>(), 4.0 * self.st_b[k0..k0 + ST_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
-            let head = dot(&ms.w, &self.q);
+            let head = if self.p.rigid_head { 0.0 } else { dot(&ms.w, &self.q) };
+            let (g_w, gt) = if self.p.rigid_head { (0.0, 0.0) } else { (ms.g_w, gt) };
             // the hand presses (buzz roll); when it stops, it lifts the stick off the head
             let press = if ms.press_left > 0 {
                 ms.press_left -= 1;
                 if ms.press_left == 0 { ms.y_prev = ms.y + self.p.buzz_lift * dt; ms.touched = true; }
-                ms.press_acc * dt * dt - self.p.buzz_damp * dt * (ms.y - ms.y_prev)
+                let dy = ms.y - ms.y_prev;
+                (ms.press_acc - self.p.buzz_grip_k / ms.c.mass * ms.y) * dt * dt - self.p.buzz_damp * dt * dy
+                    - if dy < 0.0 { self.p.buzz_trap * dt * dy } else { 0.0 }
             } else { 0.0 };
             let yfree = 2.0 * ms.y - ms.y_prev + press;
             let dfree = yfree - tip - head;
             let mut force = 0.0;
             if dfree > 0.0 {
-                let c = dt * dt / ms.c.mass + ms.g_w + gt;
+                let c = dt * dt / ms.c.mass + g_w + gt;
                 let (t, dprev) = (ms.c, ms.delta_prev);
                 let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
                     let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
@@ -852,14 +1301,15 @@ impl Model for Snare {
                 for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
                 force = 0.5 * (lo + hi);
             }
-            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { ms.g_w + gt } else { 0.0 }) * force;
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { g_w + gt } else { 0.0 }) * force;
+            ms.f_now = force;
             ms.y_prev = ms.y;
             ms.y = yfree - dt * dt * force / ms.c.mass;
             ms.delta_prev = delta;
             if force > 0.0 {
                 ms.touched = true;
                 ms.free_for = 0;
-                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; }
+                if !self.p.rigid_head { for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; } }
                 if ms.stick { for k in k0..k0 + ST_MODES { self.st_q[k] += 2.0 * self.st_b[k] * force; } }
                 self.last_force += force;
             } else if ms.touched { ms.free_for += 1; }
@@ -874,7 +1324,9 @@ impl Model for Snare {
         let mut wire_motion = 0.0f64;
         self.wire_force = 0.0;
         // snares off: the strainer holds the wires clear of the head (a 6 mm gap): nothing to do
-        if nc > 0 && self.snares_on {
+        if nc > 0 && self.snares_on && self.p.wire_cons {
+            wire_motion = self.wires_cons(dt);
+        } else if nc > 0 && self.snares_on {
             for x in self.fmode.iter_mut().chain(self.zf.iter_mut()).chain(self.fc.iter_mut()) { *x = 0.0; }
             // the head at the sampling points (low modes)
             let ns = self.wc.len() - 1;
@@ -894,6 +1346,7 @@ impl Model for Snare {
             let (u, u1, dprev, fc, zf, fprev) = (&mut self.u, &mut self.u1, &mut self.dprev, &mut self.fc, &mut self.zf, &mut self.fprev);
             let mut exc = 0.0;
             let (wc, li, ri, nt, kd, cc, den, zone, sign) = (&self.wc, &self.node_li, &self.node_ri, &self.node_t, &self.node_kd, &self.node_c, &self.node_den, &self.node_zone, &self.node_sign);
+            let bed = &self.node_bed;
             let mut wire_force = 0.0;
             for g in 0..ng {
                 let base = g * nn;
@@ -905,7 +1358,7 @@ impl Model for Snare {
                     let uj = u[j];
                     let ufree = uj + damp * (uj - u1[j]) + kd[j] * (ul - 2.0 * uj + ur);
                     let (l, r, t) = (li[j], ri[j], nt[j]);
-                    let dfree = (1.0 - t) * wc[l] + t * wc[r] - ufree;
+                    let dfree = (1.0 - t) * wc[l] + t * wc[r] + bed[j] - ufree;
                     let mut force = 0.0;
                     if dfree > 0.0 {
                         // linear spring with Hunt–Crossley damping, solved in closed form (the damping factor from the
@@ -941,7 +1394,7 @@ impl Model for Snare {
             }
             for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
             for z in 0..self.zf.len() {
-                let fz = self.zf[z];
+                let fz = self.zf[z] * self.p.zone_drive;
                 if fz == 0.0 { continue; }
                 let row = &self.zbpsi[z * nh..(z + 1) * nh];
                 let q = &mut self.q[nc..nc + nh];
@@ -1104,6 +1557,40 @@ mod tests {
             for v in run(&mut sd, 1.0 / 20.0) { assert!(v.is_finite()); peak = peak.max(v.abs()); }
         }
         assert!(peak < 1.0, "roll peak {peak}");
+    }
+
+    /// With every loss off and the wires' contact keeping energy (wire_cons), the energy the time-stepping keeps does
+    /// not change once the stick has left: snares off, on, on over snare beds, and after a buzz roll (docs/SNARE.md §7.14)
+    #[test]
+    fn lossless_wires_keep_energy() {
+        let lossless = |bed: f64| Params { gamma_int: 0.0, gamma_int_f: 0.0, gamma_rad_cap: 0.0, wire_gamma: 0.0, wire_hi_gamma: 0.0,
+            shell_mobility: 0.0, wire_cons: true, bed_depth: bed, wire_preload: if bed > 0.0 { 0.0 } else { 1.5e-4 }, ..Params::default() };
+        let total = |sd: &Snare| { let (a, b, c) = sd.energies_scheme(320.0); a + b + c };
+        for (name, bed, art, roll) in [("off", 0.0, Art::Extra(2), false), ("on", 0.0, Art::Hit, false), ("beds", 1.0e-3, Art::Hit, false), ("roll", 0.0, Art::Hit, true)] {
+            for size in 0..3u8 {
+                let mut sd = Snare::with_params(size, SR, lossless(bed));
+                if roll {
+                    for k in 0..8 { sd.strike(stroke(0.6, art, k > 0)); run(&mut sd, 1.0 / 20.0); }
+                } else { sd.strike(stroke(0.7, art, false)); }
+                run(&mut sd, 0.06);
+                let e0 = total(&sd);
+                let x = run(&mut sd, 0.3);
+                assert!(x.iter().all(|v| v.is_finite()));
+                let e1 = total(&sd);
+                assert!(e0 > 0.0 && ((e1 - e0) / e0).abs() < 2e-3, "{name} size {size}: {e0:e} → {e1:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn position_top_is_auto_and_below_it_is_the_edge() {
+        let hit = |size: u8, vel: f64, pos: f64| { let mut sd = Snare::new(size, SR); sd.strike(Stroke { position: pos, ..stroke(vel, Art::Extra(2), false) }); run(&mut sd, 0.1) };
+        // 6.5": the default already follows the dynamics, so Auto is the same sound
+        for vel in [0.35, 0.6, 0.85] { assert_eq!(hit(1, vel, 0.5), hit(1, vel, 1.0)); }
+        // 5": Auto moves the spot (a soft stroke goes to the rim side), and just below Auto is the hand-set edge
+        let (normal, auto, edge) = (hit(0, 0.35, 0.5), hit(0, 0.35, 1.0), hit(0, 0.35, POSITION_EDGE));
+        assert_ne!(normal, auto); assert_ne!(auto, edge);
+        assert_eq!(edge, hit(0, 0.35, 126.0 / 127.0));
     }
 
     #[test]

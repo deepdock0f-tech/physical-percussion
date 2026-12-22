@@ -167,6 +167,19 @@ impl Kind {
         }
     }
 
+    /// The strike position a new slot starts at (docs/SPEC.md §4b): the Snare Drum's is Auto (the top of the range:
+    /// the spot follows the dynamics, owner 2026-12-22), the others' the usual spot.
+    pub fn default_position(self) -> f64 {
+        match self { Kind::Snare => 1.0, _ => 0.5 }
+    }
+
+    /// The roll speed (strokes per second, both hands) a new slot starts at (docs/SPEC.md §4). The Snare Drum's roll
+    /// is a buzz roll: each hand's stroke bounces 3–4 times about 40 ms apart, so the hands alternate about 8 times a
+    /// second (the owner saw a piccolo forte roll's right hand move 3 times a second; the auditioned rolls were at 8).
+    pub fn default_roll_rate(self) -> f64 {
+        match self { Kind::Snare => 8.0, _ => 14.0 }
+    }
+
     pub fn default_size(self) -> u8 {
         match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
     }
