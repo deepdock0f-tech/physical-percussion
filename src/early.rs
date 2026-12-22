@@ -94,17 +94,17 @@ pub struct Early {
     key: Vec<(f64, f64)>,
     energy: Vec<f64>, // Σ g² of one microphone's reflections, relative to the direct sound
     sr: f64,
-    // the scattered part (prototype, off unless `set_scatter`): per slot, a delay line of the sound minus its first
+    // the scattered part (only where `set_scatter`): per slot, a delay line of the sound minus its first
     // low-pass (the part one bounce scatters, s(f) = 1 − |H(f)|²) and its diffuse taps (delay, gain left, gain right)
     sbuf: Vec<Vec<f32>>,
     staps: Vec<Vec<(usize, f32, f32)>>,
     scatter: Vec<bool>,
 }
 
-/// Prototype: pulses per image and microphone for the scattered part, and how far behind the mirror path they spread
+/// Pulses per image and microphone for the scattered part, and how far behind the mirror path they spread
 /// (a share of the image's extra path; D: Lambert scattering off a surface reaches the listener over paths from the
 /// whole lit area, longer than the mirror path by up to a comparable amount)
-pub const SCATTER_PULSES: usize = 6;
+pub const SCATTER_PULSES: usize = 3;
 pub const SCATTER_SPREAD: f64 = 0.5;
 
 impl Early {
@@ -120,7 +120,7 @@ impl Early {
         }
     }
 
-    /// Prototype: also play the part of each reflection that the surfaces scatter instead of mirroring (off by default).
+    /// Also play the part of each reflection that the surfaces scatter instead of mirroring (off by default).
     pub fn set_scatter(&mut self, k: usize, on: bool) {
         if self.scatter[k] != on { self.scatter[k] = on; self.key[k] = (f64::NAN, f64::NAN); }
     }
