@@ -80,7 +80,7 @@ fn main() {
         println!("  lowest: {}", low.iter().take(8).map(|(m, f, t)| format!("m{m} {f:.0} Hz T60 {t:.2}s")).collect::<Vec<_>>().join(", "));
         let roll_only = std::env::var("SD_ROLL_ONLY").is_ok();
         // the strokes with the hoop (docs/SNARE.md §10)
-        if !roll_only { for (tag, art) in [("rimshot", Art::Extra(0)), ("hoop", Art::Extra(1)), ("closed", Art::Extra(3)), ("cross", Art::Extra(4))] {
+        if !roll_only { for (tag, art) in [("rimshot", Art::Extra(0)), ("hoop", Art::Extra(1)), ("closed", Art::Extra(3)), ("stick_on_stick", Art::Extra(4))] {
             let mut sd = Snare::with_params(s as u8, sr(), params());
             sd.strike(stroke(vel, art));
             let mut f = 0.0f64;

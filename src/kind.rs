@@ -79,7 +79,7 @@ impl Kind {
             // F / F#: on the hoop (rim) with the slot's beater, owner 2026-12-18
             Kind::GranCassa => ["Rim", "", "", ""],
             // rim only = sul cerchio (stick on the hoop alone), owner 2026-12-18
-            Kind::Snare => ["Rimshot", "Rim only (sul cerchio)", "Snares off", "Cross stick"],
+            Kind::Snare => ["Rimshot", "Rim only (sul cerchio)", "Snares off", "Closed rimshot"],
             Kind::Tomtom => ["Rimshot", "Shell", "", ""],
             Kind::Triangle => ["", "", "", ""],
             Kind::SuspCymbal => ["Bell", "Scrape", "", ""],
