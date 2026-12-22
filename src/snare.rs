@@ -161,6 +161,11 @@ pub struct Params {
     /// D: extra loss of the snare head's high modes (above wire_fmax) while the snares lie on it (1/s): the wires
     /// damp them, and their motion is not fed back to the contact that would do it (§5.3)
     pub wire_hi_gamma: f64,
+    /// the wires' contact solved so that it keeps energy (docs/SNARE.md §7.14): the force is the contact potential's
+    /// difference over two steps (centred, after Bilbao), all nodes at once with the head's shared compliance (Newton
+    /// over the sampling points; the high modes' zones on their diagonal), the high modes' displacement fed back.
+    /// false = the earlier per-node implicit (backward) step, which loses energy at every contact
+    pub wire_cons: bool,
     /// level only: velocity 127 peaks below −1 dBFS in every size, snares on or off (as the Gran Cassa)
     pub out_gain: f64,
     /// D/F: the wires' own rattle above what the head's modes carry (§5.4): each node's rise in contact force this
@@ -237,7 +242,7 @@ impl Default for Params {
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
-            wire_hi_gamma: 100.0,
+            wire_hi_gamma: 100.0, wire_cons: false,
             out_gain: 0.02,
             sizzle_gain: 0.1, sizzle_tau: 0.005, sizzle_hp: 2000.0, sizzle_lp: 10000.0, sizzle_by_size: [0.12, 0.0, 0.0], sizzle_tau_by_size: [0.01, 0.0, 0.0],
             hi_gain: 0.04, hi_tau: 0.015, hi_hp: 3500.0, hi_mid: 5500.0, hi_gain2: 0.06, hi_tau2: 0.003, hi_lp: 10000.0,
@@ -354,6 +359,12 @@ pub struct Snare {
     fc: Vec<f64>,
     wire_end: f64,
     snares_on: bool,
+    // wire_cons: the head's compliance between sampling points (Σ b φ φ) and of each zone (diagonal), the penetration of
+    // each node at the last two steps, Newton's warm start and scratch
+    hlo: Vec<f64>, hz: Vec<f64>, hzf: Vec<f64>, ylo_p: Vec<f64>, yz_p: Vec<f64>, wd0: Vec<f64>, wdm1: Vec<f64>, wire_hist: bool, rest_wd: Vec<f64>,
+    ylo: Vec<f64>, yz: Vec<f64>, zd: Vec<f64>, w_s: Vec<f64>, w_f: Vec<f64>, w_k: Vec<f64>, w_x: Vec<f64>, w_uf: Vec<f64>,
+    w_glo: Vec<f64>, w_gz: Vec<f64>, w_rlo: Vec<f64>, w_rz: Vec<f64>, w_a: Vec<f64>, w_j: Vec<f64>, w_wz: Vec<f64>, w_kz: Vec<f64>, w_tmp: Vec<f64>, w_d: Vec<f64>,
+    pub newton_max: usize,
     pub wire_force: f64,
     // rest state with the snares on (the heads pressed by the wires), to return to on silence
     rest_q: Vec<f64>,
@@ -419,7 +430,7 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![],
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
             wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
@@ -604,6 +615,15 @@ impl Snare {
         sd.fmode = vec![0.0; sd.cidx.len()];
         let nnodes = nodes.len();
         sd.u = vec![sd.wire_end; nnodes]; sd.u1 = sd.u.clone(); sd.dprev = vec![0.0; nnodes]; sd.fprev = vec![0.0; nnodes];
+        {
+            let (mlo, nz) = (sd.wc.len(), sd.zf.len());
+            sd.wd0 = vec![0.0; nnodes]; sd.wdm1 = vec![0.0; nnodes]; sd.rest_wd = vec![0.0; 2 * nnodes];
+            sd.w_s = vec![0.0; nnodes]; sd.w_f = vec![0.0; nnodes]; sd.w_k = vec![0.0; nnodes]; sd.w_x = vec![0.0; nnodes]; sd.w_uf = vec![0.0; nnodes];
+            sd.ylo = vec![0.0; mlo]; sd.w_glo = vec![0.0; mlo]; sd.w_rlo = vec![0.0; mlo]; sd.w_tmp = vec![0.0; mlo]; sd.w_d = vec![0.0; mlo];
+            sd.w_a = vec![0.0; mlo * mlo]; sd.w_j = vec![0.0; mlo * mlo]; sd.hlo = vec![0.0; mlo * mlo];
+            sd.yz = vec![0.0; nz]; sd.zd = vec![0.0; nz]; sd.hz = vec![0.0; nz]; sd.w_gz = vec![0.0; nz]; sd.w_rz = vec![0.0; nz]; sd.w_kz = vec![0.0; nz];
+            sd.w_wz = vec![0.0; nz * mlo]; sd.hzf = vec![0.0; nz * nz]; sd.ylo_p = vec![0.0; mlo]; sd.yz_p = vec![0.0; nz];
+        }
         let strands_per = p.wire_strands as f64 / ng as f64;
         sd.node_m = p.wire_mu * strands_per * h;
         sd.node_kt = (0..ng).map(|g| {
@@ -629,6 +649,7 @@ impl Snare {
         for i in 0..n { sd.q1[i] = sd.q[i]; }
         sd.u1.copy_from_slice(&sd.u.clone());
         sd.rest_q = sd.q.clone(); sd.rest_u = sd.u.clone();
+        { let nn = sd.u.len(); sd.rest_wd[..nn].copy_from_slice(&sd.wd0); sd.rest_wd[nn..].copy_from_slice(&sd.wd0); sd.wdm1.copy_from_slice(&sd.wd0); }
         sd.sb_prev = 0.0; sd.sc_prev = 0.0;
         sd.silence();
         sd
@@ -672,6 +693,31 @@ impl Snare {
             let d = self.u[j] - left; kw += 0.5 * self.node_ktv[j] * d * d;
             if k + 1 == nn { let d = self.wire_end - self.u[j]; kw += 0.5 * self.node_ktv[j] * d * d; }
             if self.fprev[j] > 0.0 { kw += 0.5 * self.fprev[j] * self.fprev[j] / self.p.wire_k; }
+        }
+        (lo, hi, kw)
+    }
+    /// Diagnostics (analysis only): the energy the time-stepping keeps (with no losses) at the half step: each mode's
+    /// (q² − a1 q q₁ + a2 q₁²) / 2b, the wires' kinetic energy, their strings' and the contacts' energies averaged over the
+    /// two steps (the contacts' as wire_cons forms its force). Splits the head's modes at f_split
+    pub fn energies_scheme(&self, f_split: f64) -> (f64, f64, f64) {
+        let (mut lo, mut hi) = (0.0, 0.0);
+        for i in 0..self.m.len() {
+            let (q, q1) = (self.q[i], self.q1[i]);
+            let e = (q * q - self.a1[i] * q * q1 + self.a2[i] * q1 * q1) / (2.0 * self.b[i]);
+            if self.w0[i] < 2.0 * PI * f_split { lo += e } else { hi += e }
+        }
+        let mut kw: f64 = self.u.iter().zip(&self.u1).map(|(a, b)| { let v = (a - b) / self.dt; 0.5 * self.node_m * v * v }).sum();
+        let nn = self.p.wire_nodes.max(1);
+        let end = self.wire_end;
+        for j in 0..self.u.len() {
+            let k = j % nn;
+            let (l, l1) = if k == 0 { (end, end) } else { (self.u[j - 1], self.u1[j - 1]) };
+            kw += 0.5 * self.node_ktv[j] * (self.u[j] - l) * (self.u1[j] - l1);
+            if k + 1 == nn { kw += 0.5 * self.node_ktv[j] * (end - self.u[j]) * (end - self.u1[j]); }
+            if self.p.wire_cons && self.snares_on {
+                let ph = |d: f64| if d > 0.0 { 0.5 * self.p.wire_k * d * d } else { 0.0 };
+                kw += 0.5 * (ph(self.wd0[j]) + ph(self.wdm1[j]));
+            } else if self.fprev[j] > 0.0 { kw += 0.5 * self.fprev[j] * self.fprev[j] / self.p.wire_k; }
         }
         (lo, hi, kw)
     }
@@ -740,6 +786,18 @@ impl Snare {
             self.node_c[j] = c;
             self.node_den[j] = 1.0 + kw * c;
         }
+        if self.p.wire_cons && !self.hlo.is_empty() {
+            let mlo = self.wc.len();
+            for i in 0..mlo { for i2 in 0..mlo {
+                self.hlo[i * mlo + i2] = if i == ns || i2 == ns { 0.0 } else {
+                    (0..nc).map(|k| self.b[k] * self.phi[i * nc + k] * self.phi[i2 * nc + k]).sum::<f64>() };
+            } }
+            let z2 = self.p.zone_drive * self.p.zone_drive;
+            let nz = self.zf.len();
+            for z in 0..nz { for z2i in 0..nz {
+                self.hzf[z * nz + z2i] = z2 * (0..nh).map(|k| self.b[nc + k] * self.zpsi[z * nh + k] * self.zpsi[z2i * nh + k]).sum::<f64>();
+            } self.hz[z] = self.hzf[z * nz + z]; }
+        }
     }
 
     fn rand(&mut self) -> f64 {
@@ -797,11 +855,202 @@ impl Snare {
         }
     }
 
+    /// One node's contact with the centred force F = (φ(x) − φ(a)) / (x − a), φ(d) = k/2 [d]₊², solved with the node's
+    /// own step x = s − c F (s: the penetration with no force). Returns (x, F, dF/ds)
+    fn wire_local(s: f64, a: f64, c: f64, k: f64) -> (f64, f64, f64) {
+        let ck = c * k;
+        if a <= 0.0 {
+            if s <= 0.0 { return (s, 0.0, 0.0); }
+            let p = a + s;
+            let x = (p + (p * p - (2.0 + ck) * 2.0 * s * a).max(0.0).sqrt()) / (2.0 + ck);
+            let gp = k * (x * x - 2.0 * a * x) / (2.0 * (x - a) * (x - a));
+            (x, ((s - x) / c).max(0.0), gp / (1.0 + c * gp))
+        } else {
+            let x = (s - 0.5 * ck * a) / (1.0 + 0.5 * ck);
+            if x > 0.0 { let gp = 0.5 * k; return (x, (s - x) / c, gp / (1.0 + c * gp)); }
+            let x = (((a + s) - ((a - s) * (a - s) + 2.0 * ck * a * a).sqrt()) * 0.5).min(0.0);
+            let gp = k * a * a / (2.0 * (a - x) * (a - x));
+            (x, ((s - x) / c).max(0.0), gp / (1.0 + c * gp))
+        }
+    }
+
+    /// The wires against the snare head, keeping energy (wire_cons). Unknown: y, the head's give at the sampling points
+    /// (and per zone) under this step's wire forces; each node's force follows from y in closed form; Newton on
+    /// y = H g(y), the zones eliminated (diagonal), a dense solve over the sampling points
+    fn wires_cons(&mut self, dt: f64) -> f64 {
+        let (nc, nh) = (self.nc, self.nh);
+        let nn = self.p.wire_nodes.max(1);
+        let nnodes = self.u.len();
+        let mlo = self.wc.len();
+        let ns = mlo - 1;
+        let nz = self.zf.len();
+        let zeta = self.p.zone_drive;
+        for i in 0..ns { self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], &self.q[..nc]); }
+        self.wc[ns] = 0.0;
+        for z in 0..nz { self.zd[z] = if zeta != 0.0 && nh > 0 { zeta * dot(&self.zpsi[z * nh..(z + 1) * nh], &self.q[nc..nc + nh]) } else { 0.0 }; }
+        let damp = (1.0 - self.p.wire_gamma * dt).max(0.0);
+        let (kw, end) = (self.p.wire_k, self.wire_end);
+        let c = dt * dt / self.node_m;
+        // the nodes' free step (the string with last step's neighbours) and the penetration with no force
+        for j in 0..nnodes {
+            let k = j % nn;
+            let ul = if k == 0 { end } else { self.u[j - 1] };
+            let ur = if k + 1 == nn { end } else { self.u[j + 1] };
+            let uj = self.u[j];
+            let uf = uj + damp * (uj - self.u1[j]) + self.node_kd[j] * (ul - 2.0 * uj + ur);
+            self.w_uf[j] = uf;
+            let (l, r, t) = (self.node_li[j], self.node_ri[j], self.node_t[j]);
+            self.w_s[j] = (1.0 - t) * self.wc[l] + t * self.wc[r] + self.node_sign[j] * self.zd[self.node_zone[j]] + self.node_bed[j] - uf;
+        }
+        if !self.wire_hist {
+            self.wd0.copy_from_slice(&self.w_s); self.wdm1.copy_from_slice(&self.w_s);
+            self.wire_hist = true;
+        }
+        let tol = 1e-15;
+        let mut iters = 0;
+        let (mut prev_err, mut halvings) = (f64::INFINITY, 0);
+        loop {
+            // each node's force for the current y; the generalized forces; the residual
+            for x in self.w_glo.iter_mut() { *x = 0.0; }
+            for x in self.w_gz.iter_mut() { *x = 0.0; }
+            for j in 0..nnodes {
+                let (l, r, t, z, sg) = (self.node_li[j], self.node_ri[j], self.node_t[j], self.node_zone[j], self.node_sign[j]);
+                let sp = self.w_s[j] - ((1.0 - t) * self.ylo[l] + t * self.ylo[r] + sg * self.yz[z]);
+                let (x, f, kap) = Self::wire_local(sp, self.wdm1[j], c, kw);
+                self.w_x[j] = x; self.w_f[j] = f; self.w_k[j] = kap;
+                if f != 0.0 { self.w_glo[l] += (1.0 - t) * f; self.w_glo[r] += t * f; self.w_gz[z] += sg * f; }
+            }
+            let mut err = 0.0f64;
+            for i in 0..mlo {
+                let h = &self.hlo[i * mlo..(i + 1) * mlo];
+                self.w_rlo[i] = self.ylo[i] - dot(h, &self.w_glo);
+                err = err.max(self.w_rlo[i].abs());
+            }
+            for z in 0..nz {
+                let h = &self.hzf[z * nz..(z + 1) * nz];
+                self.w_rz[z] = self.yz[z] - dot(h, &self.w_gz);
+                err = err.max(self.w_rz[z].abs());
+            }
+            if err < tol || iters >= 80 { break; }
+            iters += 1;
+            // a step that made things worse is halved (the forces are piecewise smooth: Newton can overshoot a kink)
+            if err > prev_err && halvings < 30 {
+                halvings += 1;
+                for i in 0..mlo { self.ylo[i] = 0.5 * (self.ylo[i] + self.ylo_p[i]); }
+                for z in 0..nz { self.yz[z] = 0.5 * (self.yz[z] + self.yz_p[z]); }
+                continue;
+            }
+            halvings = 0;
+            prev_err = err;
+            self.ylo_p.copy_from_slice(&self.ylo); self.yz_p.copy_from_slice(&self.yz);
+            // Newton: (I + H M) δ = −R, M = Σ κ e eᵀ; the zones eliminated
+            for x in self.w_a.iter_mut() { *x = 0.0; }
+            for x in self.w_wz.iter_mut() { *x = 0.0; }
+            for x in self.w_kz.iter_mut() { *x = 0.0; }
+            for j in 0..nnodes {
+                let kap = self.w_k[j];
+                if kap == 0.0 { continue; }
+                let (l, r, t, z, sg) = (self.node_li[j], self.node_ri[j], self.node_t[j], self.node_zone[j], self.node_sign[j]);
+                let (wl, wr) = (1.0 - t, t);
+                self.w_a[l * mlo + l] += kap * wl * wl; self.w_a[l * mlo + r] += kap * wl * wr;
+                self.w_a[r * mlo + l] += kap * wr * wl; self.w_a[r * mlo + r] += kap * wr * wr;
+                self.w_wz[z * mlo + l] += kap * sg * wl; self.w_wz[z * mlo + r] += kap * sg * wr;
+                self.w_kz[z] += kap;
+            }
+            for x in self.w_tmp.iter_mut() { *x = 0.0; }
+            for z in 0..nz {
+                if self.w_kz[z] == 0.0 || self.hz[z] == 0.0 { continue; }
+                let dz = 1.0 + self.hz[z] * self.w_kz[z];
+                let co = self.hz[z] / dz;
+                let w = &self.w_wz[z * mlo..(z + 1) * mlo];
+                for p in 0..mlo { if w[p] == 0.0 { continue; }
+                    self.w_tmp[p] += w[p] * self.w_rz[z] / dz;
+                    for q in 0..mlo { if w[q] != 0.0 { self.w_a[p * mlo + q] -= co * w[p] * w[q]; } } }
+            }
+            // J = I + Hlo A, rhs = −Rlo + Hlo tmp
+            for i in 0..mlo {
+                let h = &self.hlo[i * mlo..(i + 1) * mlo];
+                self.w_d[i] = -self.w_rlo[i] + dot(h, &self.w_tmp);
+                for q in 0..mlo { self.w_j[i * mlo + q] = if i == q { 1.0 } else { 0.0 }; }
+            }
+            for p in 0..mlo { for q in 0..mlo {
+                let a = self.w_a[p * mlo + q];
+                if a == 0.0 { continue; }
+                for i in 0..mlo { self.w_j[i * mlo + q] += self.hlo[i * mlo + p] * a; }
+            } }
+            // Gaussian elimination with partial pivoting (δlo into w_d)
+            {
+                let (jm, d) = (&mut self.w_j, &mut self.w_d);
+                for col in 0..mlo {
+                    let mut piv = col;
+                    for r in col + 1..mlo { if jm[r * mlo + col].abs() > jm[piv * mlo + col].abs() { piv = r; } }
+                    if piv != col { for q in 0..mlo { jm.swap(col * mlo + q, piv * mlo + q); } d.swap(col, piv); }
+                    let pv = jm[col * mlo + col];
+                    for r in col + 1..mlo {
+                        let f = jm[r * mlo + col] / pv;
+                        if f == 0.0 { continue; }
+                        for q in col..mlo { jm[r * mlo + q] -= f * jm[col * mlo + q]; }
+                        d[r] -= f * d[col];
+                    }
+                }
+                for col in (0..mlo).rev() {
+                    let mut v = d[col];
+                    for q in col + 1..mlo { v -= jm[col * mlo + q] * d[q]; }
+                    d[col] = v / jm[col * mlo + col];
+                }
+            }
+            for z in 0..nz {
+                let dz = 1.0 + self.hz[z] * self.w_kz[z];
+                let w = &self.w_wz[z * mlo..(z + 1) * mlo];
+                self.yz[z] += (-self.w_rz[z] - self.hz[z] * dot(w, &self.w_d)) / dz;
+            }
+            for i in 0..mlo { self.ylo[i] += self.w_d[i]; }
+        }
+        self.newton_max = self.newton_max.max(iters);
+        // apply
+        let mut wire_motion = 0.0f64;
+        let mut wire_force = 0.0;
+        let mut exc = 0.0;
+        for j in 0..nnodes {
+            let f = self.w_f[j];
+            let un = self.w_uf[j] + c * f;
+            wire_motion = wire_motion.max((un - self.u[j]).abs());
+            self.u1[j] = self.u[j];
+            self.u[j] = un;
+            self.wdm1[j] = self.wd0[j];
+            self.wd0[j] = self.w_x[j];
+            wire_force += f;
+            exc += (f - self.fprev[j]).max(0.0);
+            self.fprev[j] = f;
+        }
+        self.wire_force = wire_force;
+        self.sz_exc = exc;
+        for k in 0..nc { self.fmode[k] = 0.0; }
+        for i in 0..ns {
+            let f = self.w_glo[i];
+            if f == 0.0 { continue; }
+            let row = &self.phi[i * nc..(i + 1) * nc];
+            for k in 0..nc { self.fmode[k] += row[k] * f; }
+        }
+        for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
+        if zeta != 0.0 {
+            for z in 0..nz {
+                let fz = self.w_gz[z] * zeta;
+                if fz == 0.0 { continue; }
+                let row = &self.zbpsi[z * nh..(z + 1) * nh];
+                let q = &mut self.q[nc..nc + nh];
+                for k in 0..nh { q[k] -= row[k] * fz; }
+            }
+        }
+        wire_motion
+    }
+
     fn set_snares(&mut self, on: bool) {
         if on != self.snares_on {
             self.snares_on = on;
             self.wire_end = if on { -(self.p.wire_preload + self.p.bed_depth) } else { self.p.wire_gap_off };
             self.update_coeffs(true);
+            self.wire_hist = false;
             if !on {
                 // the throw-off lifts the wires clear of the head (they are held by the strainer, not left to fall)
                 for j in 0..self.u.len() { let d = self.wire_end - self.u[j]; self.u[j] += d; self.u1[j] += d; }
@@ -849,10 +1098,13 @@ impl Model for Snare {
         if self.snares_on && !self.rest_q.is_empty() {
             self.q.copy_from_slice(&self.rest_q); self.q1.copy_from_slice(&self.rest_q);
             self.u.copy_from_slice(&self.rest_u); self.u1.copy_from_slice(&self.rest_u);
+            let nn = self.u.len(); self.wd0.copy_from_slice(&self.rest_wd[..nn]); self.wdm1.copy_from_slice(&self.rest_wd[nn..]); self.wire_hist = true;
         } else {
             for x in self.q.iter_mut().chain(self.q1.iter_mut()) { *x = 0.0; }
             for j in 0..self.u.len() { self.u[j] = self.wire_end; self.u1[j] = self.wire_end; }
+            self.wire_hist = false;
         }
+        for x in self.ylo.iter_mut().chain(self.yz.iter_mut()) { *x = 0.0; }
         for x in self.delay.iter_mut().chain(self.dprev.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.active = false; }
         for x in self.fprev.iter_mut() { *x = 0.0; }
@@ -950,7 +1202,9 @@ impl Model for Snare {
         let mut wire_motion = 0.0f64;
         self.wire_force = 0.0;
         // snares off: the strainer holds the wires clear of the head (a 6 mm gap): nothing to do
-        if nc > 0 && self.snares_on {
+        if nc > 0 && self.snares_on && self.p.wire_cons {
+            wire_motion = self.wires_cons(dt);
+        } else if nc > 0 && self.snares_on {
             for x in self.fmode.iter_mut().chain(self.zf.iter_mut()).chain(self.fc.iter_mut()) { *x = 0.0; }
             // the head at the sampling points (low modes)
             let ns = self.wc.len() - 1;
@@ -1181,6 +1435,29 @@ mod tests {
             for v in run(&mut sd, 1.0 / 20.0) { assert!(v.is_finite()); peak = peak.max(v.abs()); }
         }
         assert!(peak < 1.0, "roll peak {peak}");
+    }
+
+    /// With every loss off and the wires' contact keeping energy (wire_cons), the energy the time-stepping keeps does
+    /// not change once the stick has left: snares off, on, on over snare beds, and after a buzz roll (docs/SNARE.md §7.14)
+    #[test]
+    fn lossless_wires_keep_energy() {
+        let lossless = |bed: f64| Params { gamma_int: 0.0, gamma_int_f: 0.0, gamma_rad_cap: 0.0, wire_gamma: 0.0, wire_hi_gamma: 0.0,
+            shell_mobility: 0.0, wire_cons: true, bed_depth: bed, wire_preload: if bed > 0.0 { 0.0 } else { 1.5e-4 }, ..Params::default() };
+        let total = |sd: &Snare| { let (a, b, c) = sd.energies_scheme(320.0); a + b + c };
+        for (name, bed, art, roll) in [("off", 0.0, Art::Extra(2), false), ("on", 0.0, Art::Hit, false), ("beds", 1.0e-3, Art::Hit, false), ("roll", 0.0, Art::Hit, true)] {
+            for size in 0..3u8 {
+                let mut sd = Snare::with_params(size, SR, lossless(bed));
+                if roll {
+                    for k in 0..8 { sd.strike(stroke(0.6, art, k > 0)); run(&mut sd, 1.0 / 20.0); }
+                } else { sd.strike(stroke(0.7, art, false)); }
+                run(&mut sd, 0.06);
+                let e0 = total(&sd);
+                let x = run(&mut sd, 0.3);
+                assert!(x.iter().all(|v| v.is_finite()));
+                let e1 = total(&sd);
+                assert!(e0 > 0.0 && ((e1 - e0) / e0).abs() < 2e-3, "{name} size {size}: {e0:e} → {e1:e}");
+            }
+        }
     }
 
     #[test]

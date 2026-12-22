@@ -45,6 +45,7 @@ fn params() -> Params {
     if let Ok(v) = std::env::var("SD_SIZZLE_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.sizzle_by_size[i] = x.parse().unwrap_or(0.0); } }
     if let Ok(v) = std::env::var("SD_SIZZLE_TAU_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.sizzle_tau_by_size[i] = x.parse().unwrap_or(0.0); } }
     if let Some(v) = get("SD_FREE_FIELD") { p.free_field = v != 0.0; }
+    if let Some(v) = get("SD_WIRE_CONS") { p.wire_cons = v != 0.0; }
     if let Some(v) = get("SD_FREE_FMAX") { p.free_fmax = v; }
     // SD_FREE_BY_SIZE=a,b,c (1/0 for 5", 6.5", piccolo)
     if let Ok(v) = std::env::var("SD_FREE_BY_SIZE") { for (i, x) in v.split(',').take(3).enumerate() { p.free_by_size[i] = x.trim() == "1"; } }
@@ -89,7 +90,7 @@ fn main() {
             let energy = std::env::var("SD_ENERGY").is_ok();
             let mut k_e = 0usize;
             let x: Vec<f64> = (0..(if roll_only { 0.0 } else { 1.0 } * sr()) as usize).map(|_| { let y = sd.tick(); if trace { wf.push((sd.wire_force, sd.last_force)); }
-                if energy && k_e % (0.01 * sr()) as usize == 0 && k_e < (0.4 * sr()) as usize { let (lo, hi, kw) = sd.energies(320.0); println!("    E {tag} t {:5.0} ms  head<320 {:10.3e}  head>320 {:10.3e}  wires KE {:10.3e}", k_e as f64 / sr() * 1e3, lo, hi, kw); }
+                if energy && k_e % (0.01 * sr()) as usize == 0 && k_e < (0.4 * sr()) as usize { let (lo, hi, kw) = if std::env::var("SD_ENERGY").map(|v| v == "2").unwrap_or(false) { sd.energies_scheme(320.0) } else { sd.energies(320.0) }; println!("    E {tag} t {:5.0} ms  head<320 {:10.3e}  head>320 {:10.3e}  wires KE {:10.3e}", k_e as f64 / sr() * 1e3, lo, hi, kw); }
                 if std::env::var("SD_CONTACT").is_ok() && tag == "on" && [0usize, 2, 5, 10, 20, 50, 100].iter().any(|&ms| k_e == (ms as f64 * 1e-3 * sr()) as usize) {
                     let c = sd.wire_contact();
                     println!("    C t {:4.0} ms  in contact: {}", k_e as f64 / sr() * 1e3, c.iter().map(|x| format!("{:3.0}%", 100.0 * x.0)).collect::<Vec<_>>().join(" "));
@@ -97,6 +98,7 @@ fn main() {
                     println!("                gap um    : {}", c.iter().map(|x| format!("{:5.1}", -x.2 * 1e6)).collect::<Vec<_>>().join(" "));
                 }
                 k_e += 1; y }).collect();
+            if energy { println!("    newton max iterations {}", sd.newton_max); }
             if trace {
                 let n = (0.0005 * sr()) as usize;
                 for (k, c) in wf.chunks(n).take(80).enumerate() {
