@@ -169,8 +169,8 @@ impl SlotParams {
             roll_mode: EnumParam::new(format!("Slot {n} roll speed mode"), RollModeP::Free),
             roll_rate: FloatParam::new(format!("Slot {n} roll speed"), 14.0, FloatRange::Linear { min: 4.0, max: 30.0 }).with_unit(" /s").with_step_size(0.5),
             roll_div: EnumParam::new(format!("Slot {n} roll sync note"), DivP::D32),
-            position: FloatParam::new(format!("Slot {n} strike position"), 0.5, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01)
-                .with_value_to_string(Arc::new(|v| if v < 0.02 { "center".into() } else if v > 0.98 { "edge".into() } else if (v - 0.5).abs() < 0.005 { "normal".into() } else { format!("{v:.2}") })),
+            position: FloatParam::new(format!("Slot {n} strike position"), kind.map_or(0.5, |k| k.default_position()) as f32, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01)
+                .with_value_to_string(Arc::new(|v| if v < 0.02 { "center".into() } else if v > 0.995 { "edge (snare: Auto)".into() } else if v > 0.98 { "edge".into() } else if (v - 0.5).abs() < 0.005 { "normal".into() } else { format!("{v:.2}") })),
         }
     }
     fn settings(&self) -> SlotSettings {

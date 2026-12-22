@@ -133,6 +133,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.size, kind.default_size() as i32);
         set(setter, &sl.beater, 0);
         set(setter, &sl.pan, kind.default_pan() as f32);
+        set(setter, &sl.position, kind.default_position() as f32);
     }
 }
 
@@ -425,7 +426,12 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         KNOB_CELL.with(|c| c.set(84.0));
-                        knob(ui, "Position", &sl.position, setter, 44.0, None);
+                        // the snare's position at its top is Auto (the spot follows the dynamics, docs/SPEC.md §4b)
+                        if kind == percussion_core::kind::Kind::Snare && sl.position.value() as f64 >= percussion_core::snare::POSITION_AUTO {
+                            knob_t(ui, "Position", &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)));
+                        } else {
+                            knob(ui, "Position", &sl.position, setter, 44.0, None);
+                        }
                         if sl.roll_mode.value() == crate::RollModeP::Sync {
                             let t = format!("{} (sync)", DIV_NAMES[sl.roll_div.value() as usize]);
                             knob_t(ui, "Roll speed", &sl.roll_rate, setter, 44.0, None, Some((t, false)));
@@ -564,6 +570,7 @@ mod tests {
         let p = PercussionParams::default();
         let fake = Fake; let setter = ParamSetter::new(&fake);
         if std::env::var("GUI_CUSTOM").is_ok() { set(&setter, &p.slots[0].beater, MAX_BEATERS as i32); }
+        if std::env::var("GUI_SNARE").is_ok() { set_kind(&p.slots[0], &setter, crate::KindP::Snare); }
         let ctx = egui::Context::default();
         style(&ctx);
         let banner = load_banner(&ctx);

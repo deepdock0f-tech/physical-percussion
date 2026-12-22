@@ -133,6 +133,8 @@ pub struct Params {
     pub r_loud: f64,
     /// D: `r_soft` per size where `r_soft` is 0 (the owner's choice, 2026-12-22: 6.5" only, docs/SNARE.md §7.16)
     pub r_soft_by_size: [f64; 3],
+    /// the spot of the position's Auto setting (r/a at p, at f): the owner's description of the playing (A')
+    pub r_auto: (f64, f64),
     pub strike_jitter: f64,
     /// D: the mass that takes part in the impact / the stick's mass (the stick pivots in the hand)
     pub beater_mass_scale: f64,
@@ -263,6 +265,11 @@ pub struct Params {
     pub wire_by_size: [(f64, f64); 3],
 }
 
+/// Strike position (0..1, docs/SPEC.md §4b): at or above `POSITION_AUTO` the spot follows the dynamics (Auto); the
+/// manual range reaches the edge at `POSITION_EDGE` (the parameter's step below its top; CC 126 is above it too)
+pub const POSITION_AUTO: f64 = 0.995;
+pub const POSITION_EDGE: f64 = 0.99;
+
 impl Params {
     /// The full physical model (docs/SNARE.md §7.7): the heads' modes to 10 / 12 kHz, the wires at about one node per
     /// coil turn, no noise rattle. Slow (about 6 times the default); the references are matched with this first, and
@@ -290,7 +297,7 @@ impl Default for Params {
             listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_loss: false, free_by_size: [true, false, false],
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
-            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, buzz_v_ref: 2.14, r_soft: 0.0, r_loud: 0.3, r_soft_by_size: [0.0, 0.85, 0.0], strike_jitter: 0.02,
+            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, buzz_v_ref: 2.14, r_soft: 0.0, r_loud: 0.3, r_soft_by_size: [0.0, 0.85, 0.0], r_auto: (0.85, 0.3), strike_jitter: 0.02,
             // roll (the owner's choice 2026-12-22, docs/SNARE.md §7.15, "roll5"): the stick flies free between bounces
             // (no grip spring, no damping, pressed for the whole stroke), struck harder
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 1.5, roll_max_speed: 3.0,
@@ -1168,11 +1175,16 @@ impl Model for Snare {
         self.hand = !self.hand;
         let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
         let buzz_roll = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && self.p.roll_r > 0.0;
-        let r_usual = if buzz_roll { self.p.roll_r } else if self.p.r_soft > 0.0 {
-            let w = ((s.vel * 127.0 - 49.0) / (96.0 - 49.0)).clamp(0.0, 1.0);
-            self.p.r_soft + (self.p.r_loud - self.p.r_soft) * w
-        } else { self.p.r_usual };
-        let r = (position_to_r(s.position, r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
+        // the strike spot by dynamics: r/a `soft` at velocity 49 (p), `loud` at 96 (f), straight between, held outside
+        let by_dyn = |soft: f64, loud: f64| soft + (loud - soft) * ((s.vel * 127.0 - 49.0) / (96.0 - 49.0)).clamp(0.0, 1.0);
+        // the position at its top (CC 127, the parameter at 1) is Auto: the spot follows each stroke's dynamics (the
+        // velocity of a single stroke, the roll's dynamics CC in a roll), in every size (docs/SPEC.md §4b). Just below
+        // it is the edge, so that the edge can still be set by hand.
+        let auto = s.position >= POSITION_AUTO;
+        let r_usual = if buzz_roll { self.p.roll_r } else if auto { by_dyn(self.p.r_auto.0, self.p.r_auto.1) }
+            else if self.p.r_soft > 0.0 { by_dyn(self.p.r_soft, self.p.r_loud) } else { self.p.r_usual };
+        let pos = if auto { 0.5 } else if s.position > 0.5 { 0.5 + 0.5 * ((s.position - 0.5) / (POSITION_EDGE - 0.5)).min(1.0) } else { s.position };
+        let r = (position_to_r(pos, r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
         let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
         let v = vel_to_speed(s.vel);
         let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
@@ -1568,6 +1580,17 @@ mod tests {
                 assert!(e0 > 0.0 && ((e1 - e0) / e0).abs() < 2e-3, "{name} size {size}: {e0:e} → {e1:e}");
             }
         }
+    }
+
+    #[test]
+    fn position_top_is_auto_and_below_it_is_the_edge() {
+        let hit = |size: u8, vel: f64, pos: f64| { let mut sd = Snare::new(size, SR); sd.strike(Stroke { position: pos, ..stroke(vel, Art::Extra(2), false) }); run(&mut sd, 0.1) };
+        // 6.5": the default already follows the dynamics, so Auto is the same sound
+        for vel in [0.35, 0.6, 0.85] { assert_eq!(hit(1, vel, 0.5), hit(1, vel, 1.0)); }
+        // 5": Auto moves the spot (a soft stroke goes to the rim side), and just below Auto is the hand-set edge
+        let (normal, auto, edge) = (hit(0, 0.35, 0.5), hit(0, 0.35, 1.0), hit(0, 0.35, POSITION_EDGE));
+        assert_ne!(normal, auto); assert_ne!(auto, edge);
+        assert_eq!(edge, hit(0, 0.35, 126.0 / 127.0));
     }
 
     #[test]

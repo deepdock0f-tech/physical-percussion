@@ -26,7 +26,7 @@ fn write_wav(path: &str, x: &[f64]) {
 }
 
 fn stroke(vel: f64, art: Art) -> Stroke {
-    Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
+    Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: std::env::var("SD_POSITION").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5), beater: Kind::Snare.beaters()[0], muffle: false }
 }
 
 /// Params from the environment for trials: SD_<NAME>=value for a few fields
