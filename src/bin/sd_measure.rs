@@ -79,6 +79,15 @@ fn main() {
         }
         println!("  lowest: {}", low.iter().take(8).map(|(m, f, t)| format!("m{m} {f:.0} Hz T60 {t:.2}s")).collect::<Vec<_>>().join(", "));
         let roll_only = std::env::var("SD_ROLL_ONLY").is_ok();
+        // the strokes with the hoop (docs/SNARE.md §10)
+        if !roll_only { for (tag, art) in [("rimshot", Art::Extra(0)), ("hoop", Art::Extra(1)), ("cross", Art::Extra(3))] {
+            let mut sd = Snare::with_params(s as u8, sr(), params());
+            sd.strike(stroke(vel, art));
+            let mut f = 0.0f64;
+            let x: Vec<f64> = (0..sr() as usize).map(|_| { let y = sd.tick(); f = f.max(sd.last_force); y }).collect();
+            println!("  {tag}: peak {:.1} dBFS, force on the head {f:.0} N", 20.0 * x.iter().fold(0.0f64, |a, v| a.max(v.abs())).log10());
+            if let Some(d) = &dir { std::fs::create_dir_all(d).unwrap(); write_wav(&format!("{d}/sd_{name}_{tag}.wav"), &x); }
+        } }
         for (tag, art) in [("off", Art::Extra(2)), ("on", Art::Hit)] {
             // SD_ROLL_ONLY: only the roll with the snares on (for fitting the roll)
             if roll_only && tag == (if std::env::var("SD_ROLL_OFF").is_ok() { "on" } else { "off" }) { continue; }

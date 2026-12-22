@@ -17,6 +17,7 @@ use crate::bessel;
 use crate::gran_cassa::{hankel, hertz_filter, interp, norm, patch_integral, position_to_r, vel_to_speed, Contact, NR};
 use crate::keymap::Art;
 use crate::model::{Model, Stroke};
+use crate::snare_rim::{Rim, RimParams};
 use crate::snare_table::{self as tab, TabSize, NB};
 use std::f64::consts::PI;
 
@@ -263,6 +264,8 @@ pub struct Params {
     /// D: the snares of each drum are set by its player: per size (in the order of the size presets), the wires'
     /// tension (N) and preload (m) in place of `wire_tension` / `wire_preload` (0 = use those)
     pub wire_by_size: [(f64, f64); 3],
+    /// the strokes with the hoop: rimshot, hoop alone, cross stick (docs/SNARE.md §10)
+    pub rim: RimParams,
 }
 
 /// Strike position (0..1, docs/SPEC.md §4b): at or above `POSITION_AUTO` the spot follows the dynamics (Auto); the
@@ -314,6 +317,7 @@ impl Default for Params {
             stick_gain: 0.0, stick_len: 0.41, stick_d: 0.0145, stick_e: 15.0e9, stick_rho: 820.0, stick_eta: 0.1,
             stick_f_max: 16000.0, stick_sigma_exp: 2.0,
             wire_by_size: [(0.0, 0.0); 3],
+            rim: RimParams::default(),
         }
     }
 }
@@ -459,6 +463,9 @@ pub struct Snare {
     // the stick's bending modes (MAX_MALLETS × ST_MODES): recursion, force input, radiation weight, state; output high-pass
     st_a1: Vec<f64>, st_a2: Vec<f64>, st_b: Vec<f64>, st_c: Vec<f64>, st_q: Vec<f64>, st_q1: Vec<f64>, st_q2: Vec<f64>,
     st_on: bool,
+    /// the stick on the hoop (§10); `edge_f`: the force on each mode per metre its heads' edge moves outwards (m = 0, 1)
+    rim: Option<Rim>,
+    edge_f: Vec<f64>,
     st_hp: Biquad,
     sleeping: bool,
     quiet_count: u32,
@@ -502,7 +509,7 @@ impl Snare {
             wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
-            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
+            rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, rim: None, edge_f: vec![], st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
         };
         let jmax = |t: f64, sig: f64, fmax: f64| 2.0 * PI * fmax / (t / sig).sqrt() * a;
         let jb_max = jmax(ts.t_batter, ts.sigma_b, p.batter_fmax);
@@ -577,6 +584,10 @@ impl Snare {
                     let fnet = -ts.t_batter * edge(rb) + rc.map_or(0.0, |rc| ts.t_carry * edge(rc));
                     gamma += p.shell_mobility * (200.0 / f).powi(2) * fnet * fnet / 2.0;
                 }
+                // the edge's pull on the mode when the shell moves (reciprocal to the mode's pull on the shell), §10.4
+                let dr = a / (NR - 1) as f64;
+                let slope = |r: &[f64]| PI * a * (r[NR - 1] - r[NR - 2]) / dr;
+                sd.edge_f.push(if m > 1 || is_sin { 0.0 } else { (if m == 0 { 2.0 } else { 1.0 }) * (-ts.t_batter * slope(rb) + rc.map_or(0.0, |rc| ts.t_carry * slope(rc) * if m == 0 { 1.0 } else { -1.0 })) });
                 let kap = w / C_AIR * sth;
                 let trig = |th: f64| if m == 0 { 1.0 } else if is_sin { (m as f64 * th).sin() } else { (m as f64 * th).cos() };
                 let m0 = if m == 0 { 0.5 } else { 1.0 };
@@ -671,9 +682,11 @@ impl Snare {
         fn pm<T: Copy>(v: &mut Vec<T>, perm: &[usize]) { let o = v.clone(); *v = perm.iter().map(|&i| o[i]).collect(); }
         pm(&mut sd.m, &perm); pm(&mut sd.is_sin, &perm); pm(&mut sd.w0, &perm); pm(&mut sd.gamma0, &perm);
         pm(&mut sd.kb, &perm); pm(&mut sd.kc, &perm); pm(&mut sd.keff, &perm); pm(&mut sd.gb, &perm); pm(&mut sd.gc, &perm);
-        pm(&mut sd.mute_p, &perm); pm(&mut sd.damp_p, &perm);
+        pm(&mut sd.edge_f, &perm); pm(&mut sd.mute_p, &perm); pm(&mut sd.damp_p, &perm);
         let rad = sd.radial.clone();
         sd.radial = perm.iter().flat_map(|&i| rad[i * NR..(i + 1) * NR].iter().cloned()).collect();
+        let edge = (0..n).filter(|&i| sd.edge_f[i] != 0.0).map(|i| (i as u32, sd.m[i] as u8, sd.edge_f[i])).collect();
+        if p.rim.on { sd.rim = Some(Rim::new(p.rim, a, l, sr, n, edge)); }
         sd.nc = sd.cidx.len(); sd.nh = sd.hidx.len();
         sd.zpsi = zone_mid.iter().flat_map(|&j| psi_rows[j].iter().cloned()).collect();
         sd.psi = psi_rows.into_iter().flatten().collect();
@@ -933,6 +946,28 @@ impl Snare {
         slot
     }
 
+    /// A stroke with the hoop (§10): the stick's tip meets the head at r/a `r_shot` (rimshot)
+    fn strike_hoop(&mut self, art: Art, v: f64, r_shot: f64, c: Contact, u: f64) {
+        let Some(mut rim) = self.rim.take() else { return };
+        let (r, th) = rim.tip(art, r_shot);
+        let radius = self.radius;
+        let mut fill = |w: &mut [f64]| {
+            let (mut wh, mut g) = (0.0, 0.0);
+            for i in 0..self.m.len() {
+                let mm = self.m[i] as f64;
+                let trig = if self.is_sin[i] { (mm * th).sin() } else { (mm * th).cos() };
+                w[i] = interp(&self.radial[i * NR..(i + 1) * NR], r) * trig * hertz_filter(self.keff[i] * c.r_c);
+                wh += w[i] * self.q[i];
+                g += self.b[i] * w[i] * w[i];
+            }
+            (g, self.p.rim.push * wh)
+        };
+        rim.strike(art, v, r, radius, c.k_c, c.alpha, c.lambda, u, &mut fill);
+        self.rim = Some(rim);
+        self.sleeping = false;
+        self.quiet_count = 0;
+    }
+
     /// The stick's own bending modes for mallet slot `slot` (as the Gran Cassa's `set_stick`): a free–free rod struck at
     /// its tip, modal mass = the rod's mass, tip shape 2 (so the tip's deflection is 2 Σ q and a tip force F enters as 2F)
     fn set_stick(&mut self, slot: usize) {
@@ -1184,9 +1219,12 @@ impl Snare {
 
 impl Model for Snare {
     fn strike(&mut self, s: Stroke) {
-        let mute = s.art == Art::Muted;
-        if mute != self.mute || self.damped {
-            self.mute = mute; self.damped = false; self.update_coeffs(true);
+        let on_hoop = self.rim.is_some() && matches!(s.art, Art::Extra(0) | Art::Extra(1) | Art::Extra(3));
+        // the palm of a cross stick lies on the head
+        let mute = s.art == Art::Muted || (on_hoop && s.art == Art::Extra(3) && self.p.rim.palm_mutes);
+        let palm = on_hoop && s.art == Art::Extra(3) && self.p.rim.palm_mutes;
+        if mute != self.mute || self.damped != palm {
+            self.mute = mute; self.damped = palm; self.update_coeffs(true);
         }
         // A (Extra 2): snares off; every other key plays with the snares on
         self.set_snares(s.art != Art::Extra(2));
@@ -1213,6 +1251,11 @@ impl Model for Snare {
         c.mass *= self.p.beater_mass_scale;
         if buzz { c.mass *= self.p.buzz_mass_scale; }
         c.k_c *= self.p.stick_k_scale;
+        if on_hoop {
+            let r_shot = (position_to_r(pos, self.p.rim.r_shot) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.85);
+            self.strike_hoop(s.art, v, r_shot, c, 2.0 * j2);
+            return;
+        }
         let slot = self.launch(c, r, th, v);
         if buzz {
             // the player presses harder on a harder roll, so that the bounces keep about the same spacing
@@ -1248,6 +1291,7 @@ impl Model for Snare {
         self.hi_f = 0.0; self.hi_env = 0.0; self.hi_env2 = 0.0; for f in self.hi_hpf.iter_mut().chain(self.hi_lpf.iter_mut()).chain(self.hi_hpf2.iter_mut()).chain(self.hi_lpf2.iter_mut()) { f.reset(); }
         for x in self.st_q.iter_mut().chain(self.st_q1.iter_mut()).chain(self.st_q2.iter_mut()) { *x = 0.0; }
         for m in self.mallets.iter_mut() { m.stick = false; }
+        if let Some(r) = self.rim.as_mut() { r.reset(); }
         self.st_on = false; self.st_hp.reset();
         self.sb_prev = 0.0; self.sc_prev = 0.0;
         // the strain energies of the rest state (the static tension the wires add)
@@ -1334,6 +1378,14 @@ impl Model for Snare {
                 self.last_force += force;
             } else if ms.touched { ms.free_for += 1; }
             if ms.press_left == 0 && (ms.free_for > retire || ms.age as f64 > 0.5 * self.sr) { ms.active = false; }
+        }
+        // 2b) the stick on the hoop (and the head)
+        let mut hoop_out = 0.0;
+        if let Some(rim) = self.rim.as_mut().filter(|r| r.active()) {
+            any = true;
+            let (f, p) = rim.tick(&mut self.q[..n], &self.b[..n]);
+            self.last_force += f;
+            hoop_out = p;
         }
         if self.last_force > 0.0 { self.contact_samples += 1; self.max_contact_samples = self.max_contact_samples.max(self.contact_samples); }
         else { self.contact_samples = 0; }
@@ -1457,6 +1509,7 @@ impl Model for Snare {
         let acd = rd(i0) * (1.0 - fr) + rd(i0 + 1) * fr;
         self.delay_pos = (self.delay_pos + 1) % DELAY_LEN;
         let mut y = self.p.out_gain * (ab + self.carry_amp * acd) * self.sr * self.sr;
+        y += self.p.out_gain * hoop_out;
         if self.p.sizzle_gain > 0.0 {
             // the rattle: noise under an envelope that each slap of the wires raises (§5.4)
             self.sz_env = self.sz_env * (-self.dt / self.p.sizzle_tau).exp() + self.sz_exc;
@@ -1555,6 +1608,45 @@ mod tests {
         assert!(hf(&x[..4800]) > 2.0 * hf(&y[..4800]), "on {} off {}", hf(&x[..4800]), hf(&y[..4800]));
         let tail = |z: &[f64]| rms(&z[19200..28800]) / rms(&z[..4800]);
         assert!(tail(&x) < tail(&y));
+    }
+
+    /// §10: the three strokes with the hoop: finite, louder with velocity, below full scale, quiet at the end, and the
+    /// stick's place decides the sound: the hoop alone has little of the head's low modes, the cross stick rings at the
+    /// stick's own bending modes near 1 kHz
+    #[test]
+    fn strokes_with_the_hoop() {
+        let band = |x: &[f64], f0: f64, f1: f64| { // energy by a plain DFT over the first 100 ms, 20 Hz steps
+            let x = &x[..4800]; let mut e = 0.0; let mut f = f0;
+            while f < f1 { let (mut re, mut im) = (0.0, 0.0); for (i, v) in x.iter().enumerate() { let p = 2.0 * PI * f * i as f64 / SR; re += v * p.cos(); im += v * p.sin(); } e += re * re + im * im; f += 20.0; }
+            e };
+        for size in 0..2u8 {
+            let mut sd = Snare::new(size, SR);
+            let mut low = vec![];
+            for art in [Art::Extra(0), Art::Extra(1), Art::Extra(3)] {
+                let mut last = 0.0;
+                for v in [0.3, 0.6, 1.0] {
+                    sd.silence();
+                    sd.strike(stroke(v, art, false));
+                    let x = run(&mut sd, 0.6);
+                    let pk = x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+                    assert!(x.iter().all(|v| v.is_finite()) && pk > last && pk < 0.95, "size {size} {art:?} vel {v}: peak {pk}");
+                    assert!(rms(&x[24000..]) < 0.05 * rms(&x[..4800]), "size {size} {art:?} vel {v}: still loud after 0.5 s");
+                    last = pk;
+                    if v == 0.6 { low.push((band(&x, 150.0, 600.0), band(&x, 900.0, 1200.0), band(&x, 2500.0, 6000.0))); }
+                }
+            }
+            assert!(low[0].0 > low[0].2, "rimshot: the head sounds");
+            assert!(low[1].2 > 10.0 * low[1].0, "hoop alone: no head");
+            assert!(low[2].1 > 2.0 * low[2].0, "cross stick: the stick's second mode over the head");
+            // every kind of stroke right after another, and a stop
+            for (i, art) in [Art::Extra(3), Art::Hit, Art::Extra(0), Art::Extra(2), Art::Extra(1), Art::Extra(0), Art::Extra(3), Art::Muted, Art::Extra(1)].into_iter().cycle().take(40).enumerate() {
+                sd.strike(stroke(1.0, art, false));
+                assert!(run(&mut sd, 0.004 + 0.003 * (i % 7) as f64).iter().all(|v| v.abs() < 2.0), "stroke {i} {art:?}");
+            }
+            let mut n = 0;
+            while !sd.is_silent() && n < 12 * SR as usize { sd.tick(); n += 1; }
+            assert!(sd.is_silent(), "goes back to sleep");
+        }
     }
 
     /// laying the snares back on after a stroke without them (A, then any other key) makes no sound of its own
