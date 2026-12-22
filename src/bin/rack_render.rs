@@ -62,7 +62,7 @@ fn main() {
     let mut cfg = default_config();
     for c in cfg.iter_mut() { if let Some((Kind::Snare, s)) = c { *s = env("RR_SIZE", *s); } }
     let mut rack = Rack::new(&cfg, sr);
-    let rs = RackSettings { humanize: env("RR_HUMANIZE", 0.3), ..Default::default() };
+    let rs = RackSettings { humanize: env("RR_HUMANIZE", 0.3), snare_scatter: std::env::var("RR_SCATTER").is_ok(), ..Default::default() };
     let mut ss = [SlotSettings::default(); MAX_SLOTS];
     for (i, s) in ss.iter_mut().enumerate() {
         s.channel = i as u8;

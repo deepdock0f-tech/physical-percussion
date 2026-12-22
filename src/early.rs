@@ -94,7 +94,18 @@ pub struct Early {
     key: Vec<(f64, f64)>,
     energy: Vec<f64>, // Σ g² of one microphone's reflections, relative to the direct sound
     sr: f64,
+    // the scattered part (prototype, off unless `set_scatter`): per slot, a delay line of the sound minus its first
+    // low-pass (the part one bounce scatters, s(f) = 1 − |H(f)|²) and its diffuse taps (delay, gain left, gain right)
+    sbuf: Vec<Vec<f32>>,
+    staps: Vec<Vec<(usize, f32, f32)>>,
+    scatter: Vec<bool>,
 }
+
+/// Prototype: pulses per image and microphone for the scattered part, and how far behind the mirror path they spread
+/// (a share of the image's extra path; D: Lambert scattering off a surface reaches the listener over paths from the
+/// whole lit area, longer than the mirror path by up to a comparable amount)
+pub const SCATTER_PULSES: usize = 6;
+pub const SCATTER_SPREAD: f64 = 0.5;
 
 impl Early {
     pub fn new(slots: usize, sr: f64) -> Self {
@@ -104,13 +115,21 @@ impl Early {
             a: (1.0 - (-2.0 * std::f64::consts::PI * room::SCATTER_HZ / sr).exp()) as f32,
             taps: vec![[(0, 0.0, 0.0); 2 * room::MAX_IMAGES]; slots], n: vec![0; slots],
             key: vec![(f64::NAN, f64::NAN); slots], energy: vec![0.0; slots], sr,
+            sbuf: vec![vec![0.0; len]; slots], staps: (0..slots).map(|_| Vec::with_capacity(2 * room::MAX_IMAGES * SCATTER_PULSES)).collect(),
+            scatter: vec![false; slots],
         }
+    }
+
+    /// Prototype: also play the part of each reflection that the surfaces scatter instead of mirroring (off by default).
+    pub fn set_scatter(&mut self, k: usize, on: bool) {
+        if self.scatter[k] != on { self.scatter[k] = on; self.key[k] = (f64::NAN, f64::NAN); }
     }
 
     /// Recompute a slot's taps when its distance or position changed (no allocation).
     pub fn update(&mut self, k: usize, dist: f64, pan: f64) {
         if self.key[k] == (dist, pan) { return; }
         self.key[k] = (dist, pan);
+        self.staps[k].clear();
         let mut im = [(0.0, 0.0, 0.0); room::MAX_IMAGES];
         let (mut c, mut e) = (0, 0.0);
         for side in 0..2 {
@@ -122,6 +141,22 @@ impl Early {
                 self.taps[k][c] = if side == 0 { (d, g as f32, 0.0) } else { (d, 0.0, g as f32) };
                 if side == 0 { e += g * g; }
                 c += 1;
+                if self.scatter[k] {
+                    // the scattered energy g² (its spectrum s(f) comes from the high-pass buffer) as pulses of random
+                    // sign spread over [mirror delay, mirror delay × (1 + SCATTER_SPREAD)], different for each microphone
+                    let d0 = (dt * self.sr).round();
+                    let a = (g / (SCATTER_PULSES as f64).sqrt()) as f32;
+                    let mut h = (k as u64 + 1) * 0x9E37_79B9_7F4A_7C15 ^ ((d0 as u64) << 8) ^ side as u64;
+                    for _ in 0..SCATTER_PULSES {
+                        h ^= h << 13; h ^= h >> 7; h ^= h << 17;
+                        let u = (h >> 11) as f64 / (1u64 << 53) as f64;
+                        let dd = ((d0 * (1.0 + SCATTER_SPREAD * u)) as usize).min(self.mask);
+                        let sg = if h & 1 == 0 { a } else { -a };
+                        if self.staps[k].len() < self.staps[k].capacity() {
+                            self.staps[k].push(if side == 0 { (dd, sg, 0.0) } else { (dd, 0.0, sg) });
+                        }
+                    }
+                }
             }
         }
         self.n[k] = c; self.energy[k] = e;
@@ -131,7 +166,7 @@ impl Early {
     pub fn energy(&self, k: usize) -> f64 { self.energy[k] }
 
     pub fn reset(&mut self) {
-        for b in self.buf.iter_mut() { for x in b.iter_mut() { *x = 0.0; } }
+        for b in self.buf.iter_mut().chain(self.sbuf.iter_mut()) { for x in b.iter_mut() { *x = 0.0; } }
         for z in self.lp.iter_mut() { *z = [0.0; 3]; }
     }
 
@@ -149,6 +184,14 @@ impl Early {
             let (o, dd) = (d / len, d % len);
             let v = buf[o * len + ((p + len - dd) & self.mask)];
             l += tl * v; r += tr * v;
+        }
+        if self.scatter[k] {
+            let sb = &mut self.sbuf[k];
+            sb[p] = m - lp[0];
+            for &(dd, tl, tr) in self.staps[k].iter() {
+                let v = sb[(p + len - dd) & self.mask];
+                l += tl * v; r += tr * v;
+            }
         }
         (l as f64, r as f64)
     }
