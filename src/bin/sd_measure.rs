@@ -137,11 +137,12 @@ fn main() {
                     if i < (2.0 * sr()) as usize && i == next {
                         let to_next = sr() / rate * (1.0 + 0.06 * rnd());
                         next = i + to_next as usize;
-                        let v = (vel * if i > 0 { 0.8 } else { 1.0 } * (1.0 + 0.04 * rnd())).clamp(0.0, 1.0);
+                        let rv = std::env::var("SD_ROLL_VEL").ok().and_then(|v| v.parse::<f64>().ok()).map_or(vel * 0.8, |v| v / 127.0);
+                        let v = (if i > 0 { rv } else { vel } * (1.0 + 0.04 * rnd())).clamp(0.0, 1.0);
                         sd.strike(Stroke { in_roll: i > 0, roll_interval: to_next / sr(), ..stroke(v, art) });
                     }
                     y.push(sd.tick());
-                    if std::env::var("SD_TRACE_ROLL").is_ok() && tag == "on" && i < (0.25 * sr()) as usize { lf.push(sd.last_force); }
+                    if std::env::var("SD_TRACE_ROLL").is_ok() && tag == "on" && i < (std::env::var("SD_TRACE_SECS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.25) * sr()) as usize { lf.push(sd.last_force); }
                     if std::env::var("SD_TRACE_V").is_ok() && i < (0.3 * sr()) as usize {
                         let tr = sd.mallet_trace();
                         if vt.len() < tr.len() { vt.resize(tr.len(), (false, 0.0, 0.0, 0.0, 0.0)); }
