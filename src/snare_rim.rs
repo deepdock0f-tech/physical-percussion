@@ -72,6 +72,9 @@ pub struct RimParams {
     /// the drum's body (modes from analysis/sd_rim.py): F: the loss factor of its metal (hoops, rods and their joints);
     /// A/D: of the maple shell. A mode has both in the shares of its stiffness
     pub h_eta: f64, pub s_eta: f64,
+    /// A/D: with pressed hoops, the loss factors of the rods with their threads and washers and of the head's collar under
+    /// the hoop, of the stick's wood in shear; and the modes also lose what they radiate
+    pub j_eta: f64, pub c_eta: f64, pub shear_eta: f64, pub rad_loss: f64,
     /// the direction in which the stick pushes the head in the drum's modes: −1 inwards (the tables count outwards), +1 as
     /// the plain stroke does (docs/SNARE.md §10.7)
     pub push: f64,
@@ -90,8 +93,8 @@ impl Default for RimParams {
             v_rim: 1.2,
             r_shot: 0.55, shot_gap: 1.0e-3, v_shot: 1.8,
             r_cross: 0.45, x_cross: 0.31, x_palm: 0.05, t_palm: 0.12, v_cross: 1.0, palm: 0.05,
-            r_two: 0.2, x_hit: 0.12, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8, k_cross: 1.0e8, k_bead: 1.0e8, free_loss: true, theta: 50f64.to_radians(),
-            h_eta: 0.002, s_eta: 0.016,
+            r_two: 0.2, x_hit: 0.12, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8, k_cross: 1.0e8, k_bead: 7e7, free_loss: true, theta: 50f64.to_radians(),
+            h_eta: 0.002, s_eta: 0.016, j_eta: 0.05, c_eta: 0.05, shear_eta: 0.03, rad_loss: 1.0,
             push: -1.0,
             g_stick: 1.0, g_hoop: 1.0, g_shell: 1.0,
         }
@@ -150,14 +153,14 @@ const REST_M: f64 = 1.0e-9;
 struct Body { bank: Bank, on: bool, now: Read, force: f64, since: u32 }
 
 impl Bank {
-    /// `modes`: (f, loss factor, radiation, at, axial, tilt)
+    /// `modes`: (f, decay rate (1/s), radiation, at, axial, tilt)
     fn new(modes: impl Iterator<Item = (f64, f64, f64, f64, f64, f64)>, dt: f64) -> Self {
         let mut s = Bank { a1: vec![], a2: vec![], b_at: vec![], at: vec![], rad: vec![], axial: vec![], tilt: vec![], q: vec![], q1: vec![], now: Read::default(), runs: Runs::new(0), inv_w2: vec![], lim2: vec![] };
-        for (f, eta, rad, at, axial, tilt) in modes {
+        for (f, g, rad, at, axial, tilt) in modes {
             let w = 2.0 * PI * f;
             // (above the sampled range: no motion)
             if w * dt >= 0.9 * PI { continue; }
-            let (a1, a2, b) = pole(w, 0.5 * eta * w, dt);
+            let (a1, a2, b) = pole(w, g, dt);
             let rad = rad * second(w, dt);
             let iw = 0.25 / (0.5 * w * dt).sin().powi(2);
             s.a1.push(a1); s.a2.push(a2); s.b_at.push(b * at); s.rad.push(rad); s.at.push(at); s.axial.push(axial); s.tilt.push(tilt);
@@ -264,11 +267,19 @@ impl Rim {
         let dt = 1.0 / sr;
         let r = radius + 0.009;
         let rod = Rod { on: false, touch: false, head: false, hoop: false, cross: false, w: vec![0.0; n], g_w: 0.0, q: [0.0; NM], q1: [0.0; NM], q2: [0.0; NM], a1: [0.0; NM], a2: [0.0; NM], b: [0.0; NM], p_head: [0.0; NM], p_hoop: [0.0; NM], p_hand: [0.0; NM], gap_hoop: 0.0, d_head: 0.0, d_hoop: 0.0, k: 0.0, alpha: 1.5, lambda: 0.0, k_hoop: 0.0, hand_c: 0.0, hand_v: 0.0, age: 0, free_for: 0, hold: 0, struck: false, acc: 0.0, body: 0, two: false, s: [0.0; NM], s1: [0.0; NM], s2: [0.0; NM], sa1: [0.0; NM], sa2: [0.0; NM], sb: [0.0; NM], rad: [0.0; NM], p_hit: [0.0; NM], p_s: [0.0; NM], d_hit: 0.0, s_touch: false };
-        let bodies = tabs.map(|tab| Body {
-            // the drum on its stand (below 60 Hz) is strongly damped
-            bank: Bank::new(tab.iter().map(|m| (m.f, if m.f < 60.0 { 1.0 } else { m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta }, (m.shell * p.g_shell).hypot(m.hoops * p.g_hoop), m.at, m.axial, m.tilt)), dt),
+        // tabs: die-cast hoops, pressed hoops
+        let bodies = std::array::from_fn(|k| { let tab = tabs[k]; Body {
+            bank: Bank::new(tab.iter().map(|m| {
+                let w = 2.0 * PI * m.f;
+                let rad = (m.shell * p.g_shell).hypot(m.hoops * p.g_hoop);
+                // the drum on its stand (below 60 Hz) is strongly damped
+                let g = if m.f < 60.0 { 0.5 * w }
+                    else if k == 1 { 0.5 * w * (m.wood * p.s_eta + m.rods * p.j_eta + m.collar * p.c_eta + (1.0 - m.wood - m.rods - m.collar) * p.h_eta) + p.rad_loss * 2.0 * PI * (rad * w).powi(2) / (RHO_AIR * C_AIR) }
+                    else { 0.5 * (m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta) * w };
+                (m.f, g, rad, m.at, m.axial, m.tilt)
+            }), dt),
             on: false, now: Read::default(), force: 0.0, since: 0,
-        });
+        } });
         let mut s = Rim { p, sr, dt, rods: vec![rod; RODS], any: false, bodies,
             r_hoop: r,
             edge: edge.iter().map(|e| e.2).collect(), edge_idx: edge.iter().map(|e| (e.0, e.1)).collect(), s_rad: [0.0; NM], lp: 0.0, lp_k: 0.0 };
@@ -338,11 +349,11 @@ impl Rim {
             r.p_hoop[0] = 1.0; r.p_hand[0] = 1.0; r.p_hoop[1] = (x_hoop - xc) / rg; r.p_hand[1] = (x_hand - xc) / rg;
             for i in 0..2 { r.b[i] = dt * dt / rm; }
             r.rad[0] = RHO_AIR * air / (4.0 * PI * C_AIR) * C_AIR / (0.5 * p.len) / 3f64.sqrt();
-            for (j, &(f, at, hand, rad)) in STICK_MODES.iter().enumerate() {
+            for (j, &(f, at, hand, rad, shear)) in STICK_MODES.iter().enumerate() {
                 let (i, w) = (j + 2, 2.0 * PI * f);
                 if w * dt > 0.9 * PI { r.a1[i] = 0.0; r.a2[i] = 0.0; r.b[i] = 0.0; r.p_hoop[i] = 0.0; r.rad[i] = 0.0; continue; }
                 (r.p_hoop[i], r.p_hand[i], r.rad[i]) = (at * rm.sqrt(), hand * rm.sqrt(), rad * rm.sqrt() * second(w, dt));
-                let (a1, a2, b) = pole(w, 0.5 * p.eta * w + hc * hand * hand / 2.0, dt);
+                let (a1, a2, b) = pole(w, 0.5 * (p.eta + shear * (p.shear_eta - p.eta)) * w + hc * hand * hand / 2.0, dt);
                 r.a1[i] = a1; r.a2[i] = a2; r.b[i] = b / rm;
             }
         }

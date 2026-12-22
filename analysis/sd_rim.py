@@ -182,7 +182,9 @@ def body(R, L, make, phi0):
     sh = lambda q, x: np.array([(np.sin if sn else np.cos)(n * q) * beam(m, np.array([x]))[0] for f, n, m, sn in sm]) / np.sqrt(smass)
     inertia = S['rigid'] * (R * R / 2 + L * L / 12)
     rigid = lambda q: np.array([1 / np.sqrt(S['rigid']), R * np.cos(q) / np.sqrt(inertia), R * np.sin(q) / np.sqrt(inertia)])
-    Km, Kw, M = np.zeros((nt, nt)), np.zeros((nt, nt)), np.eye(nt)      # stiffness in the metal, in the wood
+    # stiffness outside the wood, in the wood; and of the first the part in the rods with their threads and washers, and in
+    # the head's collar under the hoop
+    Km, Kw, Kr, Kf, M = [np.zeros((nt, nt)) for _ in range(4)] + [np.eye(nt)]
     for s in range(2): Km[ih[s], ih[s]] = np.diag((2 * np.pi * hoops[s][0]) ** 2)
     Kw[is_, is_] = np.diag([(2 * np.pi * a[0]) ** 2 for a in sm])
     for s in range(2):
@@ -195,7 +197,8 @@ def body(R, L, make, phi0):
             M += S['lug'] * (1 + 0.1 * rng.uniform(-1, 1)) * np.outer(mid, mid)
             d = np.zeros(nt); d[ih[s]] = up * hoops[s][2][j]; d[ir] = -up * rigid(th[j])
             d[is_] = -S['arm'] / S['feet'] * (sh(th[j], x1) - sh(th[j], x2))
-            Km += K_ROD * (1 + 0.15 * rng.uniform(-1, 1)) * np.outer(d, d)
+            b = K_ROD * (1 + 0.15 * rng.uniform(-1, 1)) * np.outer(d, d)
+            Km += b; Kr += b
         for sn in (0, 1):
             for nr in range(2, 36):
                 d = np.zeros(nt)
@@ -205,7 +208,8 @@ def body(R, L, make, phi0):
         N = len(hoops[s][5]); k = K_FILM * 2 * np.pi * R / N
         for n in range(N):
             d = np.zeros(nt); d[ih[s]] = hoops[s][3][n]; d[ir] = -rigid(hoops[s][5][n])
-            Km += k * np.outer(d, d)
+            b = k * np.outer(d, d)
+            Km += b; Kf += b
     for q, x, kg in S['fittings']:
         mid = np.zeros(nt); mid[is_] = sh(q + phi0, x)
         M += kg * np.outer(mid, mid)
@@ -221,7 +225,7 @@ def body(R, L, make, phi0):
     for i in range(len(f)):
         if f[i] >= FMAX: continue
         v = V[:, i]; k = 2 * np.pi * f[i] / C
-        wood = v @ Kw @ v / w2[i]
+        wood, rods, collar = (v @ a @ v / w2[i] for a in (Kw, Kr, Kf))
         at = hoops[0][1] @ v[ih[0]]
         # shell: far field of an infinite cylinder, per order round it; hoops: lines of dipoles
         ft = {m: np.trapezoid(B[m] * np.exp(-1j * k * L * np.outer(mu, xi)), xi, axis=1) * L for m in B}
@@ -235,55 +239,60 @@ def body(R, L, make, phi0):
             rh += np.mean([abs(np.sum((u @ d) * np.exp(1j * k * pos @ d)) * 2 * np.pi * (R + 0.009) / len(phi)) ** 2 for d in dirs])
         rh = RHO * H['air'] * 2 * np.pi * f[i] / (4 * np.pi * C) * np.sqrt(rh)
         g = v[ir]
-        out.append((f[i], at, rs, rh, wood, -g[0] / np.sqrt(S['rigid']), -R * (g[1] * np.cos(phi0) + g[2] * np.sin(phi0)) / np.sqrt(inertia)))
+        out.append((f[i], at, rs, rh, wood, rods, collar, -g[0] / np.sqrt(S['rigid']), -R * (g[1] * np.cos(phi0) + g[2] * np.sin(phi0)) / np.sqrt(inertia)))
     return out
 
 
-def stick(d=0.0151, neck=0.0075, bead=0.0105, taper=0.085, L=0.406, E=15.6e9, rho=750.0, hand=0.26, tip=0.007):
+def stick(d=0.0151, neck=0.0075, bead=0.0105, taper=0.085, L=0.406, E=15.6e9, G=0.95e9, rho=750.0, hand=0.26, tip=0.007):
     """the stick with taper and bead (5B; the taper's measures D), free: mass, centre of mass, inertia, air it moves (m3), and
-    per bending mode (unit modal mass) Hz, shape at the bead and at the hand, radiation as a line of dipoles"""
+    per bending mode (unit modal mass) Hz, shape at the bead and at the hand, radiation as a line of dipoles, share of its
+    stiffness in shear. Wood is soft in shear along the grain (E / G = 16), so the beam is Timoshenko's: linear elements in
+    deflection and rotation, the shear at the middle of each"""
     N = 203; x = np.linspace(0, L, N + 1); l = L / N; xm = (x[1:] + x[:-1]) / 2
     D = np.where(xm < 0.013, np.sqrt(np.maximum(0, 1 - ((xm - 0.0065) / 0.0066) ** 2)) * bead, 0)
     D = np.maximum(D, np.where(xm < 0.010, 0, np.interp(xm, [0.010, taper], [neck, d])))
-    K, M = np.zeros((2 * N + 2,) * 2), np.zeros((2 * N + 2,) * 2)
+    Kb, Ks, M = (np.zeros((2 * N + 2,) * 2) for _ in range(3))
+    two = np.array([[2, 1], [1, 2.0]]) * l / 6
     for e in range(N):
-        kb = np.array([[12, 6 * l, -12, 6 * l], [6 * l, 4 * l * l, -6 * l, 2 * l * l], [-12, -6 * l, 12, -6 * l], [6 * l, 2 * l * l, -6 * l, 4 * l * l]]) / l ** 3
-        mb = np.array([[156, 22 * l, 54, -13 * l], [22 * l, 4 * l * l, 13 * l, -3 * l * l], [54, 13 * l, 156, -22 * l], [-13 * l, -3 * l * l, -22 * l, 4 * l * l]]) * l / 420
-        i = slice(2 * e, 2 * e + 4); A = np.pi * D[e] ** 2 / 4
-        K[i, i] += kb * E * np.pi * D[e] ** 4 / 64; M[i, i] += mb * rho * A
-    w2, V = eigh(K, M); f = np.sqrt(np.maximum(w2, 0)) / 2 / np.pi
+        A, I = np.pi * D[e] ** 2 / 4, np.pi * D[e] ** 4 / 64
+        w, r = [2 * e, 2 * e + 2], [2 * e + 1, 2 * e + 3]
+        Kb[np.ix_(r, r)] += E * I / l * np.array([[1, -1], [-1, 1]])
+        g = np.array([-1 / l, -0.5, 1 / l, -0.5]); i = slice(2 * e, 2 * e + 4)      # w' - rotation
+        Ks[i, i] += 0.9 * G * A * l * np.outer(g, g)
+        M[np.ix_(w, w)] += rho * A * two; M[np.ix_(r, r)] += rho * I * two
+    w2, V = eigh(Kb + Ks, M); f = np.sqrt(np.maximum(w2, 0)) / 2 / np.pi
     m = np.sum(rho * np.pi * D ** 2 / 4 * l)
     out = []; U = V[::2]
-    um = (x[1:] + x[:-1]) / 2; dm = rho * np.pi * D ** 2 / 4 * l; xc = (um * dm).sum() / m; J = ((um - xc) ** 2 * dm).sum()
+    dm = rho * np.pi * D ** 2 / 4 * l; xc = (xm * dm).sum() / m; J = ((xm - xc) ** 2 * dm).sum()
     at = lambda u, q: np.interp(q, x, u)
     S = np.pi * D ** 2 / 2                              # air it moves, per metre
     mu = np.linspace(-0.98, 0.98, 48)
     for i in range(2, 12):
         k = 2 * np.pi * f[i] / C; u = (U[1:, i] + U[:-1, i]) / 2
-        e = np.mean([0.5 * (1 - c * c) * abs(np.sum(S * u * np.exp(1j * k * um * c)) * l) ** 2 for c in mu])
-        out.append((f[i], at(U[:, i], tip), at(U[:, i], hand), RHO * 2 * np.pi * f[i] / (4 * np.pi * C) * np.sqrt(e)))
+        e = np.mean([0.5 * (1 - c * c) * abs(np.sum(S * u * np.exp(1j * k * xm * c)) * l) ** 2 for c in mu])
+        out.append((f[i], at(U[:, i], tip), at(U[:, i], hand), RHO * 2 * np.pi * f[i] / (4 * np.pi * C) * np.sqrt(e), V[:, i] @ Ks @ V[:, i] / w2[i]))
     return m, xc, J, S.sum() * l, out
 
 
 def main():
     print("//! GENERATED by analysis/sd_rim.py (python3 analysis/sd_rim.py > src/snare_rim_table.rs) — do not edit.")
     print("//! Modes of the drum's body (both hoops, rods, lugs, shell), each with unit modal mass (kg). docs/SNARE.md §10.3.\n")
-    print("/// `at`: motion of the struck point (downwards); `shell`, `hoops`: radiation, Pa at 1 m per m/s² of the mode, rms over the\n/// directions; `wood`: the share of its stiffness that is in the shell; `axial`, `tilt`: the shell's motion as a whole\n/// (downwards; the tilt as the edge's motion on the player's side)")
-    print("pub struct BodyMode { pub f: f64, pub at: f64, pub shell: f64, pub hoops: f64, pub wood: f64, pub axial: f64, pub tilt: f64 }\n")
+    print("/// `at`: motion of the struck point (downwards); `shell`, `hoops`: radiation, Pa at 1 m per m/s² of the mode, rms over the\n/// directions; `wood`, `rods`, `collar`: the shares of its stiffness that are in the shell, in the rods\n/// and in the head's collar under the hoop; `axial`, `tilt`: the shell's motion as a whole\n/// (downwards; the tilt as the edge's motion on the player's side)")
+    print("pub struct BodyMode { pub f: f64, pub at: f64, pub shell: f64, pub hoops: f64, pub wood: f64, pub rods: f64, pub collar: f64, pub axial: f64, pub tilt: f64 }\n")
     for table, note, make, phi0 in (("DIE_CAST", "with die-cast hoops", hoop, PHI0), ("PRESSED", "with hoops of 1.6 mm pressed steel", ring, PHI_PRESSED)):
         print(f"/// {note}\npub static {table}: [&[BodyMode]; {len(SIZES)}] = [")
         for name, R, L in SIZES:
             print(f"    // {name}\n    &[")
             for m in body(R, L, make, phi0):
-                print("        BodyMode { " + ", ".join(f"{k}: {v:e}" for k, v in zip(("f", "at", "shell", "hoops", "wood", "axial", "tilt"), m)).replace(f"{m[0]:e}", f"{m[0]:.2f}", 1) + " },")
+                print("        BodyMode { " + ", ".join(f"{k}: {v:e}" for k, v in zip(("f", "at", "shell", "hoops", "wood", "rods", "collar", "axial", "tilt"), m)).replace(f"{m[0]:e}", f"{m[0]:.2f}", 1) + " },")
             print("    ],")
         print("];\n")
     m, xc, J, air, modes = stick()
     print("/// The stick with its taper and bead (free; struck with the bead, 7 mm from the tip; held 26 cm from it): mass (kg), centre of\n/// mass (m from the tip), radius of gyration (m), air it moves (m³)")
     print(f"pub static STICK: (f64, f64, f64, f64) = ({m:.6f}, {xc:.5f}, {np.sqrt(J / m):.5f}, {air:.4e});")
-    print("/// its bending modes, unit modal mass: Hz, shape at the bead, at the hand, radiation (Pa at 1 m per m/s², rms over the directions)")
-    print(f"pub static STICK_MODES: [(f64, f64, f64, f64); {len(modes)}] = [")
-    for a in modes: print("    (%.1f, %.4f, %.4f, %.4e)," % a)
+    print("/// its bending modes, unit modal mass: Hz, shape at the bead, at the hand, radiation (Pa at 1 m per m/s², rms over the directions), share in shear")
+    print(f"pub static STICK_MODES: [(f64, f64, f64, f64, f64); {len(modes)}] = [")
+    for a in modes: print("    (%.1f, %.4f, %.4f, %.4e, %.3f)," % a)
     print("];")
 
 
