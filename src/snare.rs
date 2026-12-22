@@ -124,6 +124,9 @@ pub struct Params {
     pub hand_dth: f64,
     /// D: r/a of the strike spot of buzz-roll strokes (players move towards the edge for soft rolls); 0 = r_usual
     pub roll_r: f64,
+    /// D: the stroke speed (m/s) at which a buzz-roll stroke is pressed with `buzz_force`; the force follows the speed
+    /// (2.14 m/s: a roll stroke at velocity 72, as auditioned, docs/SNARE.md §7.17). 0 = a fixed force
+    pub buzz_v_ref: f64,
     /// D: strike spot by dynamics (owner: p at about 8–9 of 10 from the centre, f at about 3); r/a at p (velocity 49)
     /// and at f (velocity 96), linear between and held outside; r_soft 0 = off (r_usual)
     pub r_soft: f64,
@@ -287,11 +290,11 @@ impl Default for Params {
             listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_loss: false, free_by_size: [true, false, false],
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
-            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, r_soft: 0.0, r_loud: 0.3, r_soft_by_size: [0.0, 0.85, 0.0], strike_jitter: 0.02,
+            pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, buzz_v_ref: 2.14, r_soft: 0.0, r_loud: 0.3, r_soft_by_size: [0.0, 0.85, 0.0], strike_jitter: 0.02,
             // roll (the owner's choice 2026-12-22, docs/SNARE.md §7.15, "roll5"): the stick flies free between bounces
             // (no grip spring, no damping, pressed for the whole stroke), struck harder
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 1.5, roll_max_speed: 3.0,
-            buzz_force: 1.7, buzz_frac: 1.0, buzz_lift: 0.3, buzz_damp: 0.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 1.0, buzz_first_scale: 0.65, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 2.0, buzz_frac: 1.0, buzz_lift: 0.3, buzz_damp: 0.0, buzz_grip_k: 0.0, buzz_trap: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, rigid_head: false, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 1.0, buzz_first_scale: 0.65, buzz_by_size: [(0.0, 0.0); 3],
             // wires (roll4/roll5, the owner's choice 2026-12-22): four sets of unequal tension (35 N ± 90 %, D: fitted,
             // docs/SNARE.md §7.15), lightly pressed
             wire_strands: 20, wire_groups: 4, wire_nodes: 6, wire_samples: 6,
@@ -1182,7 +1185,10 @@ impl Model for Snare {
         c.k_c *= self.p.stick_k_scale;
         let slot = self.launch(c, r, th, v);
         if buzz {
-            let f = self.p.buzz_force * (1.0 + 2.0 * self.p.buzz_var * (self.rand() - 0.5));
+            // the player presses harder on a harder roll, so that the bounces keep about the same spacing
+            // (the flight between bounces lasts 2 v / (F / m)); buzz_v_ref = 0: a fixed force
+            let by_speed = if self.p.buzz_v_ref > 0.0 { v / self.p.buzz_v_ref } else { 1.0 };
+            let f = self.p.buzz_force * by_speed * (1.0 + 2.0 * self.p.buzz_var * (self.rand() - 0.5));
             let m = &mut self.mallets[slot];
             m.press_left = (self.p.buzz_frac * s.roll_interval * self.sr).max(1.0) as u32;
             m.press_acc = f / m.c.mass;
