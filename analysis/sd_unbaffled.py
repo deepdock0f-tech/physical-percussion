@@ -75,6 +75,24 @@ def far_baffled(m, k, a, L, vb, vc, th, nr=400):
     rhs = -1j * k   # p = -i w rho ∫ 2 G v  (with rho c = 1, per k): sign as far_free's convention
     return (H(vb) + np.exp(1j * k * L * ct) * H(vc)) * (-rhs) * (-1)
 
+def power_ratio(m, k, a, L, vb, vc, nth=181, nr=400):
+    """radiated power of the drum in free air over the power the model's resistance gives (gamma_rad of
+    src/snare_table.rs, analysis/gc_modes.py air()): for m >= 1 each head into its own baffled half space; for m = 0
+    half of that plus the mutual term sinc(kL). Same far-field normalisation for both (the phi integral cancels)."""
+    th = np.linspace(0, np.pi, nth); wt = np.sin(th) * (th[1] - th[0]); wt[0] = wt[-1] = 0.0
+    pf, res = far_free(m, k, a, L, vb, vc, th)
+    Pf = float((np.abs(pf) ** 2 * wt).sum())
+    h = th[th <= np.pi / 2 + 1e-12]; wh = np.sin(h) * (h[1] - h[0]); wh[-1] *= 0.5
+    r = (np.arange(nr) + 0.5) / nr * a; dr = a / nr
+    H = lambda v: 2 * (v(r)[None, :] * jv(m, k * r[None, :] * np.sin(h)[:, None]) * r).sum(1) * dr * (k / 2)
+    hb, hc = H(vb), H(vc)
+    Pb, Pc, X = float((np.abs(hb) ** 2 * wh).sum()), float((np.abs(hc) ** 2 * wh).sum()), float((np.real(hb * np.conj(hc)) * wh).sum())
+    if m == 0:
+        kl = k * L; Pm = 0.5 * (Pb + Pc) + (np.sin(kl) / kl) * X
+    else:
+        Pm = Pb + Pc
+    return Pf / max(Pm, 1e-300), res
+
 def check():
     a, L = 0.1778, 0.127
     th = np.radians([0.0, 15.0, 30.0, 60.0])
@@ -127,9 +145,32 @@ def write():
                 v = np.clip(np.nan_to_num(v, nan=1.0), 1e-3, 1e3)
                 f.write("        [" + ", ".join(f"{x:.5g}" for x in v) + f"], // m{r['m']} {r['f']:.1f} Hz\n")
             f.write("    ],\n")
+        f.write("];\n\n")
+        f.write("/// radiated power of each mode from the drum in free air over the power that its `gamma_rad` stands for (modes above\n")
+        f.write("/// 3 kHz: 1). docs/SNARE.md §7.16\n")
+        f.write("pub const POWER: [&[f64]; 3] = [\n")
+        for sz in d['sizes']:
+            a, L = sz['radius'], sz['depth']
+            f.write(f"    // {sz['name']}\n    &[")
+            vals = []
+            for md in sz['modes']:
+                if md['f'] > 3000.0: vals.append(1.0); continue
+                m = md['m']; k = 2 * np.pi * md['f'] / C
+                q, _ = power_ratio(m, k, a, L, shape(md, 'cb', m, a), shape(md, 'cc', m, a))
+                vals.append(float(np.clip(np.nan_to_num(q, nan=1.0), 1e-3, 1e3)))
+                print(sz['name'], f"m{m} {md['f']:7.1f} Hz power free/model {10*np.log10(vals[-1]):+5.1f} dB")
+            f.write(", ".join((f"{x:.5g}" if "." in f"{x:.5g}" or "e" in f"{x:.5g}" else f"{x:.5g}.0") for x in vals) + "],\n")
         f.write("];\n")
 
 if __name__ == '__main__':
     if sys.argv[1] == 'check': check()
     elif sys.argv[1] == 'write': write()
+    elif sys.argv[1] == 'power':
+        d = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sd_modes.json')))
+        sz = [x for x in d['sizes'] if x['name'] == sys.argv[2]][0]
+        for md in sz['modes']:
+            if md['f'] > float(sys.argv[3] if len(sys.argv) > 3 else 1200): continue
+            m = md['m']; k = 2 * np.pi * md['f'] / C
+            q, res = power_ratio(m, k, sz['radius'], sz['depth'], shape(md, 'cb', m, sz['radius']), shape(md, 'cc', m, sz['radius']))
+            print(f"m{m} {md['f']:7.1f} Hz gamma_rad {md['gamma_rad']:8.3f} /s  power free/model {10*np.log10(q):+5.1f} dB  res {res:.1e}")
     elif sys.argv[1] == 'ratio': ratio(sys.argv[2], out=sys.argv[3] if len(sys.argv) > 3 else None)

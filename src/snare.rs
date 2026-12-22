@@ -103,6 +103,9 @@ pub struct Params {
     /// shell, air going round the rim), not from baffled heads: analysis/sd_unbaffled.py, src/snare_free_table.rs (§7.13)
     pub free_field: bool,
     pub free_fmax: f64,
+    /// B: the radiation loss of each table mode from the same free-air solution (radiated power over what `gamma_rad`
+    /// stands for, src/snare_free_table.rs POWER), every size; off = the baffled-head loss (§7.16)
+    pub free_loss: bool,
     /// per size (5", 6.5", piccolo): free_field for that size only (the owner's choice, 2026-12-21: the 5")
     pub free_by_size: [bool; 3],
     /// D: the hand on the batter head (muted strokes): a disc at r/a, θ = π, radius (m), mass, damping, stiffness per area
@@ -279,7 +282,7 @@ impl Default for Params {
             batter_fmax: 4000.0, carry_fmax: 2500.0, m_hi: 30,
             gamma_int: 2.0, gamma_int_f: 1.5, gamma_int_exp: 2.0, shell_mobility: 6.0e-11,
             e_mod: 1.5e9, poisson: 0.38, berger: true,
-            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_by_size: [true, false, false],
+            listener_theta: 15f64.to_radians(), listener_phi: 1.0, listener_r: 1.0, free_field: false, free_fmax: 380.0, free_loss: false, free_by_size: [true, false, false],
             mute_r: 0.7, mute_radius: 0.05, mute_rho: 1.0, mute_c: 300.0, mute_k: 3.0e5,
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, roll_r: 0.0, r_soft: 0.0, r_loud: 0.3, strike_jitter: 0.02,
@@ -613,7 +616,8 @@ impl Snare {
             let ec: f64 = md.cc.iter().map(|x| x * x).sum();
             let keff = if eb > 1e-30 { (kb / eb).sqrt() } else { (kc / ec.max(1e-30)).sqrt() };
             if md.share_b > 0.5 { covered_b[m] += 1; } else { covered_c[m] += 1; }
-            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, md.gamma_rad.min(p.gamma_rad_cap), &rb, Some(&rc), kb, kc, keff, rad);
+            let g_rad = if p.free_loss { md.gamma_rad * crate::snare_free_table::POWER[si][im] } else { md.gamma_rad };
+            add(&mut sd, &mut phi_rows, &mut psi_rows, m, md.f, g_rad.min(p.gamma_rad_cap), &rb, Some(&rc), kb, kc, keff, rad);
         }
         // 2) higher modes of each head alone
         for m in 0..=p.m_hi {
