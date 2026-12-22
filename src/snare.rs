@@ -109,6 +109,14 @@ pub struct Params {
     pub buzz_grip_k: f64,
     /// analysis only: the table modes' radiation loss at most this (1/s); infinity = as computed
     pub gamma_rad_cap: f64,
+    /// D: the snare beds: the snare head's bearing edge dips this far (m) where the wires cross it (φ = 0 and π), over
+    /// ± bed_half (rad) and tapering to the full edge over bed_taper (rad) more. The head's rest shape is then the
+    /// harmonic function with those edge values; the wires meet that shape. 0 = no beds (the head flat)
+    pub bed_depth: f64,
+    /// analysis only: 0 = the wires' forces do not drive the snare head's modes above wire_fmax
+    pub zone_drive: f64,
+    pub bed_half: f64,
+    pub bed_taper: f64,
     /// D: the press force of each stroke varies by up to ± this fraction (the hands are never alike)
     pub buzz_var: f64,
     /// D: a pressed (buzz) stroke's stick mass at the tip, × that of a single stroke: the stick pivots in the fingers
@@ -225,7 +233,7 @@ impl Default for Params {
             damp_radius: 0.08, damp_c: 600.0,
             pair_split: 0.01, r_usual: 0.15, hand_dth: 0.25, strike_jitter: 0.02,
             beater_mass_scale: 0.5, stick_k_scale: 1.0, max_speed: 6.0, roll_speed_scale: 0.5, roll_max_speed: 3.0,
-            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, gamma_rad_cap: f64::INFINITY, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
+            buzz_force: 2.0, buzz_frac: 0.5, buzz_lift: 0.3, buzz_damp: 30.0, buzz_grip_k: 0.0, gamma_rad_cap: f64::INFINITY, bed_depth: 0.0, zone_drive: 1.0, bed_half: 0.25, bed_taper: 0.2, buzz_var: 0.5, buzz_mass_scale: 0.6, buzz_speed_scale: 0.5, buzz_first_scale: 0.25, buzz_by_size: [(0.0, 0.0); 3],
             wire_strands: 20, wire_groups: 1, wire_nodes: 6, wire_samples: 6,
             wire_mu: 1.5e-3, wire_tension: 3.0, wire_width: 0.08, wire_spread: 0.6, wire_preload: 1.5e-4, wire_gap_off: 6.0e-3,
             wire_k: 2.0e6, wire_lambda: 0.0, wire_gamma: 30.0, wire_fmax: 2500.0, wire_zone: 3,
@@ -339,6 +347,7 @@ pub struct Snare {
     node_c: Vec<f64>,
     node_den: Vec<f64>,
     node_li: Vec<usize>,
+    node_bed: Vec<f64>,
     node_ri: Vec<usize>,
     // the head at the sampling points, and the forces on them; one more slot at the end that stays 0 (the rim)
     wc: Vec<f64>,
@@ -410,8 +419,8 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_ri: vec![], wc: vec![], fc: vec![],
-            wire_end: -p.wire_preload, snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![],
+            wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64),
             rng: 0x2545F4914F6CDD1D, fprev: vec![], sz_exc: 0.0, sz_env: 0.0, sz_rng: 0x9E3779B97F4A7C15, sz_hp: Biquad::highpass(p.sizzle_hp, sr), sz_lp: Biquad::lowpass(p.sizzle_lp, sr), hi_f: 0.0, hi_env: 0.0, hi_env2: 0.0, hi_rng: 0xD1B54A32D192ED03, hi_hpf: [Biquad::highpass(p.hi_hp, sr); 2], hi_lpf: [Biquad::lowpass(p.hi_mid, sr); 2], hi_hpf2: [Biquad::highpass(p.hi_mid, sr); 2], hi_lpf2: [Biquad::lowpass(p.hi_lp, sr); 2], st_a1: vec![0.0; MAX_MALLETS * ST_MODES], st_a2: vec![0.0; MAX_MALLETS * ST_MODES], st_b: vec![0.0; MAX_MALLETS * ST_MODES], st_c: vec![0.0; MAX_MALLETS * ST_MODES], st_q: vec![0.0; MAX_MALLETS * ST_MODES], st_q1: vec![0.0; MAX_MALLETS * ST_MODES], st_q2: vec![0.0; MAX_MALLETS * ST_MODES], st_on: false, st_hp: Biquad::highpass(150.0, sr), sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
@@ -452,6 +461,16 @@ impl Snare {
         let pad = samples.len();
         sd.node_li = sd.node_left.iter().map(|&l| if l == usize::MAX { pad } else { l }).collect();
         sd.node_ri = sd.node_right.iter().map(|&r| if r == usize::MAX { pad } else { r }).collect();
+        // the head's rest shape over the snare beds at each node (Poisson integral of the edge's dips)
+        sd.node_bed = if p.bed_depth > 0.0 {
+            const NF: usize = 400;
+            let edge = |ph: f64| { let d = ph.sin().atan2(ph.cos()).abs(); let d = d.min(PI - d);
+                if d <= p.bed_half { -p.bed_depth } else if d < p.bed_half + p.bed_taper { -p.bed_depth * (1.0 - (d - p.bed_half) / p.bed_taper) } else { 0.0 } };
+            let nq = 4096;
+            let coef: Vec<f64> = (0..=NF).map(|n| { let mut c = 0.0; for i in 0..nq { let ph = 2.0 * PI * (i as f64 + 0.5) / nq as f64; c += edge(ph) * (n as f64 * ph).cos(); } c * 2.0 / nq as f64 }).collect();
+            nodes.iter().map(|&(x, y)| { let r = ((x * x + y * y).sqrt() / a).min(1.0); let ph = y.atan2(x);
+                let mut w = 0.5 * coef[0]; let mut rn = 1.0; for n in 1..=NF { rn *= r; if rn < 1e-12 { break; } w += coef[n] * rn * (n as f64 * ph).cos(); } w }).collect()
+        } else { vec![0.0; nodes.len()] };
         let zl = p.wire_zone.max(1).min(nn);
         let zpg = (nn + zl - 1) / zl;
         sd.node_zone = (0..nodes.len()).map(|j| (j / nn) * zpg + (j % nn) / zl).collect();
@@ -548,7 +567,7 @@ impl Snare {
                     let c = 1.0 / mass.sqrt();
                     let nj = norm(m, z, a);
                     let rb: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
-                    let g = rad_gamma(&rb, m, 2.0 * PI * f, a);
+                    let g = rad_gamma(&rb, m, 2.0 * PI * f, a).min(p.gamma_rad_cap);
                     add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &rb, None, k * k * c * c, 0.0, k, 1.0);
                 }
                 if z < jc_max && !(m <= tab::M_MAX && n < covered_c[m]) {
@@ -558,7 +577,7 @@ impl Snare {
                     let nj = norm(m, z, a);
                     let rc: Vec<f64> = (0..NR).map(|kk| c * nj * bessel::jn(m, z * r_at(kk))).collect();
                     let zero = vec![0.0; NR];
-                    let g = rad_gamma(&rc, m, 2.0 * PI * f, a);
+                    let g = rad_gamma(&rc, m, 2.0 * PI * f, a).min(p.gamma_rad_cap);
                     add(&mut sd, &mut phi_rows, &mut psi_rows, m, f, g, &zero, Some(&rc), 0.0, k * k * c * c, k, 1.0);
                 }
             }
@@ -617,6 +636,25 @@ impl Snare {
 
     pub fn n_modes(&self) -> usize { self.m.len() }
     pub fn n_contact_modes(&self) -> usize { self.nc }
+    /// Diagnostics (analysis only): per tenth of the wires' length, the share of nodes in contact and the summed force (N),
+    /// with the node's offset from the head (m, + = clear of it) averaged
+    pub fn wire_contact(&self) -> Vec<(f64, f64, f64)> {
+        let nn = self.p.wire_nodes.max(1);
+        let ng = if nn > 0 { self.u.len() / nn } else { 0 };
+        let mut out = vec![(0.0, 0.0, 0.0); 10];
+        let ns = self.wc.len().saturating_sub(1);
+        for g in 0..ng { for k in 0..nn {
+            let j = g * nn + k; let b = k * 10 / nn;
+            let (l, r, t) = (self.node_li[j] as usize, self.node_ri[j] as usize, self.node_t[j]);
+            let head = if ns > 0 { (1.0 - t) * self.wc[l] + t * self.wc[r] } else { 0.0 } + self.node_bed[j];
+            if self.fprev[j] > 0.0 { out[b].0 += 1.0; }
+            out[b].1 += self.fprev[j];
+            out[b].2 += self.u[j] - head;
+        } }
+        let per = (ng * nn / 10).max(1) as f64;
+        for o in out.iter_mut() { o.0 /= per; o.2 /= per; }
+        out
+    }
     /// Diagnostics (analysis only): the heads' modal energy below / above `f_split` (Hz), and the wires' kinetic energy (J)
     pub fn energies(&self, f_split: f64) -> (f64, f64, f64) {
         let (mut lo, mut hi) = (0.0, 0.0);
@@ -625,7 +663,16 @@ impl Snare {
             let e = 0.5 * v * v + 0.5 * self.w0[i] * self.w0[i] * self.q[i] * self.q[i];
             if self.w0[i] < 2.0 * PI * f_split { lo += e } else { hi += e }
         }
-        let kw: f64 = self.u.iter().zip(&self.u1).map(|(a, b)| { let v = (a - b) / self.dt; 0.5 * self.node_m * v * v }).sum();
+        let mut kw: f64 = self.u.iter().zip(&self.u1).map(|(a, b)| { let v = (a - b) / self.dt; 0.5 * self.node_m * v * v }).sum();
+        // + the strings' potential energy (tension springs between nodes, to the fixed ends) and the contacts'
+        let nn = self.p.wire_nodes.max(1);
+        for j in 0..self.u.len() {
+            let k = j % nn;
+            let left = if k == 0 { self.wire_end } else { self.u[j - 1] };
+            let d = self.u[j] - left; kw += 0.5 * self.node_ktv[j] * d * d;
+            if k + 1 == nn { let d = self.wire_end - self.u[j]; kw += 0.5 * self.node_ktv[j] * d * d; }
+            if self.fprev[j] > 0.0 { kw += 0.5 * self.fprev[j] * self.fprev[j] / self.p.wire_k; }
+        }
         (lo, hi, kw)
     }
     pub fn n_high_modes(&self) -> usize { self.nh }
@@ -753,7 +800,7 @@ impl Snare {
     fn set_snares(&mut self, on: bool) {
         if on != self.snares_on {
             self.snares_on = on;
-            self.wire_end = if on { -self.p.wire_preload } else { self.p.wire_gap_off };
+            self.wire_end = if on { -(self.p.wire_preload + self.p.bed_depth) } else { self.p.wire_gap_off };
             self.update_coeffs(true);
             if !on {
                 // the throw-off lifts the wires clear of the head (they are held by the strainer, not left to fall)
@@ -923,6 +970,7 @@ impl Model for Snare {
             let (u, u1, dprev, fc, zf, fprev) = (&mut self.u, &mut self.u1, &mut self.dprev, &mut self.fc, &mut self.zf, &mut self.fprev);
             let mut exc = 0.0;
             let (wc, li, ri, nt, kd, cc, den, zone, sign) = (&self.wc, &self.node_li, &self.node_ri, &self.node_t, &self.node_kd, &self.node_c, &self.node_den, &self.node_zone, &self.node_sign);
+            let bed = &self.node_bed;
             let mut wire_force = 0.0;
             for g in 0..ng {
                 let base = g * nn;
@@ -934,7 +982,7 @@ impl Model for Snare {
                     let uj = u[j];
                     let ufree = uj + damp * (uj - u1[j]) + kd[j] * (ul - 2.0 * uj + ur);
                     let (l, r, t) = (li[j], ri[j], nt[j]);
-                    let dfree = (1.0 - t) * wc[l] + t * wc[r] - ufree;
+                    let dfree = (1.0 - t) * wc[l] + t * wc[r] + bed[j] - ufree;
                     let mut force = 0.0;
                     if dfree > 0.0 {
                         // linear spring with Hunt–Crossley damping, solved in closed form (the damping factor from the
@@ -970,7 +1018,7 @@ impl Model for Snare {
             }
             for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
             for z in 0..self.zf.len() {
-                let fz = self.zf[z];
+                let fz = self.zf[z] * self.p.zone_drive;
                 if fz == 0.0 { continue; }
                 let row = &self.zbpsi[z * nh..(z + 1) * nh];
                 let q = &mut self.q[nc..nc + nh];

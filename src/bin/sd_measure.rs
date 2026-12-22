@@ -34,11 +34,11 @@ fn params() -> Params {
     let mut p = if std::env::var("SD_FULL").is_ok() { Params::full() } else { Params::default() };
     let get = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
     macro_rules! set { ($($f:ident),*) => { $( if let Some(v) = get(&format!("SD_{}", stringify!($f).to_uppercase())) { p.$f = v as _; } )* } }
-    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_grip_k, gamma_rad_cap, buzz_var, roll_speed_scale, buzz_mass_scale, buzz_speed_scale, buzz_first_scale);
+    set!(wire_spread, shell_mobility, wire_hi_gamma, stick_k_scale, gamma_int, gamma_int_f, gamma_int_exp, r_usual, beater_mass_scale, wire_mu, wire_tension, wire_width, wire_preload, wire_k, wire_lambda, wire_gamma, wire_fmax, batter_fmax, carry_fmax, listener_theta, out_gain, e_mod, sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp, stick_gain, stick_eta, stick_f_max, stick_sigma_exp, hi_gain, hi_tau, hi_hp, hi_mid, hi_gain2, hi_tau2, hi_lp, buzz_force, buzz_frac, buzz_lift, buzz_damp, buzz_grip_k, gamma_rad_cap, bed_depth, zone_drive, bed_half, bed_taper, buzz_var, roll_speed_scale, buzz_mass_scale, buzz_speed_scale, buzz_first_scale);
     if let Some(v) = get("SD_WIRE_NODES") { p.wire_nodes = v as usize; }
     if let Some(v) = get("SD_WIRE_GROUPS") { p.wire_groups = v as usize; }
     // a trial tension or preload applies to every size
-    if get("SD_WIRE_TENSION").is_some() || get("SD_WIRE_PRELOAD").is_some() { p.wire_by_size = [(0.0, 0.0); 3]; }
+    if get("SD_WIRE_TENSION").is_some() || get("SD_WIRE_PRELOAD").is_some() || get("SD_BED_DEPTH").is_some() { p.wire_by_size = [(0.0, 0.0); 3]; }
     // SD_BUZZ_BY_SIZE=0: the common buzz press and stick mass for every size
     if get("SD_BUZZ_BY_SIZE") == Some(0.0) { p.buzz_by_size = [(0.0, 0.0); 3]; }
     // SD_SIZZLE_BY_SIZE=a,b,c: the rattle's level per size (5", 6.5", piccolo; 0 = the common value)
@@ -90,6 +90,12 @@ fn main() {
             let mut k_e = 0usize;
             let x: Vec<f64> = (0..(if roll_only { 0.0 } else { 1.0 } * sr()) as usize).map(|_| { let y = sd.tick(); if trace { wf.push((sd.wire_force, sd.last_force)); }
                 if energy && k_e % (0.01 * sr()) as usize == 0 && k_e < (0.4 * sr()) as usize { let (lo, hi, kw) = sd.energies(320.0); println!("    E {tag} t {:5.0} ms  head<320 {:10.3e}  head>320 {:10.3e}  wires KE {:10.3e}", k_e as f64 / sr() * 1e3, lo, hi, kw); }
+                if std::env::var("SD_CONTACT").is_ok() && tag == "on" && [0usize, 2, 5, 10, 20, 50, 100].iter().any(|&ms| k_e == (ms as f64 * 1e-3 * sr()) as usize) {
+                    let c = sd.wire_contact();
+                    println!("    C t {:4.0} ms  in contact: {}", k_e as f64 / sr() * 1e3, c.iter().map(|x| format!("{:3.0}%", 100.0 * x.0)).collect::<Vec<_>>().join(" "));
+                    println!("                force N   : {}", c.iter().map(|x| format!("{:5.2}", x.1)).collect::<Vec<_>>().join(" "));
+                    println!("                gap um    : {}", c.iter().map(|x| format!("{:5.1}", -x.2 * 1e6)).collect::<Vec<_>>().join(" "));
+                }
                 k_e += 1; y }).collect();
             if trace {
                 let n = (0.0005 * sr()) as usize;
