@@ -503,6 +503,15 @@ CPU（`sd_bench`）: スネアあり単打 5〜9 %、ロール 8〜9 %（§7.10 
 
 **roll5 を既定にする場合に変わる値**: `wire_groups` 1→4、`wire_tension` 3→35、`wire_spread` 0.6→1.8、`wire_preload` 1.5e-4→5e-5、`sizzle_gain` 0.1→0.05、`sizzle_by_size`（5" 0.12）を外す、`buzz_force` 2.0→1.7、`buzz_grip_k` 0、`buzz_damp` 30→0、`buzz_frac` 0.5→1.0、`buzz_speed_scale` 0.5→1.0、`roll_speed_scale` 0.5→1.5、`buzz_first_scale` 0.25→0.65。ロールの手の速さはプラグインのロールの速さの設定（毎秒約 8 を想定）。計算の重さ（`sd_measure` の単打、1 回の測定）は 5" 10→27 %、6.5" 22→39 %、ピッコロ 10→23 %（実時間に対して）で、約 2 倍。
 
+### 7.16 roll5 と打点を既定に（2026-12-22、持ち主の試聴「どれも良くなった」）
+
+既定にしたもの: §7.15 の roll5（響き線4組・35 N・±90 %・押しつけ 0.05 mm・雑音 0.05、5" だけの雑音を外す、ロールの値）を3サイズに。6.5" だけ打点を強さで動かす（`r_soft_by_size`、p で 0.85、f で 0.3。持ち主の奏法の説明「p は中心 0・縁 10 で 8〜9、f は 3」）。
+- 確認: プラグインの既定の出力が、聴き比べの元の音（部屋なし、15°）とサンプル単位で一致。Gran Cassa と Tomtom の測定 WAV は 92 個とも完全一致。テスト 43 件合格。
+- CPU（`sd_measure` の単打、開発用の機械の1コア）: 5" 8 → 24 %、6.5" 11 → 21 %、ピッコロ 8 → 26 %。
+- 残る差: ±90 % は当てはめで、スネアありの単打の基音を早く削る（ピッコロ・5"）。5" の 4〜12 kHz が部屋によらず +4〜+9 dB。ロールの基音の帯が 2〜5 dB 少ない。打った直後 2 ms が強い（参照の録り方と分けきれない）。
+- 聴き比べの指標（これまでの勝ち負けで整理）: 判断に使うのは、打ってから 50〜100 ms の 300 Hz〜4 kHz（打った瞬間に対して）、ロールの 4〜12 kHz と包絡の揺れ（60〜100 Hz、250〜400 Hz）。基音の 50 ms の値と、基音の帯で割った響き線の量は、耳と逆を指すことが多く判断から外した。単打の 50 ms の値は比較用の部屋の量で 20 dB 近く動くので、部屋なしの値も並べて記録する。
+- 空気中の放射の損失（`free_loss`、`analysis/sd_unbaffled.py` の POWER）: 5" の 409 Hz（m=1）の損失は 7 dB 小さく、基音は 9 dB 大きい。試作では全体として良くならず、切ったまま。
+
 ## 8. 値の一覧（`Params`）
 
 | 値 | 既定 | 分類 |
@@ -515,15 +524,16 @@ CPU（`sd_bench`）: スネアあり単打 5〜9 %、ロール 8〜9 %（§7.10 
 | free_by_size, free_fmax | 5" だけ, 380 Hz | B（境は D。§7.13） |
 | mute（D の鍵） | r/a 0.7、半径 5 cm | D |
 | r_usual, hand_dth | 0.15, ±0.25 rad | D |
-| buzz_force, buzz_frac, buzz_speed_scale, buzz_first_scale, buzz_mass_scale, buzz_var | 2 N, 0.5, 0.5, 0.25, 0.6, ±50 % | D（§7.12） |
+| r_soft, r_loud, r_soft_by_size | 打点を強さで動かす: p（49）で r/a 0.85、f（96）で 0.3。6.5" だけ（§7.16） | 値は持ち主の奏法の説明（A'）、6.5" だけは試聴で選んだ（D） |
+| buzz_force, buzz_frac, buzz_damp, buzz_grip_k, buzz_speed_scale, buzz_first_scale, buzz_mass_scale, buzz_var | 1.7 N, 1.0, 0, 0, 1.0, 0.65, 0.6, ±50 % | D（§7.15、roll5） |
 | stick_k_scale, beater_mass_scale | 30（完全版は 1）, 0.5 | D |
-| max_speed, roll_speed_scale, roll_max_speed | 6 m/s, 0.5, 3 m/s | D |
+| max_speed, roll_speed_scale, roll_max_speed | 6 m/s, 1.5, 3 m/s | D（§7.15） |
 | wire_strands / groups / nodes / samples / zone | 20 / 4 / 6 / 6 / 3 | A / D / A' / A' / A' |
-| wire_mu, wire_tension, wire_spread | 5 g/m, 1 N, ±10 %（完全版は 1.5 g/m, 6 N, ±30 %、6.5" だけ 3 N・押し付け 0.15 mm。§7.8・§7.9） | A/D, D, D |
+| wire_mu, wire_tension, wire_spread | 1.5 g/m, 35 N, ±90 %（4組。完全版は 6 N, ±30 %、6.5" だけ 3 N・押し付け 0.15 mm。§7.8・§7.9・§7.15） | A/D, D, D（±90 % は当てはめ） |
 | wire_width, wire_preload, wire_gap_off | 8 cm, 0.05 mm, 6 mm | D |
 | wire_k, wire_lambda, wire_gamma | 2×10⁶ N/m, 0, 30 /s | D |
 | wire_fmax, wire_hi_gamma | 2.5 kHz, 30 /s | A', D/F |
-| sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp | 0.1, 5 ms（5" だけ 0.12, 10 ms。§7.12）, 2 kHz, 10 kHz | D/F（参照に合わせた。§5.4） |
+| sizzle_gain, sizzle_tau, sizzle_hp, sizzle_lp | 0.05, 5 ms（5" だけ 10 ms）, 2 kHz, 10 kHz | D/F（参照に合わせた。§5.4・§7.15） |
 | out_gain | 0.02 | 音量だけ |
 
 ## 9. まだないもの
