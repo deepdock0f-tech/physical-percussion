@@ -3,7 +3,9 @@ structure (docs/SNARE.md §10.3-10.4). Writes the table of its modes.
 
     python3 analysis/sd_rim.py > src/snare_rim_table.rs
 
-Hoops: die-cast rings of 3-D beam elements (bending both ways, twist, stretching) with the ears of ten rods. Rods: springs
+Hoops, two kinds (docs/SNARE.md §10.3): die-cast rings of 3-D beam elements (bending both ways, twist, stretching), and
+hoops pressed from 1.6 mm steel sheet (triple-flanged), as a thin shell of revolution whose section can bend, both with
+the ears of ten rods. The stick with its taper and bead is a free bending beam. Rods: springs
 between the ears and the lugs. Lugs: masses on the shell; a rod pulls outside the wall, so its force turns into a pair of
 forces across the wall. Shell: a cross-laminated maple cylinder (Donnell's terms, free-free beam functions along the axis)
 that also moves as a rigid body. The heads' films are weak springs
@@ -19,6 +21,7 @@ FMAX = 11000.0
 RODS = 10
 SIZES = [("5 in", 0.1778, 0.127), ("6.5 in", 0.1778, 0.1651), ("piccolo", 0.1651, 0.0889)]
 PHI0 = np.pi / RODS * 0.86     # the player strikes near the middle between two rods (D)
+PHI_PRESSED = np.pi / RODS * 0.75
 
 # hoop (A/D): zinc alloy, section 190 mm2, about 29 mm high; second moments, torsion constant; air: the effective section
 # of air that moves with it, for its radiation as a line of dipoles
@@ -75,6 +78,68 @@ def hoop(R, rng):
     return f, at, U[rods, 2, :], U[:, 2, :], U[:, :3, :], phi
 
 
+# pressed hoop (A/D): steel sheet; its section's middle line as (outwards from the shell, up), mm: lip, wall, step that lies on
+# the head's hoop, skirt, flange with the ears. air: the section of air that moves with it, radially / along the axis (m2)
+P_ = dict(E=200e9, nu=0.29, rho=7850.0, t=1.6e-3, ear=0.010, air=(8e-4, 2.5e-4))
+PROF = [(8, 32), (0, 30.5), (0, 17), (9, 14), (9, 2), (16, 0)]
+
+
+def ring(R, rng):
+    """free pressed hoop: per order n round it, conical shell elements (membrane + bending), then the ears' masses; returns as `hoop`"""
+    E, nu, rho, t = P_['E'], P_['nu'], P_['rho'], P_['t']
+    pts = [np.array(PROF[0], float)]; key = [0]
+    for a, b in zip(PROF, PROF[1:]):
+        a, b = np.array(a, float), np.array(b, float); k = max(2, int(round(np.hypot(*(b - a)) / 2.2)))
+        pts += [a + (b - a) * (i + 1) / k for i in range(k)]; key.append(len(pts) - 1)
+    P = np.array(pts) * 1e-3 + np.array([R, 0]); nn = len(P); nd = 4 * nn
+    gp = [(0.5 - 0.5 * np.sqrt(0.6), 5 / 18), (0.5, 8 / 18), (0.5 + 0.5 * np.sqrt(0.6), 5 / 18)]
+    Cm = E * t / (1 - nu ** 2) * np.array([[1, nu, 0], [nu, 1, 0], [0, 0, (1 - nu) / 2]]); Cb = Cm * t * t / 12
+    res = []
+    for n in range(0, 46):
+        K, M = np.zeros((nd, nd)), np.zeros((nd, nd))
+        for e in range(nn - 1):
+            d = P[e + 1] - P[e]; l = np.hypot(*d); sa, ca = d / l
+            Q = np.zeros((8, 8))              # (u v w b) x2 from (Ur Uz v b) x2
+            for j in (0, 4): Q[j, j], Q[j, j + 1], Q[j + 1, j + 2], Q[j + 2, j], Q[j + 2, j + 1], Q[j + 3, j + 3] = sa, ca, 1, ca, -sa, 1
+            k8, m8 = np.zeros((8, 8)), np.zeros((8, 8))
+            for x, w in gp:
+                r = P[e, 0] + x * d[0]
+                u = np.array([1 - x, 0, 0, 0, x, 0, 0, 0]); du = np.array([-1, 0, 0, 0, 1, 0, 0, 0]) / l
+                v = np.roll(u, 1); dv = np.roll(du, 1)
+                H0 = np.array([1 - 3 * x ** 2 + 2 * x ** 3, l * (x - 2 * x ** 2 + x ** 3), 3 * x ** 2 - 2 * x ** 3, l * (x ** 3 - x ** 2)])
+                H1 = np.array([(-6 * x + 6 * x ** 2) / l, 1 - 4 * x + 3 * x ** 2, (6 * x - 6 * x ** 2) / l, 3 * x ** 2 - 2 * x])
+                H2 = np.array([(-6 + 12 * x) / l ** 2, (-4 + 6 * x) / l, (6 - 12 * x) / l ** 2, (6 * x - 2) / l])
+                W = [np.array([0, 0, h[0], h[1], 0, 0, h[2], h[3]]) for h in (H0, H1, H2)]
+                Bm = np.array([du, (n * v + sa * u + ca * W[0]) / r, dv - n * u / r - sa * v / r])
+                Bb = np.array([-W[2], n * n * W[0] / r ** 2 + n * ca * v / r ** 2 - sa * W[1] / r, 2 * (n * W[1] / r - n * sa * W[0] / r ** 2 + ca * dv / r - sa * ca * v / r ** 2)])
+                k8 += w * l * r * (Bm.T @ Cm @ Bm + Bb.T @ Cb @ Bb); m8 += w * l * r * rho * t * (np.outer(u, u) + np.outer(v, v) + np.outer(W[0], W[0]))
+            i = slice(4 * e, 4 * e + 8); K[i, i] += Q.T @ k8 @ Q; M[i, i] += Q.T @ m8 @ Q
+        a = 2 * np.pi if n == 0 else np.pi
+        M += np.eye(nd) * 1e-9
+        w2, V = eigh(K * a, M * a); f = np.sqrt(np.maximum(w2, 0)) / 2 / np.pi
+        for q in np.where(f < 1.6 * FMAX)[0]:
+            if n == 0 and abs(V[2::4, q]).max() > 1e-6 * abs(V[:, q]).max() and abs(V[2::4, q]).max() > abs(V[0::4, q]).max() + abs(V[1::4, q]).max(): continue   # twisting in its plane
+            for sn in ((0,) if n == 0 else (0, 1)): res.append((0.0 if f[q] < 20 else f[q], n, sn, V[:, q].reshape(nn, 4)))
+    f = np.array([a[0] for a in res]); N = 120; phi = 2 * np.pi * np.arange(N) / N
+    cs = lambda n, sn, p: np.sin(n * p) if sn else np.cos(n * p)
+    si = lambda n, sn, p: -np.cos(n * p) if sn else np.sin(n * p)
+    lip, step, ear = key[0], (key[2] + key[3]) // 2, key[4]
+    at = np.array([(-v[lip, 1] + IN * v[lip, 0]) * cs(n, sn, PHI_PRESSED) for _, n, sn, v in res])
+    th = 2 * np.pi * np.arange(RODS) / RODS
+    zr = np.array([v[ear, 1] * cs(n, sn, th) for _, n, sn, v in res]).T
+    zs = np.array([v[step, 1] * cs(n, sn, phi) for _, n, sn, v in res]).T
+    seg = np.hypot(*np.diff(P, axis=0).T); wt = (np.r_[seg, 0] + np.r_[0, seg]) / 2 / seg.sum()
+    ar, az = P_['air']
+    ur = np.array([ar * wt @ v[:, 0] * cs(n, sn, phi) for _, n, sn, v in res]); uz = np.array([az * wt @ v[:, 1] * cs(n, sn, phi) for _, n, sn, v in res])
+    xyz = np.stack([ur * np.cos(phi), ur * np.sin(phi), uz], 0).transpose(2, 0, 1) / H['air']     # point, axis, mode
+    ears = [np.stack([v[ear, 0] * cs(n, sn, th) for _, n, sn, v in res], 1), np.stack([v[ear, 1] * cs(n, sn, th) for _, n, sn, v in res], 1), np.stack([v[ear, 2] * si(n, sn, th) for _, n, sn, v in res], 1)]
+    m = np.eye(len(f)); mj = P_['ear'] * (1 + 0.2 * rng.uniform(-1, 1, RODS))
+    for u in ears: m += u.T @ (mj[:, None] * u)
+    w2, V = eigh(np.diag((2 * np.pi * f) ** 2), m)
+    g = np.sqrt(np.maximum(w2, 0)) / 2 / np.pi; g[g < 20] = 0
+    return g, at @ V, zr @ V, zs @ V, np.tensordot(xyz, V, 1), phi
+
+
 def beam(m, xi):
     if m == 0: return np.ones_like(xi)
     if m == 1: return np.sqrt(12) * (xi - 0.5)
@@ -106,9 +171,9 @@ def shell(R, L):
     return modes, rh * 2 * np.pi * R * L / 2
 
 
-def body(R, L):
+def body(R, L, make, phi0):
     rng = np.random.default_rng(14)
-    hoops = [hoop(R + 0.009, rng) for _ in range(2)]
+    hoops = [make(R + 0.009, rng) for _ in range(2)]
     sm, smass = shell(R, L)
     n0, n1, ns = len(hoops[0][0]), len(hoops[1][0]), len(sm)
     nt = n0 + n1 + ns + 3
@@ -142,7 +207,7 @@ def body(R, L):
             d = np.zeros(nt); d[ih[s]] = hoops[s][3][n]; d[ir] = -rigid(hoops[s][5][n])
             Km += k * np.outer(d, d)
     for q, x, kg in S['fittings']:
-        mid = np.zeros(nt); mid[is_] = sh(q + PHI0, x)
+        mid = np.zeros(nt); mid[is_] = sh(q + phi0, x)
         M += kg * np.outer(mid, mid)
     w2, V = eigh(Km + Kw, M)
     w2 = np.maximum(w2, (2 * np.pi * 15.0) ** 2)          # the drum as a whole, on its stand (D)
@@ -170,8 +235,34 @@ def body(R, L):
             rh += np.mean([abs(np.sum((u @ d) * np.exp(1j * k * pos @ d)) * 2 * np.pi * (R + 0.009) / len(phi)) ** 2 for d in dirs])
         rh = RHO * H['air'] * 2 * np.pi * f[i] / (4 * np.pi * C) * np.sqrt(rh)
         g = v[ir]
-        out.append((f[i], at, rs, rh, wood, -g[0] / np.sqrt(S['rigid']), -R * (g[1] * np.cos(PHI0) + g[2] * np.sin(PHI0)) / np.sqrt(inertia)))
+        out.append((f[i], at, rs, rh, wood, -g[0] / np.sqrt(S['rigid']), -R * (g[1] * np.cos(phi0) + g[2] * np.sin(phi0)) / np.sqrt(inertia)))
     return out
+
+
+def stick(d=0.0151, neck=0.0075, bead=0.0105, taper=0.085, L=0.406, E=15.6e9, rho=750.0, hand=0.26, tip=0.007):
+    """the stick with taper and bead (5B; the taper's measures D), free: mass, centre of mass, inertia, air it moves (m3), and
+    per bending mode (unit modal mass) Hz, shape at the bead and at the hand, radiation as a line of dipoles"""
+    N = 203; x = np.linspace(0, L, N + 1); l = L / N; xm = (x[1:] + x[:-1]) / 2
+    D = np.where(xm < 0.013, np.sqrt(np.maximum(0, 1 - ((xm - 0.0065) / 0.0066) ** 2)) * bead, 0)
+    D = np.maximum(D, np.where(xm < 0.010, 0, np.interp(xm, [0.010, taper], [neck, d])))
+    K, M = np.zeros((2 * N + 2,) * 2), np.zeros((2 * N + 2,) * 2)
+    for e in range(N):
+        kb = np.array([[12, 6 * l, -12, 6 * l], [6 * l, 4 * l * l, -6 * l, 2 * l * l], [-12, -6 * l, 12, -6 * l], [6 * l, 2 * l * l, -6 * l, 4 * l * l]]) / l ** 3
+        mb = np.array([[156, 22 * l, 54, -13 * l], [22 * l, 4 * l * l, 13 * l, -3 * l * l], [54, 13 * l, 156, -22 * l], [-13 * l, -3 * l * l, -22 * l, 4 * l * l]]) * l / 420
+        i = slice(2 * e, 2 * e + 4); A = np.pi * D[e] ** 2 / 4
+        K[i, i] += kb * E * np.pi * D[e] ** 4 / 64; M[i, i] += mb * rho * A
+    w2, V = eigh(K, M); f = np.sqrt(np.maximum(w2, 0)) / 2 / np.pi
+    m = np.sum(rho * np.pi * D ** 2 / 4 * l)
+    out = []; U = V[::2]
+    um = (x[1:] + x[:-1]) / 2; dm = rho * np.pi * D ** 2 / 4 * l; xc = (um * dm).sum() / m; J = ((um - xc) ** 2 * dm).sum()
+    at = lambda u, q: np.interp(q, x, u)
+    S = np.pi * D ** 2 / 2                              # air it moves, per metre
+    mu = np.linspace(-0.98, 0.98, 48)
+    for i in range(2, 12):
+        k = 2 * np.pi * f[i] / C; u = (U[1:, i] + U[:-1, i]) / 2
+        e = np.mean([0.5 * (1 - c * c) * abs(np.sum(S * u * np.exp(1j * k * um * c)) * l) ** 2 for c in mu])
+        out.append((f[i], at(U[:, i], tip), at(U[:, i], hand), RHO * 2 * np.pi * f[i] / (4 * np.pi * C) * np.sqrt(e)))
+    return m, xc, J, S.sum() * l, out
 
 
 def main():
@@ -179,12 +270,20 @@ def main():
     print("//! Modes of the drum's body (both hoops, rods, lugs, shell), each with unit modal mass (kg). docs/SNARE.md §10.3.\n")
     print("/// `at`: motion of the struck point (downwards); `shell`, `hoops`: radiation, Pa at 1 m per m/s² of the mode, rms over the\n/// directions; `wood`: the share of its stiffness that is in the shell; `axial`, `tilt`: the shell's motion as a whole\n/// (downwards; the tilt as the edge's motion on the player's side)")
     print("pub struct BodyMode { pub f: f64, pub at: f64, pub shell: f64, pub hoops: f64, pub wood: f64, pub axial: f64, pub tilt: f64 }\n")
-    print(f"pub static BODIES: [&[BodyMode]; {len(SIZES)}] = [")
-    for name, R, L in SIZES:
-        print(f"    // {name}\n    &[")
-        for m in body(R, L):
-            print("        BodyMode { " + ", ".join(f"{k}: {v:e}" for k, v in zip(("f", "at", "shell", "hoops", "wood", "axial", "tilt"), m)).replace(f"{m[0]:e}", f"{m[0]:.2f}", 1) + " },")
-        print("    ],")
+    for table, note, make, phi0 in (("DIE_CAST", "with die-cast hoops", hoop, PHI0), ("PRESSED", "with hoops of 1.6 mm pressed steel", ring, PHI_PRESSED)):
+        print(f"/// {note}\npub static {table}: [&[BodyMode]; {len(SIZES)}] = [")
+        for name, R, L in SIZES:
+            print(f"    // {name}\n    &[")
+            for m in body(R, L, make, phi0):
+                print("        BodyMode { " + ", ".join(f"{k}: {v:e}" for k, v in zip(("f", "at", "shell", "hoops", "wood", "axial", "tilt"), m)).replace(f"{m[0]:e}", f"{m[0]:.2f}", 1) + " },")
+            print("    ],")
+        print("];\n")
+    m, xc, J, air, modes = stick()
+    print("/// The stick with its taper and bead (free; struck with the bead, 7 mm from the tip; held 26 cm from it): mass (kg), centre of\n/// mass (m from the tip), radius of gyration (m), air it moves (m³)")
+    print(f"pub static STICK: (f64, f64, f64, f64) = ({m:.6f}, {xc:.5f}, {np.sqrt(J / m):.5f}, {air:.4e});")
+    print("/// its bending modes, unit modal mass: Hz, shape at the bead, at the hand, radiation (Pa at 1 m per m/s², rms over the directions)")
+    print(f"pub static STICK_MODES: [(f64, f64, f64, f64); {len(modes)}] = [")
+    for a in modes: print("    (%.1f, %.4f, %.4f, %.4e)," % a)
     print("];")
 
 

@@ -285,7 +285,9 @@ impl Plugin for PhysPercussion {
     fn params(&self) -> Arc<dyn Params> { self.params.clone() }
 
     fn editor(&mut self, _ex: AsyncExecutor<Self>) -> Option<Self::Editor> {
-        create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(), EguiNiceSettings::new().with_tile("Physical Percussion"),
+        create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(), EguiNiceSettings::new().with_tile("Physical Percussion")
+                // how often a changed parameter (automation) is looked for: at most 20 frames/s
+                .with_repaint_poll_interval(std::time::Duration::from_millis(50)),
             gui::Gui { params: self.params.clone(), ctx: None, banner: None })
     }
 
