@@ -4,6 +4,7 @@
 //! - `keymap`: the key layout inside one slot's octave (white = single stroke, black = roll)
 //! - `model`: the interface every instrument model implements; `placeholder`: a stand-in sound until the physical
 //!   models exist
+//! - `modal`: the loops over the modes and the contact solver the drums share
 //! - `gran_cassa` (+ `gran_cassa_table`, `bessel`): the Gran Cassa's physical model (docs/GRAN_CASSA.md)
 //! - `snare` (+ `snare_table`): the snare drum's physical model (docs/SNARE.md)
 //! - `tomtom` (+ `tomtom_table`): the Tomtom's physical model on the same engine (docs/TOMTOM.md)
@@ -16,6 +17,7 @@ pub mod gran_cassa;
 pub mod gran_cassa_table;
 pub mod keymap;
 pub mod kind;
+pub mod modal;
 pub mod model;
 pub mod module;
 pub mod placeholder;

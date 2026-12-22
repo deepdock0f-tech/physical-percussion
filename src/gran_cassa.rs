@@ -15,6 +15,7 @@ use crate::bessel;
 use crate::gran_cassa_table::{self as tab, TabSize, NB};
 use crate::keymap::Art;
 use crate::kind::{Beater, Kind};
+use crate::modal::{self, contact_force, dot, push, Coeffs, Part, Runs, CHUNK};
 use crate::model::{Model, Stroke};
 use std::f64::consts::PI;
 
@@ -28,6 +29,15 @@ pub const MAX_MALLETS: usize = 24;
 const TW_MODES: usize = 20;
 /// in-plane bending modes of the hoop (n = 2 ..= HOOP_MODES + 1)
 const HOOP_MODES: usize = 14;
+/// A': a mode whose own sound is below this level (1 = full scale, −150 dB) and whose motion is below this many metres
+/// is taken to be at rest until the next blow; looked at every `LOOK` samples
+pub(crate) const REST_LEVEL: f64 = 3.0e-8;
+pub(crate) const REST_M: f64 = 1.0e-10;
+/// A delayed beater is put in its place above the head this many samples before it lands
+const PLACE: u32 = 4;
+pub(crate) const LOOK: u32 = 64;
+/// A': the tension of the stretched heads is left out while it moves no mode's pitch by more than this fraction
+const TENSION_MIN: f64 = 1.0e-8;
 const RHO_AIR: f64 = 1.2;
 const C_AIR: f64 = 343.0;
 const DELAY_LEN: usize = 128;
@@ -334,12 +344,16 @@ struct Mallet {
     /// level: the force reaches the head, hoop and knock × g, and the contact sees the head's motion ÷ g
     /// (the stroke's sound is scaled by g and keeps its shape; `rute_level`, `rim_stick_level`)
     g: f64,
-    /// angle of the stroke (for the hoop's modes)
+    /// place of the stroke: r/a, and its angle (also for the hoop's modes); `ready`: `w` and `g_w` are those of this place
+    r: f64,
     th: f64,
+    ready: bool,
     /// on the shell (with `rigid`): the force drives the shell's modes instead of the hoop's
     shell: bool,
     /// a roll stroke: the contact ignores the head's modes below `roll_follow_hz`
     follow: bool,
+    /// the contact force in the last sample (N)
+    f: f64,
 }
 
 pub struct GranCassa {
@@ -362,7 +376,11 @@ pub struct GranCassa {
     pist: Vec<f64>,      // batter shape's mean over the head (0 unless m = 0): how a moving edge drives the mode
     gb: Vec<f64>,        // far-field pressure per unit acceleration, batter / carry
     share_b: Vec<f64>,   // the batter's part of each mode (1 for the higher modes, which are the batter's alone)
-    mix_start: Vec<usize>, mix_idx: Vec<u32>, mix_c: Vec<f64>, mix_d: Vec<f64>, // mode mixing: own weight and sparse rows (empty when mix = 0)
+    // mode mixing (empty when mix = 0): own weight, and per mode a row over its neighbours. These lie within ±12 % in
+    // frequency, so in the order of frequency (`by_f`: the modes in that order) a row is one unbroken run from
+    // `mix_from`, its weights mix_c[mix_start[i]..mix_start[i + 1]]; `mixed` is scratch, the values in that order (f32: the
+    // table is megabytes, and this work comes all at once with a stroke)
+    mix_start: Vec<usize>, mix_from: Vec<usize>, by_f: Vec<u32>, mix_c: Vec<f32>, mix_d: Vec<f64>, mixed: Vec<f32>,
     wtmp: Vec<f64>,
     // the listener's distance: radiation gains before mixing at the far field (gb_far, gc_far), each mode's near-field
     // factor at NEAR_D (near: n × NEAR_D.len()), the distance now
@@ -385,6 +403,17 @@ pub struct GranCassa {
     bkc: Vec<f64>,
     /// largest stable tension term per mode (A')
     cmax: Vec<f64>,
+    /// the modes below this index have a part on the carry head; the modes that still sound; per mode 1/(4 sin²(ω dt/2))
+    /// and the squared amplitude below which it is taken to be at rest (`Runs::cull`)
+    nk: usize, runs: Runs, inv_w2: Vec<f64>, lim2: Vec<f64>,
+    /// max bkb / cmax, max bkc / cmax (below 1 in total the cap does nothing); max kb / w0², max kc / w0²
+    cap_b: f64, cap_c: f64, pitch_b: f64, pitch_c: f64,
+    /// the tension term is on (off once it moves no mode's pitch by more than `TENSION_MIN`); samples since the last look
+    ten: bool, since: u32,
+    /// the modes below `roll_follow_hz`
+    low: Vec<u32>,
+    /// the contact filter of the beater used last (its radius), per mode
+    hf: Vec<f64>, hf_rc: f64,
     c_nl: f64,
     eb: f64,
     ec: f64,
@@ -413,6 +442,8 @@ pub struct GranCassa {
     // Rute twigs' bending modes, MAX_MALLETS × TW_MODES (one bank per mallet slot)
     tw_a1: Vec<f64>, tw_a2: Vec<f64>, tw_b: Vec<f64>, tw_q: Vec<f64>, tw_q1: Vec<f64>, tw_q2: Vec<f64>, tw_g: Vec<f64>, tw_c: Vec<f64>,
     tw_on: bool,
+    /// the slots whose bank rings (bits)
+    tw_slots: u32,
     tw_hp: [f64; 5], tw_hz: [f64; 4], // 2nd-order high-pass on the twigs' sound (coefficients b0 b1 b2 a1 a2; state)
     /// Rute: twigs slapping each other after the stroke (impulse size now, its decay per sample, twig slots in use)
     rattle: f64,
@@ -567,13 +598,13 @@ impl GranCassa {
         let mut gc = GranCassa {
             p, kind: spec.kind, sr, dt: 1.0 / sr, radius: a, depth: l,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
-            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_idx: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0, eff1: vec![],
-            q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![], cmax: vec![],
+            gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_from: vec![], by_f: vec![], mixed: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0, eff1: vec![],
+            q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![], cmax: vec![], nk: 0, runs: Runs::new(0), inv_w2: vec![], lim2: vec![], cap_b: 0.0, cap_c: 0.0, pitch_b: 0.0, pitch_c: 0.0, ten: true, since: 0, low: vec![], hf: vec![], hf_rc: f64::NAN,
             c_nl: p.e_mod * spec.h_head / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64), sy_i: [0; SY], sy_on: false, nb_a1: vec![], nb_a2: vec![], nb_bf: vec![], nb_g: vec![], nb_q: vec![], nb_q1: vec![], nb_s: 0.0, nb_y: 0.0, nb_gain: 0.0,
             rng: 0x2545F4914F6CDD1D, sleeping: true, quiet_count: 0, last_force: 0.0, max_contact_samples: 0, contact_samples: 0,
-            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_q2: vec![], tw_g: vec![], tw_c: vec![], tw_hp: hp2(150.0, sr), tw_hz: [0.0; 4], tw_on: false, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0, burst: 0.0, burst_decay: 0.0,
+            tw_a1: vec![], tw_a2: vec![], tw_b: vec![], tw_q: vec![], tw_q1: vec![], tw_q2: vec![], tw_g: vec![], tw_c: vec![], tw_hp: hp2(150.0, sr), tw_hz: [0.0; 4], tw_on: false, tw_slots: 0, rattle: 0.0, rattle_decay: 0.0, rattle_slots: 0, burst: 0.0, burst_decay: 0.0,
             hp_a1: [0.0; HOOP_MODES], hp_a2: [0.0; HOOP_MODES], hp_b: [0.0; HOOP_MODES], hp_q: [0.0; HOOP_MODES], hp_q1: [0.0; HOOP_MODES], hp_g: [0.0; HOOP_MODES], hp_n: [0.0; HOOP_MODES], hp_on: false, sh_a1: [0.0; HOOP_MODES], sh_a2: [0.0; HOOP_MODES], sh_b: [0.0; HOOP_MODES], sh_q: [0.0; HOOP_MODES], sh_q1: [0.0; HOOP_MODES], sh_g: [0.0; HOOP_MODES], sh_n: [0.0; HOOP_MODES], kn_a1: [0.0; 6], kn_a2: [0.0; 6], kn_b: [0.0; 6], kn_q: [0.0; 6], kn_q1: [0.0; 6], kn_q2: [0.0; 6], kn_w2: [0.0; 6],
         };
         let zeros: Vec<Vec<f64>> = (0..=p.m_hi).map(|m| bessel::zeros(m, p.j_max.max(60.0) + 1.0)).collect();
@@ -674,8 +705,12 @@ impl GranCassa {
         gc.wtmp = vec![0.0; n];
         gc.q = vec![0.0; n]; gc.q1 = vec![0.0; n]; gc.a1 = vec![0.0; n]; gc.a2 = vec![0.0; n]; gc.b = vec![0.0; n];
         gc.bkb = vec![0.0; n]; gc.bkc = vec![0.0; n]; gc.cmax = vec![0.0; n];
+        gc.nk = (0..n).rev().find(|&i| gc.kc[i] != 0.0).map_or(0, |i| (i + CHUNK) / CHUNK * CHUNK).min(n);
+        gc.runs = Runs::new(n); gc.inv_w2 = vec![0.0; n]; gc.lim2 = vec![0.0; n]; gc.hf = vec![0.0; n];
+        let wc = 2.0 * PI * p.roll_follow_hz;
+        gc.low = (0..n).filter(|&i| gc.w0[i] < wc).map(|i| i as u32).collect();
         let c0 = Contact::from_beater(&spec.kind.beaters()[0]);
-        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, th: 0.0, shell: false, g: 1.0, follow: false }).collect();
+        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, r: 0.0, th: 0.0, ready: true, shell: false, g: 1.0, follow: false, f: 0.0 }).collect();
         gc.build_hoop();
         gc.build_shell();
         gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
@@ -726,6 +761,23 @@ impl GranCassa {
                 let y = -(v + gamma * x) / wd;
                 self.q1[i] = (x * th.cos() + y * th.sin()) / r;
             }
+            self.inv_w2[i] = 0.25 / (0.5 * wd * dt).sin().powi(2);
+        }
+        // the tension: where its cap can matter, and how much it moves a pitch
+        let top = |k: &[f64], d: &dyn Fn(usize) -> f64| k.iter().enumerate().map(|(i, k)| k / d(i)).fold(0.0f64, f64::max);
+        let cap = |i: usize| self.cmax[i].max(1e-30);
+        (self.cap_b, self.cap_c) = (top(&self.bkb, &cap), top(&self.bkc, &cap));
+        let w2 = |i: usize| self.w0[i] * self.w0[i];
+        (self.pitch_b, self.pitch_c) = (top(&self.kb, &w2), top(&self.kc, &w2));
+        self.update_limits();
+    }
+
+    /// The amplitude below which a mode is taken to be at rest: its sound below `REST_LEVEL` and the head's motion below
+    /// `REST_M`. After a change of the coefficients or of the radiation gains.
+    fn update_limits(&mut self) {
+        for i in 0..self.m.len() {
+            let sound = self.p.out_gain * (self.gb[i].abs() + self.carry_amp * self.gc[i].abs()) * self.sr * self.sr / self.inv_w2[i];
+            self.lim2[i] = (REST_LEVEL / sound.max(1e-30)).min(REST_M).powi(2);
         }
     }
 
@@ -765,21 +817,28 @@ impl GranCassa {
         }
         // each mixed shape normalised (Φ_n + Σ c Φ_m) / √(1 + Σ c²), so a mode with many neighbours (high, dense) does not
         // gain weight from the mixing, it only spreads its shape
-        self.mix_start = Vec::with_capacity(n + 1);
+        let mut rank = vec![0usize; n];
+        for (k, &i) in order.iter().enumerate() { rank[i] = k; }
+        self.by_f = order.iter().map(|&i| i as u32).collect();
+        self.mixed = vec![0.0; n];
         self.mix_start.push(0);
         for r in &rows {
             let s = 1.0 / (1.0 + r.iter().map(|&(_, c)| c * c).sum::<f64>()).sqrt();
             self.mix_d.push(s);
-            for &(j, c) in r { self.mix_idx.push(j); self.mix_c.push(s * c); }
-            self.mix_start.push(self.mix_idx.len());
+            let ks = || r.iter().map(|&(j, _)| rank[j as usize]);
+            let (a, b) = (ks().min().unwrap_or(0), ks().max().map_or(0, |k| k + 1));
+            let at = self.mix_c.len();
+            self.mix_c.resize(at + b - a, 0.0);
+            for &(j, c) in r { self.mix_c[at + rank[j as usize] - a] = (s * c) as f32; }
+            self.mix_from.push(a);
+            self.mix_start.push(self.mix_c.len());
         }
         let (gb0, gc0) = (self.gb.clone(), self.gc.clone());
         for i in 0..n {
             self.gb[i] *= self.mix_d[i]; self.gc[i] *= self.mix_d[i];
-            for k in self.mix_start[i]..self.mix_start[i + 1] {
-                let j = self.mix_idx[k] as usize;
-                self.gb[i] += self.mix_c[k] * gb0[j];
-                self.gc[i] += self.mix_c[k] * gc0[j];
+            for (j, k) in self.mix_row(i) {
+                self.gb[i] += self.mix_c[k] as f64 * gb0[j];
+                self.gc[i] += self.mix_c[k] as f64 * gc0[j];
             }
         }
         // a mode that borrows another's radiation also loses energy by it: the radiation loss is mixed with the same
@@ -788,8 +847,22 @@ impl GranCassa {
         let grad: Vec<f64> = (0..n).map(|i| (self.gamma0[i] - gint(self.w0[i])).max(0.0)).collect();
         for i in 0..n {
             let mut g = self.mix_d[i] * self.mix_d[i] * grad[i];
-            for k in self.mix_start[i]..self.mix_start[i + 1] { g += self.mix_c[k] * self.mix_c[k] * grad[self.mix_idx[k] as usize]; }
+            for (j, k) in self.mix_row(i) { g += (self.mix_c[k] as f64).powi(2) * grad[j]; }
             self.gamma0[i] = gint(self.w0[i]) + g;
+        }
+    }
+
+    /// The neighbours of mode i: (mode, index in mix_c). (Slow; `mix` for the audio thread.)
+    fn mix_row(&self, i: usize) -> Vec<(usize, usize)> {
+        (self.mix_start[i]..self.mix_start[i + 1]).enumerate().map(|(o, k)| (self.by_f[self.mix_from[i] + o] as usize, k)).collect()
+    }
+
+    /// out = the mixed values of x (own weight and neighbours')
+    fn mix(x: &[f64], out: &mut [f64], by_f: &[u32], tmp: &mut [f32], start: &[usize], from: &[usize], c: &[f32], d: &[f64]) {
+        for (t, &i) in tmp.iter_mut().zip(by_f) { *t = x[i as usize] as f32; }
+        for i in 0..x.len() {
+            let row = &c[start[i]..start[i + 1]];
+            out[i] = d[i] * x[i] + modal::dot32(row, &tmp[from[i]..from[i] + row.len()]);
         }
     }
 
@@ -817,20 +890,15 @@ impl GranCassa {
         if self.mix_c.is_empty() {
             self.gb.copy_from_slice(&self.wtmp); self.gc.copy_from_slice(&self.gtmp);
         } else {
-            for i in 0..n {
-                let (mut b, mut c) = (self.mix_d[i] * self.wtmp[i], self.mix_d[i] * self.gtmp[i]);
-                for kk in self.mix_start[i]..self.mix_start[i + 1] {
-                    let j = self.mix_idx[kk] as usize;
-                    b += self.mix_c[kk] * self.wtmp[j]; c += self.mix_c[kk] * self.gtmp[j];
-                }
-                self.gb[i] = b; self.gc[i] = c;
-            }
+            Self::mix(&self.wtmp, &mut self.gb, &self.by_f, &mut self.mixed, &self.mix_start, &self.mix_from, &self.mix_c, &self.mix_d);
+            Self::mix(&self.gtmp, &mut self.gc, &self.by_f, &mut self.mixed, &self.mix_start, &self.mix_from, &self.mix_c, &self.mix_d);
         }
         // the carry head: its extra path and larger distance (point source per head), as in `with_params`
         let l = self.depth;
         let rc = (d * d + l * l + 2.0 * d * l * self.p.listener_theta.cos()).sqrt();
         self.carry_amp = d / rc;
         self.delay_samples = ((rc - d) / C_AIR * self.sr).clamp(0.0, (DELAY_LEN - 2) as f64);
+        self.update_limits();
     }
 
     /// A Rute twig in mallet slot `slot`: a birch rod clamped in the bundle, struck at its free end (cantilever).
@@ -839,6 +907,7 @@ impl GranCassa {
     /// Radiation of a thin rod (ka ≪ 1, dipole): pressure ∝ ω · acceleration.
     fn set_twig(&mut self, slot: usize) {
         self.tw_on = true;
+        self.tw_slots |= 1 << slot;
         let (u1, u2) = (self.rand(), self.rand());
         let (l, d) = (0.28 + 0.12 * u1, 0.002 + 0.001 * u2);
         let c = (d / 4.0) * (13.0e9f64 / 650.0).sqrt();
@@ -882,6 +951,7 @@ impl GranCassa {
 
     fn set_stick(&mut self, slot: usize) {
         self.tw_on = true;
+        self.tw_slots |= 1 << slot;
         let (l, d) = (self.p.stick_len, self.p.stick_d);
         let c = (d / 4.0) * (self.p.stick_e / self.p.stick_rho).sqrt();
         let mass = self.p.stick_rho * PI * d * d / 4.0 * l;
@@ -969,7 +1039,7 @@ impl GranCassa {
     /// Set a just-launched mallet's level g (see `Mallet::g`), keeping its distance to the head.
     fn set_gain(&mut self, slot: usize, g: f64) {
         let m = &mut self.mallets[slot];
-        let wh: f64 = if m.rigid { 0.0 } else { m.w.iter().zip(&self.q).map(|(a, b)| a * b).sum() };
+        let wh: f64 = if m.rigid || !m.ready { 0.0 } else { dot(&m.w, &self.q) };
         let shift = wh / g - wh;
         m.y += shift; m.y_prev += shift;
         m.g = g;
@@ -978,12 +1048,10 @@ impl GranCassa {
     /// A stroke on the hoop: rigid contact; `rim_couple` of the force reaches the head at its edge.
     fn launch_rim(&mut self, c: Contact, th: f64, v: f64, delay: f64) -> usize {
         let slot = self.launch(c, self.p.rim_couple_r, th, v, delay);
-        let k = self.p.rim_couple;
         // on the hard hoop the contact is short and set by the twig's tip alone: about a quarter of a twig's mass
         // (first cantilever mode's effective tip mass 0.24 m); the twig's modes are driven by that force (not coupled back)
+        if self.mallets[slot].ready { self.to_rim(slot); }
         let m = &mut self.mallets[slot];
-        let g = self.p.rim_piston;
-        for (w, p) in m.w.iter_mut().zip(&self.pist) { *w = *w * k + g * p; }
         m.rigid = true;
         self.hp_on = true;
         m.y = -(2.0 + delay) * v * self.dt; m.y_prev = m.y - v * self.dt; m.delta_prev = m.y;
@@ -1008,27 +1076,53 @@ impl GranCassa {
             Some(i) => i,
             None => (0..MAX_MALLETS).max_by_key(|&i| self.mallets[i].age).unwrap(),
         };
-        let n = self.m.len();
-        let mut w = std::mem::take(&mut self.mallets[slot].w);
-        let (mut wh, mut g_w) = (0.0, 0.0);
-        for i in 0..n {
-            let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
-            let mm = self.m[i] as f64;
-            let trig = if self.is_sin[i] { (mm * th).sin() } else { (mm * th).cos() };
-            self.wtmp[i] = rv * trig * hertz_filter(self.keff[i] * c.r_c);
-        }
-        let mixed = !self.mix_c.is_empty();
-        for i in 0..n {
-            w[i] = self.wtmp[i];
-            if mixed { w[i] *= self.mix_d[i]; for k in self.mix_start[i]..self.mix_start[i + 1] { w[i] += self.mix_c[k] * self.wtmp[self.mix_idx[k] as usize]; } }
-            wh += w[i] * self.q[i];
-            g_w += self.b[i] * w[i] * w[i];
-        }
+        // a delayed landing: how the head sees the beater is worked out when it lands (a Rute's bounces come one by one
+        // over 0.1 s; all of them at the stroke would be milliseconds of work at once)
+        let ready = delay as u32 <= PLACE;
+        let w = std::mem::take(&mut self.mallets[slot].w);
+        self.mallets[slot] = Mallet { active: true, c, w, g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, r, th, ready, shell: false, g: 1.0, follow: false, f: 0.0 };
+        let wh = if ready { self.weigh(slot) } else { 0.0 };
         let y = wh - (2.0 + delay) * v * self.dt;
-        self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, th, shell: false, g: 1.0, follow: false };
+        let m = &mut self.mallets[slot];
+        m.y = y; m.y_prev = y - v * self.dt; m.delta_prev = y - wh;
         self.sleeping = false;
         self.quiet_count = 0;
         slot
+    }
+
+    /// How much of each mode the beater in `slot` meets at its place, and the head's give there; returns the head's
+    /// displacement there.
+    fn weigh(&mut self, slot: usize) -> f64 {
+        let n = self.m.len();
+        let (c, r, th) = (self.mallets[slot].c, self.mallets[slot].r, self.mallets[slot].th);
+        let mut w = std::mem::take(&mut self.mallets[slot].w);
+        let (mut wh, mut g_w) = (0.0, 0.0);
+        if self.hf_rc != c.r_c {
+            for (h, k) in self.hf.iter_mut().zip(&self.keff) { *h = hertz_filter(k * c.r_c); }
+            self.hf_rc = c.r_c;
+        }
+        // neighbours in the list mostly share the angular order
+        let (mut mm, mut sc) = (u16::MAX, (0.0, 0.0));
+        for i in 0..n {
+            let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
+            if self.m[i] != mm { mm = self.m[i]; sc = (mm as f64 * th).sin_cos(); }
+            self.wtmp[i] = rv * if self.is_sin[i] { sc.0 } else { sc.1 } * self.hf[i];
+        }
+        if self.mix_c.is_empty() { w.copy_from_slice(&self.wtmp); } else { Self::mix(&self.wtmp, &mut w, &self.by_f, &mut self.mixed, &self.mix_start, &self.mix_from, &self.mix_c, &self.mix_d); }
+        for i in 0..n {
+            wh += w[i] * self.q[i];
+            g_w += self.b[i] * w[i] * w[i];
+        }
+        let m = &mut self.mallets[slot];
+        m.w = w; m.g_w = g_w; m.ready = true;
+        if m.rigid && !m.shell { self.to_rim(slot); }
+        wh
+    }
+
+    /// The part of a blow on the hoop that reaches the head at its edge.
+    fn to_rim(&mut self, slot: usize) {
+        let (k, g) = (self.p.rim_couple, self.p.rim_piston);
+        for (w, p) in self.mallets[slot].w.iter_mut().zip(&self.pist) { *w = *w * k + g * p; }
     }
 }
 
@@ -1146,31 +1240,29 @@ impl Model for GranCassa {
         self.rattle = 0.0; self.burst = 0.0;
         for x in self.nb_q.iter_mut().chain(self.nb_q1.iter_mut()) { *x = 0.0; }
         self.nb_s = 0.0; self.nb_y = 0.0;
-        self.tw_on = false; self.tw_hz = [0.0; 4];
+        self.tw_on = false; self.tw_slots = 0; self.tw_hz = [0.0; 4];
         self.hp_q = [0.0; HOOP_MODES]; self.hp_q1 = [0.0; HOOP_MODES]; self.sh_q = [0.0; HOOP_MODES]; self.sh_q1 = [0.0; HOOP_MODES]; self.hp_on = false; self.kn_q = [0.0; 6]; self.kn_q1 = [0.0; 6]; self.kn_q2 = [0.0; 6];
-        self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
+        self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.ten = true; self.since = 0; self.runs.wake(); self.sleeping = true;
     }
 
     fn is_silent(&self) -> bool { self.sleeping }
 
     fn tick(&mut self) -> f64 {
         if self.sleeping { return 0.0; }
-        let n = self.m.len();
         let dt = self.dt;
         // 1) resonators with the Berger tension of each head (explicit: the strain energies were summed from q^n in the
-        //    previous sample's output loop)
-        let (dtb, dtc) = if self.p.berger { (self.c_nl * self.eb, self.c_nl * self.ec) } else { (0.0, 0.0) };
-        {
-            let (q, q1, a1, a2, bkb, bkc, cmax) = (&mut self.q[..n], &mut self.q1[..n], &self.a1[..n], &self.a2[..n], &self.bkb[..n], &self.bkc[..n], &self.cmax[..n]);
-            for i in 0..n {
-                let qi = q[i];
-                // A': the explicit tension term may not take a mode past the scheme's stability limit (|a1 − c| < 1 + a2):
-                // a hard stick on a small head raised the tension enough to blow up its highest modes (6", ff)
-                let qn = a1[i] * qi - a2[i] * q1[i] - (bkb[i] * dtb + bkc[i] * dtc).min(cmax[i]) * qi;
-                q1[i] = qi;
-                q[i] = qn;
-            }
-        }
+        //    previous sample's output loop). A': the explicit tension term may not take a mode past the scheme's
+        //    stability limit (|a1 − c| < 1 + a2): a hard stick on a small head raised the tension enough to blow up its
+        //    highest modes (6", ff)
+        let (dtb, dtc) = if self.p.berger && self.ten { (self.c_nl * self.eb, self.c_nl * self.ec) } else { (0.0, 0.0) };
+        let ten = self.p.berger && self.ten;
+        let cap = dtb * self.cap_b + dtc * self.cap_c >= 1.0;
+        let any = self.mallets.iter().any(|m| m.active);
+        // with no beater near the head the step and the sums of part 3 are one loop
+        macro_rules! coeffs { () => { Coeffs { a1: &self.a1, a2: &self.a2, bkb: &self.bkb, bkc: &self.bkc, cmax: &self.cmax, gb: &self.gb, gc: &self.gc, kb: &self.kb, kc: &self.kc } } }
+        let mut sums = modal::sample(if any { Part::Step } else { Part::Both }, &self.runs, self.nk, &mut self.q, &mut self.q1, &coeffs!(), dtb, dtc, ten, cap);
+        let look = self.since + 1 >= LOOK;
+        self.since = if look { 0 } else { self.since + 1 };
         // 1a) Rute: twigs slapping each other
         if (self.rattle > 1e-9 || self.burst > 1e-9) && self.rattle_slots != 0 {
             let (u1, u2, u3) = (self.rand(), self.rand(), self.rand());
@@ -1181,20 +1273,29 @@ impl Model for GranCassa {
                 for sl in 0..MAX_MALLETS { if self.rattle_slots & (1 << sl) != 0 { if pick == 0 { slot = sl; break; } pick -= 1; } }
                 let f = (self.rattle + self.burst) * (0.3 + 1.4 * u3);
                 for k in slot * TW_MODES..(slot + 1) * TW_MODES { self.tw_q[k] += 2.0 * self.tw_b[k] * f; }
-                self.tw_on = true;
+                self.tw_on = true; self.tw_slots |= 1 << slot;
+        self.tw_slots |= 1 << slot;
             }
             self.rattle *= self.rattle_decay;
             self.burst *= self.burst_decay;
         }
         // 1b) Rute twigs' bending modes (free step); the tip deflection 2·Σq enters the contact below
         if self.tw_on {
-            let mut e = 0.0f64;
-            for k in 0..MAX_MALLETS * TW_MODES {
-                let qn = self.tw_a1[k] * self.tw_q[k] - self.tw_a2[k] * self.tw_q1[k];
-                self.tw_q2[k] = self.tw_q1[k]; self.tw_q1[k] = self.tw_q[k]; self.tw_q[k] = qn;
-                e = e.max((self.tw_g[k] * qn).abs());
+            for slot in 0..MAX_MALLETS {
+                if self.tw_slots & (1 << slot) == 0 { continue; }
+                let r = slot * TW_MODES..(slot + 1) * TW_MODES;
+                let (q, q1, q2, a1, a2) = (&mut self.tw_q[r.clone()], &mut self.tw_q1[r.clone()], &mut self.tw_q2[r.clone()], &self.tw_a1[r.clone()], &self.tw_a2[r.clone()]);
+                for k in 0..TW_MODES {
+                    let qn = a1[k] * q[k] - a2[k] * q1[k];
+                    q2[k] = q1[k]; q1[k] = q[k]; q[k] = qn;
+                }
+                // a bank that has died away rests until its next blow
+                if look && !(self.mallets[slot].active && self.mallets[slot].twig) && r.clone().all(|k| (self.tw_g[k] * self.tw_q[k]).abs() < 1e-9 && (self.tw_g[k] * self.tw_q1[k]).abs() < 1e-9) {
+                    self.tw_q[r.clone()].fill(0.0); self.tw_q1[r.clone()].fill(0.0); self.tw_q2[r].fill(0.0);
+                    self.tw_slots &= !(1 << slot);
+                }
             }
-            if e < 1e-9 && !self.mallets.iter().any(|m| m.active && m.twig) { self.tw_on = false; }
+            if self.tw_slots == 0 { self.tw_on = false; }
         }
         // 1c) the hoop
         if self.hp_on {
@@ -1220,40 +1321,37 @@ impl Model for GranCassa {
         }
         // 2) mallets: implicit Hunt–Crossley contact (δ^{n+1} = δ_free − C F, C = dt²/m + Σ b w²; F by bisection)
         self.last_force = 0.0;
-        let mut any = false;
-        
         let retire = (0.005 * self.sr) as u32;
+        for slot in 0..MAX_MALLETS {
+            let m = &self.mallets[slot];
+            if m.active && !m.ready && m.age + 1 + PLACE >= m.land_at { self.weigh(slot); }
+        }
         for (slot, ms) in self.mallets.iter_mut().enumerate().filter(|(_, m)| m.active) {
-            any = true;
             ms.age += 1;
             let k0 = slot * TW_MODES;
-            let (tip, gt) = if ms.twig && !ms.rigid { (2.0 * self.tw_q[k0..k0 + TW_MODES].iter().sum::<f64>(), 4.0 * self.tw_b[k0..k0 + TW_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
-            let head = if ms.rigid { 0.0 } else if ms.follow {
-                let wc = 2.0 * PI * self.p.roll_follow_hz;
-                ms.w.iter().zip(&self.q).zip(&self.w0).map(|((a, b), w)| if *w < wc { 0.0 } else { a * b }).sum::<f64>() / ms.g
-            } else { ms.w.iter().zip(&self.q).map(|(a, b)| a * b).sum::<f64>() / ms.g };
+            // far above the head (before landing): no need to look at the head yet
+            let near = ms.touched || ms.age + PLACE >= ms.land_at;
+            let (tip, gt) = if near && ms.twig && !ms.rigid { (2.0 * self.tw_q[k0..k0 + TW_MODES].iter().sum::<f64>(), 4.0 * self.tw_b[k0..k0 + TW_MODES].iter().sum::<f64>()) } else { (0.0, 0.0) };
+            let head = if ms.rigid || !near { 0.0 } else {
+                let low = if ms.follow { self.low.iter().map(|&i| ms.w[i as usize] * self.q[i as usize]).sum::<f64>() } else { 0.0 };
+                (dot(&ms.w, &self.q) - low) / ms.g
+            };
             // a delayed landing (Rute twigs and their bounces, up to 0.1 s): the head has moved since the launch, so the
             // beater is put back a few samples above where the head is now, with its speed. Placed at launch only, it
             // could find the head already far past it (a roll swings the head by millimetres) and land with one huge
             // force sample (+22 dBFS spikes in Rute rolls, 2026-12-19).
-            if !ms.touched && ms.land_at > 4 && ms.age + 4 == ms.land_at {
+            if !ms.touched && ms.land_at > PLACE && ms.age + PLACE == ms.land_at {
                 let vs = ms.y - ms.y_prev;
                 ms.y = head + tip - 6.0 * vs; ms.y_prev = ms.y - vs;
             }
-            // far above the head (before landing): no need to look at the head yet
             let yfree = 2.0 * ms.y - ms.y_prev;
-            let dfree = if ms.touched || ms.age + 4 >= ms.land_at { yfree - tip - head } else { -1.0 };
+            let dfree = if near { yfree - tip - head } else { -1.0 };
             let mut force = 0.0;
             if dfree > 0.0 {
                 let c = dt * dt / ms.c.mass + if ms.rigid { 0.0 } else { ms.g_w } + gt;
-                let (t, dprev) = (ms.c, ms.delta_prev);
-                let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
-                    let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
-                    t.k_c * d.powf(t.alpha) * u } };
-                let (mut lo, mut hi) = (0.0, dfree / c);
-                for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
-                force = 0.5 * (lo + hi);
+                force = contact_force(dfree, c, ms.c.k_c, ms.c.alpha, ms.c.lambda, ms.delta_prev, dt, ms.f);
             }
+            ms.f = force;
             let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { (if ms.rigid { 0.0 } else { ms.g_w }) + gt } else { 0.0 }) * force;
             ms.y_prev = ms.y;
             ms.y = yfree - dt * dt * force / ms.c.mass;
@@ -1262,7 +1360,8 @@ impl Model for GranCassa {
                 ms.touched = true;
                 ms.free_for = 0;
                 let fg = force * ms.g;
-                for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * fg; }
+                push(&mut self.q, &self.b, &ms.w, fg);
+                self.runs.wake(); self.ten = true;
                 self.last_force += force;
                 if ms.twig { for k in k0..k0 + TW_MODES { self.tw_q[k] += 2.0 * self.tw_b[k] * force; } }
                 if ms.rigid && ms.shell {
@@ -1279,19 +1378,10 @@ impl Model for GranCassa {
         else { self.contact_samples = 0; }
         // 3) far-field pressure: d/dt of Σ g · velocity, the carry head's part delayed by L cosϑ / c; and the strain
         //    energies of q^{n+1} for the next sample's tension
-        let (mut sb, mut sc, mut eb, mut ec) = (0.0, 0.0, 0.0, 0.0);
+        if any { sums = modal::sample(Part::Sum, &self.runs, self.nk, &mut self.q, &mut self.q1, &coeffs!(), dtb, dtc, self.p.berger && self.ten, false); }
+        let (sb, sc, eb, ec) = sums.total();
+        if self.ten { self.eb = eb; self.ec = ec; }
         let mut big = 0.0f64;
-        {
-            let (q, q1, gb, gc, kb, kc) = (&self.q[..n], &self.q1[..n], &self.gb[..n], &self.gc[..n], &self.kb[..n], &self.kc[..n]);
-            for i in 0..n {
-                let v = q[i] - q1[i];
-                sb += gb[i] * v; sc += gc[i] * v;
-                let q2 = q[i] * q[i];
-                eb += kb[i] * q2; ec += kc[i] * q2;
-                big = big.max(q2);
-            }
-        }
-        self.eb = eb; self.ec = ec;
         let ab = sb - self.sb_prev; let ac = sc - self.sc_prev;
         self.sb_prev = sb; self.sc_prev = sc;
         self.delay[self.delay_pos] = ac;
@@ -1319,7 +1409,13 @@ impl Model for GranCassa {
         }
         if self.tw_on {
             let mut pt = 0.0;
-            for k in 0..MAX_MALLETS * TW_MODES { pt += self.tw_c[k] * (self.tw_q[k] - 2.0 * self.tw_q1[k] + self.tw_q2[k]); }
+            for slot in (0..MAX_MALLETS).filter(|sl| self.tw_slots & (1 << sl) != 0) {
+                let r = slot * TW_MODES..(slot + 1) * TW_MODES;
+                let (c, q, q1, q2) = (&self.tw_c[r.clone()], &self.tw_q[r.clone()], &self.tw_q1[r.clone()], &self.tw_q2[r]);
+                let mut a = [0.0; TW_MODES];
+                for k in 0..TW_MODES { a[k] = c[k] * (q[k] - 2.0 * q1[k] + q2[k]); }
+                for k in (0..TW_MODES).step_by(4) { pt += (a[k] + a[k + 1]) + (a[k + 2] + a[k + 3]); }
+            }
             // each mode's radiation weight holds at its own frequency; the slow part of the force (the train of
             // twig slaps is all one sign) would leak through the highest modes, but a thin rod (dipole, ka ≪ 1)
             // hardly radiates below ~150 Hz (∝ ω³): a 2nd-order high-pass there (B)
@@ -1343,8 +1439,12 @@ impl Model for GranCassa {
             y += sn - self.nb_s;
             self.nb_s = sn;
         }
+        if look && !any {
+            self.runs.cull(0, &mut self.q, &mut self.q1, &self.inv_w2, &self.lim2);
+            if 0.5 * self.c_nl * (self.eb * self.pitch_b + self.ec * self.pitch_c) < TENSION_MIN { self.ten = false; }
+        }
         // sleep when silent (saves the loops of an idle slot)
-        if !any && big < 1e-20 && !self.tw_on && !self.hp_on { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
+        if !any && self.runs.is_empty() && big < 1e-20 && !self.tw_on && !self.hp_on { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
         y
     }
 }
