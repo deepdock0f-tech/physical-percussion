@@ -32,6 +32,8 @@ pub trait Model: Send {
     fn silence(&mut self);
     /// one mono sample (the slot pans it)
     fn tick(&mut self) -> f64;
+    /// nothing sounds: `tick` returns 0 and changes nothing until the next `strike` (the rack then skips the slot)
+    fn is_silent(&self) -> bool { false }
     /// the listener's distance (m, docs/SPEC.md §4g): a model with a near field changes its sound (no allocation)
     fn set_distance(&mut self, _d: f64) {}
 }

@@ -1,0 +1,142 @@
+//! CPU load of the whole rack as the plugin runs it (default slots, 8 m), silent and sounding, and its output for
+//! comparing two versions sample by sample. Not part of the plugin.
+//!
+//!     cargo run --release --bin rack_load                 the loads, % of one core in real time
+//!     cargo run --release --bin rack_load -- dump DIR     raw f32 stereo output of test phrases into DIR
+use percussion_core::kind::ALL;
+use percussion_core::module::SlotSettings;
+use percussion_core::rack::{default_config, Event, Msg, Rack, RackSettings, SlotConfig, MAX_SLOTS};
+use std::time::Instant;
+
+const SR: f64 = 48000.0;
+const BLOCK: usize = 512;
+type Settings = [SlotSettings; MAX_SLOTS];
+
+fn settings(cfg: &[SlotConfig; MAX_SLOTS], dist: f64) -> Settings {
+    std::array::from_fn(|i| {
+        let mut s = SlotSettings { channel: i as u8, distance: dist, ..Default::default() };
+        if let Some((k, _)) = cfg[i] { s.pan = k.default_pan(); s.position = k.default_position(); s.roll_rate = k.default_roll_rate(); }
+        s
+    })
+}
+fn on(t: f64, ch: u8, key: u8, vel: f32) -> (f64, u8, Msg) { (t, ch, Msg::NoteOn { key, vel }) }
+
+/// Plays `ev` (seconds, channel, message; sorted) for `secs`; returns the output (l, r interleaved) and the time spent
+/// in each whole second.
+fn play(rack: &mut Rack, rs: &RackSettings, ss: &dyn Fn(f64) -> Settings, ev: &[(f64, u8, Msg)], secs: f64) -> (Vec<f32>, Vec<f64>) {
+    let n = (secs * SR) as usize;
+    let mut out = Vec::with_capacity(2 * n);
+    let mut cost = vec![0.0; secs.ceil() as usize];
+    let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
+    let (mut k, mut pos) = (0, 0);
+    while pos < n {
+        let m = BLOCK.min(n - pos);
+        while k < ev.len() && ((ev[k].0 * SR) as usize) < pos + m {
+            rack.push_event(Event { t: ((ev[k].0 * SR) as usize - pos) as u32, ch: ev[k].1, msg: ev[k].2 }); k += 1;
+        }
+        let s = ss(pos as f64 / SR);
+        let t0 = Instant::now();
+        rack.process(rs, &s, &mut l[..m], &mut r[..m]);
+        cost[(pos as f64 / SR) as usize] += t0.elapsed().as_secs_f64();
+        for i in 0..m { out.push(l[i]); out.push(r[i]); }
+        pos += m;
+    }
+    (out, cost)
+}
+
+/// Denormals to zero on this thread, as nice-plug sets it around the plugin's `process` (without it the last traces of
+/// a sound cost several times more on x86 than they do in the plugin).
+fn flush_denormals() {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let mut csr = 0u32;
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut csr);
+        csr |= 1 << 15;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &csr);
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut fpcr: u64;
+        std::arch::asm!("mrs {}, fpcr", out(reg) fpcr);
+        fpcr |= 1 << 24;
+        std::arch::asm!("msr fpcr, {}", in(reg) fpcr);
+    }
+}
+
+fn loads() {
+    let rs = RackSettings::default();
+    let full = default_config();
+    let median = |v: &[f64]| { let mut v = v.to_vec(); v.sort_by(f64::total_cmp); 100.0 * v[v.len() / 2] };
+    println!("never played (% of one core)");
+    let mut one = [None; MAX_SLOTS]; one[0] = full[0];
+    for (name, cfg, d) in [("no slots", [None; MAX_SLOTS], 8.0), ("Gran Cassa only", one, 8.0), ("default 11 slots", full, 8.0), ("default 11 slots, close mic (no reflections)", full, 0.0)] {
+        let s = settings(&cfg, d);
+        let (_, c) = play(&mut Rack::new(&cfg, SR), &rs, &|_| s, &[], 5.0);
+        println!("  {name:46} {:6.3}", median(&c));
+    }
+    println!("one stroke (velocity 100) in the default 11 slots: load in its 1st second, median load of the next 9 s,");
+    println!("load in the last second, and how long after the stroke everything has stopped");
+    let s = settings(&full, 8.0);
+    let show = |name: &str, ev: &[(f64, u8, Msg)]| {
+        let mut rack = Rack::new(&full, SR);
+        let (_, c) = play(&mut rack, &rs, &|_| s, ev, 1.0);
+        let (_, d) = play(&mut rack, &rs, &|_| s, &[], 9.0);
+        let mut t = 10.0;
+        while !rack.is_idle() && t < 120.0 { play(&mut rack, &rs, &|_| s, &[], 0.5); t += 0.5; }
+        let stop = if t >= 120.0 { "not within 120 s".into() } else if t == 10.0 { "within 10 s".into() } else { format!("{t:.1} s") };
+        let (_, e) = play(&mut rack, &rs, &|_| s, &[], 3.0);
+        println!("  {name:18} {:6.2} {:6.2} {:6.3}   {stop}", 100.0 * c[0], median(&d), median(&e));
+    };
+    for (i, k) in ALL.iter().enumerate() { show(k.name(), &[on(0.0, i as u8, 24, 100.0 / 127.0)]); }
+    show("all at once", &(0..ALL.len()).map(|i| on(0.0, i as u8, 24, 100.0 / 127.0)).collect::<Vec<_>>());
+}
+
+fn dump(dir: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    let rs = RackSettings::default();
+    let save = |name: String, x: Vec<f32>| {
+        std::fs::write(format!("{dir}/{name}.f32"), x.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    };
+    std::thread::scope(|sc| for (i, kind) in ALL.iter().enumerate() { let (rs, save) = (&rs, &save); sc.spawn(move || {
+        flush_denormals();
+        let ch = i as u8;
+        // strokes on every white key, a fast run, both rolls with CC11 moving, a damp, silence, and strokes after it
+        let mut ev = vec![];
+        for (j, key) in [24u8, 26, 29, 31, 33, 35].iter().enumerate() { ev.push(on(0.6 * j as f64, ch, *key, 0.3 + 0.12 * j as f32)); }
+        for j in 0..16 { ev.push(on(4.0 + 0.07 * j as f64, ch, 24, 0.4 + 0.035 * j as f32)); }
+        for (j, key) in [25u8, 27, 30].iter().enumerate() {
+            let t = 5.5 + 1.5 * j as f64;
+            ev.push(on(t, ch, *key, 0.6));
+            for c in 0..10 { ev.push((t + 0.1 * c as f64, ch, Msg::Cc { cc: 11, value: 0.3 + 0.06 * c as f32 })); }
+            ev.push((t + 1.2, ch, Msg::NoteOff { key: *key }));
+        }
+        ev.push(on(10.0, ch, 24, 0.9)); ev.push(on(10.5, ch, 28, 1.0)); // damp
+        for (j, t) in [28.0, 28.2, 32.0, 32.5].iter().enumerate() { ev.push(on(*t, ch, 24, 0.4 + 0.15 * j as f32)); }
+        for size in 0..kind.sizes().len() as u8 {
+            for dist in [0.0, 1.0, 8.0] {
+                if dist != 8.0 && size != kind.default_size() { continue; }
+                let mut cfg = [None; MAX_SLOTS]; cfg[i] = Some((*kind, size));
+                let s = settings(&cfg, dist);
+                let (x, _) = play(&mut Rack::new(&cfg, SR), rs, &|_| s, &ev, 36.0);
+                save(format!("{}_{size}_{dist}m", kind.name().replace(' ', "")), x);
+            }
+        }
+    }); });
+    // the default rack, everything together, and the distance moving while the slots sound and while they are silent
+    let cfg = default_config();
+    let ev: Vec<_> = (0..200).map(|j| on(0.11 * j as f64 + if j >= 100 { 35.0 } else { 0.0 }, (j * 7 % 11) as u8, 24 + (j * 5 % 12) as u8, 0.2 + 0.0035 * j as f32))
+        .chain((0..11).map(|c| (57.0, c as u8, Msg::Cc { cc: 11, value: 0.5 }))).collect();
+    let mut ev = ev; ev.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for k in 24..36 { for c in 0..11 { ev.push((57.5, c, Msg::NoteOff { key: k })); } }
+    let (s8, s3) = (settings(&cfg, 8.0), settings(&cfg, 3.0));
+    let (x, _) = play(&mut Rack::new(&cfg, SR), &rs, &|_| s8, &ev, 62.0);
+    save("all_8m".into(), x);
+    let (x, _) = play(&mut Rack::new(&cfg, SR), &rs, &|t| if (5.0..47.0).contains(&t) { s3 } else { s8 }, &ev, 62.0);
+    save("all_moving".into(), x);
+}
+
+fn main() {
+    flush_denormals();
+    let a: Vec<String> = std::env::args().collect();
+    match a.get(1).map(String::as_str) { Some("dump") => dump(&a[2]), _ => loads() }
+}

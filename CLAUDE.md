@@ -27,6 +27,7 @@
 - `src/snare.rs` — Snare Drum の物理モデル。`src/snare_table.rs` は `analysis/sd_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/SNARE.md**。測定は `src/bin/sd_measure.rs`
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
+- `src/bin/rack_load.rs` — 全スロットの負荷（無音時・1音のあと）と、変更前後の音を比べるための書き出し
 - `plugin/` — nice-plug 0.4.2 による薄い VST3 の包装。`plugin/src/gui.rs` は画面（egui、左に楽器の一覧・右に選んだスロット。`GUI_SNAPSHOT=x.png [GUI_TAB=spatial|advanced] cargo test -p phys_percussion snapshot` で画像に）。`plugin/assets/banner.png` は持ち主のバナー。`xtask/` — バンドラ
 
 ## コマンド

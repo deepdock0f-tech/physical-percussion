@@ -58,6 +58,9 @@ pub struct Rack {
     early: Early,
     /// air absorption per slot: first-order low-pass (b0, b1, a1) and its state (x[n−1], y[n−1])
     air: [(f64, f64, f64, f64, f64); MAX_SLOTS],
+    /// per slot: samples of silence still to run until its reflections have died away (`Early::drain`); 0 = the lines
+    /// are empty and a silent slot is skipped
+    tail: [u32; MAX_SLOTS],
     sr: f64,
 }
 
@@ -70,7 +73,7 @@ fn pan_gains(p: f64) -> (f64, f64) {
 impl Rack {
     /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
     pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], sr }
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], tail: [0; MAX_SLOTS], sr }
     }
 
     pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
@@ -88,6 +91,12 @@ impl Rack {
         for m in self.slots.iter_mut().flatten() { m.reset(); }
         self.early.reset();
         for a in self.air.iter_mut() { a.3 = 0.0; a.4 = 0.0; }
+        self.tail = [0; MAX_SLOTS];
+    }
+
+    /// No slot sounds and no reflection is on its way: the output stays 0 until the next event.
+    pub fn is_idle(&self) -> bool {
+        self.slots.iter().zip(&self.tail).all(|(m, &t)| m.as_ref().map_or(true, |m| t == 0 && m.is_silent()))
     }
 
     fn handle(&mut self, e: Event, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS]) {
@@ -131,6 +140,12 @@ impl Rack {
     /// Render one block. `out_l` and `out_r` must have equal length.
     pub fn process(&mut self, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], out_l: &mut [f32], out_r: &mut [f32]) {
         for (m, s) in self.slots.iter_mut().zip(ss) { if let Some(m) = m { m.apply_settings(s); } }
+        if self.events.is_empty() && self.is_idle() {
+            out_l.fill(0.0); out_r.fill(0.0);
+            self.early.skip(out_l.len());
+            return;
+        }
+        let drain = self.early.drain();
         let mut ev = std::mem::take(&mut self.events);
         ev.sort_unstable_by_key(|e| (e.t, e.prio()));
         let mut gains = [(0.0, 0.0); MAX_SLOTS];
@@ -165,6 +180,12 @@ impl Rack {
             let (mut l, mut r) = (0.0, 0.0);
             for (j, m) in self.slots.iter_mut().enumerate() {
                 let Some(m) = m else { continue };
+                // a slot that sounds feeds its reflections; a silent one runs on until they have died away, then is skipped
+                if !m.is_silent() { self.tail[j] = drain; } else if self.tail[j] == 0 { continue; } else {
+                    self.tail[j] -= 1;
+                    // the close microphone does not feed the lines: whatever an earlier distance left there goes now
+                    if self.tail[j] == 0 && refl[j] == 0.0 { self.early.clear(j); }
+                }
                 let s = &ss[j];
                 let y0 = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
                 // air absorption over the distance (the direct sound and the reflections alike)
@@ -370,6 +391,47 @@ mod tests {
             }
             assert!(!rack.slots[10].as_ref().unwrap().is_rolling());
         }
+    }
+
+    /// Every instrument falls asleep after a stroke, only once its reflections are over, and then sounds again.
+    #[test]
+    fn silent_slots_sleep_after_their_reflections() {
+        for i in 0..crate::kind::ALL.len() {
+            let mut cfg = [None; MAX_SLOTS]; cfg[i] = default_config()[i];
+            let (_, rs, mut ss) = setup();
+            let mut rack = Rack::new(&cfg, SR);
+            assert!(rack.is_idle(), "slot {i}: asleep before the first note");
+            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key: 24, vel: 0.8 } });
+            assert!(run(&mut rack, &rs, &ss, 4800) > 1e-4, "slot {i}");
+            assert!(!rack.is_idle());
+            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key: 28, vel: 0.8 } }); // damp
+            let mut last = 0.0;
+            for _ in 0..3000 { if rack.is_idle() { break; } last = run(&mut rack, &rs, &ss, 4800); }
+            assert!(rack.is_idle(), "slot {i} never sleeps");
+            assert!(last < 1e-9, "slot {i}: cut off at {last}");
+            assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+            // the reflections come back with the next stroke, and nothing of the old sound with them
+            ss[i].distance = 3.0;
+            assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key: 24, vel: 0.8 } });
+            assert!(run(&mut rack, &rs, &ss, 4800) > 1e-4, "slot {i}: silent after sleeping");
+        }
+    }
+
+    /// Going to the close microphone while the reflections are on their way leaves nothing behind for later.
+    #[test]
+    fn close_microphone_leaves_no_old_reflections() {
+        let (_, rs, mut ss) = setup();
+        let mut cfg = [None; MAX_SLOTS]; cfg[8] = default_config()[8]; // woodblocks
+        let mut rack = Rack::new(&cfg, SR);
+        rack.push_event(Event { t: 0, ch: 8, msg: Msg::NoteOn { key: 24, vel: 1.0 } });
+        run(&mut rack, &rs, &ss, 2400);
+        ss[8].distance = 0.0;
+        for _ in 0..100 { run(&mut rack, &rs, &ss, 4800); }
+        assert!(rack.is_idle());
+        ss[8].distance = 8.0;
+        rack.push_event(Event { t: 0, ch: 8, msg: Msg::NoteOn { key: 24, vel: 1e-4 } });
+        assert!(run(&mut rack, &rs, &ss, 16384) < 1e-6);
     }
 
     #[test]

@@ -1244,6 +1244,8 @@ impl Model for Snare {
         self.sleeping = true;
     }
 
+    fn is_silent(&self) -> bool { self.sleeping }
+
     fn tick(&mut self) -> f64 {
         if self.sleeping { return 0.0; }
         let n = self.m.len();

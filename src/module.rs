@@ -192,6 +192,9 @@ impl Module {
 
     pub fn reset(&mut self) { self.roll = None; self.model.silence(); }
 
+    /// Nothing sounds and no roll is running: `tick` would return 0 and change nothing.
+    pub fn is_silent(&self) -> bool { self.roll.is_none() && self.model.is_silent() }
+
     /// One sample (mono, before gain and pan).
     pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) -> f64 {
         if let Some(r) = self.roll {
