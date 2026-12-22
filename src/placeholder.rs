@@ -40,7 +40,11 @@ pub struct Placeholder {
     cr: [f64; MAX_MODES], ci: [f64; MAX_MODES],
     noise: f64, noise_env: f64, noise_k: f64, noise_lp: f64, lp: f64, rng: u64,
     recipe_noise: f64, recipe_noise_t60: f64,
+    sleeping: bool,
 }
+
+/// Below this (−200 dB re full scale) a mode counts as silent.
+const SILENT: f64 = 1e-10;
 
 fn decay_per_sample(t60: f64, sr: f64) -> f64 { 10f64.powf(-3.0 / (t60.max(1e-3) * sr)) }
 
@@ -57,7 +61,7 @@ impl Placeholder {
         for (k, &(f, t60, amp)) in r.modes.iter().take(n).enumerate() { base[k] = Mode { f: f * fs, t60, amp }; }
         let mut p = Placeholder { kind, sr, n, base, zr: [0.0; MAX_MODES], zi: [0.0; MAX_MODES], cr: [0.0; MAX_MODES], ci: [0.0; MAX_MODES],
             noise: 0.0, noise_env: 0.0, noise_k: 0.0, noise_lp: r.noise_lp, lp: 0.0, rng: 0x2545F4914F6CDD1D,
-            recipe_noise: r.noise, recipe_noise_t60: r.noise_t60 };
+            recipe_noise: r.noise, recipe_noise_t60: r.noise_t60, sleeping: true };
         p.set_decay(1.0, 1.0);
         p
     }
@@ -83,6 +87,7 @@ impl Placeholder {
 impl Model for Placeholder {
     fn strike(&mut self, s: Stroke) {
         // 0.75: every key at 127 stays under −1 dBFS (owner 2026-12-19: clipped)
+        self.sleeping = false;
         let amp = 0.75 * s.vel.clamp(0.0, 1.0).powi(2);
         // articulation: only a crude difference in decay and pitch, enough to tell the keys apart
         let (t_scale, f_scale, noise) = match s.art {
@@ -112,21 +117,29 @@ impl Model for Placeholder {
     fn damp(&mut self) { self.set_decay(0.03, 1.0); }
     fn silence(&mut self) {
         self.zr = [0.0; MAX_MODES]; self.zi = [0.0; MAX_MODES]; self.noise_env = 0.0; self.lp = 0.0;
+        self.sleeping = true;
     }
+    fn is_silent(&self) -> bool { self.sleeping }
     fn tick(&mut self) -> f64 {
-        let mut y = 0.0;
+        if self.sleeping { return 0.0; }
+        let (mut y, mut big) = (0.0, 0.0f64);
         for k in 0..self.n {
             let (zr, zi) = (self.zr[k], self.zi[k]);
             self.zr[k] = zr * self.cr[k] - zi * self.ci[k];
             self.zi[k] = zr * self.ci[k] + zi * self.cr[k];
             y += self.zi[k];
+            big = big.max(zr * zr + zi * zi);
         }
         if self.noise_env > 1e-6 {
             let w = self.rand();
             self.lp += self.noise_lp * (w - self.lp);
             self.noise = self.lp * self.noise_env;
             self.noise_env *= self.noise_k;
-        } else { self.noise = 0.0; }
+        } else {
+            self.noise = 0.0;
+            // the noise band's filter state stays: the next stroke's noise goes on from it
+            if big < SILENT * SILENT { self.zr = [0.0; MAX_MODES]; self.zi = [0.0; MAX_MODES]; self.sleeping = true; }
+        }
         0.25 * (y + self.noise)
     }
 }

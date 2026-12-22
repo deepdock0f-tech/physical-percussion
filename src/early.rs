@@ -198,6 +198,16 @@ impl Early {
 
     #[inline]
     pub fn advance(&mut self) { self.pos = (self.pos + 1) & self.mask; }
+    /// `advance` for `n` samples in which no slot was ticked.
+    pub fn skip(&mut self, n: usize) { self.pos = (self.pos + n) & self.mask; }
+
+    /// Empty one slot's delay lines (they were not fed for a while: close microphone). No allocation.
+    pub fn clear(&mut self, k: usize) { self.buf[k].fill(0.0); self.sbuf[k].fill(0.0); self.lp[k] = [0.0; 3]; }
+
+    /// Samples of silence after which a slot's delay lines hold nothing any more (the mirror and the
+    /// scattered part's alike, all of one length): their whole length, after 20 ms in
+    /// which the low-passes in front of them (1500 Hz, and the air's) die away by far more than f32's range.
+    pub fn drain(&self) -> u32 { (self.mask + 1) as u32 + (0.02 * self.sr).ceil() as u32 }
 }
 
 #[cfg(test)]

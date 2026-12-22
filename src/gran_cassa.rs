@@ -1151,6 +1151,8 @@ impl Model for GranCassa {
         self.sb_prev = 0.0; self.sc_prev = 0.0; self.eb = 0.0; self.ec = 0.0; self.sleeping = true;
     }
 
+    fn is_silent(&self) -> bool { self.sleeping }
+
     fn tick(&mut self) -> f64 {
         if self.sleeping { return 0.0; }
         let n = self.m.len();
