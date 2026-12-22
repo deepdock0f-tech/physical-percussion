@@ -15,4 +15,5 @@ print('2-8 kHz (10 ms rms) relative to the 150-350 Hz peak, at',T)
 for s in ('piccolo','5in','6.5in'):
     print(f'ref     {s:7s}',' '.join(f'{v:6.1f}' for v in prof(cut(R,sr,REF[(s,"on")],0.6))))
     for d in sys.argv[1:]:
+        if not os.path.exists(f'{d}/sd_{s}_on.wav'): continue
         _,y=load(f'{d}/sd_{s}_on.wav'); print(f'{os.path.basename(d)[:7]:7s} {s:7s}',' '.join(f'{v:6.1f}' for v in prof(cut(y,sr,.02,.6))))
