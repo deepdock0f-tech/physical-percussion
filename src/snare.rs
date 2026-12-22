@@ -1156,14 +1156,25 @@ impl Snare {
             self.wire_end = if on { -(self.p.wire_preload + self.p.bed_depth) } else { self.p.wire_gap_off };
             self.update_coeffs(true);
             self.wire_hist = false;
+            // the wires come back lying on the head where it is now (it may still be swinging out): its dynamic
+            // displacement at the nodes, now and a sample ago
+            if on && !self.rest_u.is_empty() {
+                let (nc, ns) = (self.nc, self.wc.len() - 1);
+                for old in [false, true] {
+                    for i in 0..ns { self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], if old { &self.q1[..nc] } else { &self.q[..nc] }); }
+                    for j in 0..self.u.len() {
+                        let (l, r, t) = (self.node_li[j], self.node_ri[j], self.node_t[j]);
+                        let u = self.rest_u[j] + ((1.0 - t) * self.wc[l] + t * self.wc[r]).max(0.0);
+                        if old { self.u1[j] = u } else { self.u[j] = u }
+                    }
+                }
+            }
             // the head's static deflection under the wires comes and goes with them (its vibration goes on)
             let sg = if on { 1.0 } else { -1.0 };
             for i in 0..self.rest_q.len() { let d = sg * self.rest_q[i]; self.q[i] += d; self.q1[i] += d; }
-            if on {
-                // the strainer lays the wires back on the head at rest. Left at the throw-off's gap (6 mm) with their
-                // ends already at the head, they were shot into it: +5 to +9 dBFS on the next stroke of any key
-                if !self.rest_u.is_empty() { self.u.copy_from_slice(&self.rest_u); self.u1.copy_from_slice(&self.rest_u); }
-            } else {
+            // (left at the throw-off's gap, 6 mm, with their ends already at the head, the wires were shot into it:
+            // +5 to +9 dBFS on the next stroke of any key)
+            if !on {
                 // the throw-off lifts the wires clear of the head (they are held by the strainer, not left to fall)
                 for j in 0..self.u.len() { self.u[j] = self.wire_end; self.u1[j] = self.wire_end; }
             }
