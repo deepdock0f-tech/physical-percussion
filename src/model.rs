@@ -30,10 +30,15 @@ pub struct Stroke {
 /// A sound that lasts as long as its black key is held (`Kind::extra_held`): the bow, the rubber ball.
 #[derive(Clone, Copy, Debug)]
 pub struct Hold {
-    /// the articulation's number (as in `Art::Extra`)
+    /// the articulation's number (as in `Art::Extra`), or `Hold::ROLL`
     pub art: u8,
     /// 0..1: how strongly it is drawn (velocity, then the channel's CC11)
     pub level: f64,
+}
+
+impl Hold {
+    /// the plain stroke's roll, where it is one held sound (`Kind::roll_held`)
+    pub const ROLL: u8 = 255;
 }
 
 pub trait Model: Send {
@@ -64,6 +69,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Snare => Box::new(crate::snare::Snare::new(size, sr)),
         Kind::Tomtom => Box::new(crate::tomtom::new(size, sr)),
         Kind::SuspCymbal => Box::new(crate::cymbal::Cymbal::new(size, sr)),
+        Kind::Piatti => Box::new(crate::piatti::Piatti::with(size, sr, crate::piatti::Params::default())),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }
 }

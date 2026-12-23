@@ -16,7 +16,7 @@ type Settings = [SlotSettings; MAX_SLOTS];
 fn settings(cfg: &[SlotConfig; MAX_SLOTS], dist: f64) -> Settings {
     std::array::from_fn(|i| {
         let mut s = SlotSettings { channel: i as u8, distance: dist, ..Default::default() };
-        if let Some((k, _)) = cfg[i] { s.pan = k.default_pan(); s.position = k.default_position(); s.roll_rate = k.default_roll_rate(); }
+        if let Some((k, _)) = cfg[i] { s.pan = k.default_pan(); s.position = k.default_position(); s.mute = k.default_mute(); s.roll_rate = k.default_roll_rate(); }
         s
     })
 }
@@ -106,6 +106,7 @@ fn playing() {
         (Kind::GranCassa, "stroke", 24, false, 0, true), (Kind::GranCassa, "roll", 25, true, 0, true), (Kind::GranCassa, "rute roll", 25, true, 3, true), (Kind::GranCassa, "hoop, rute", 29, false, 3, true),
         (Kind::Tomtom, "stroke", 24, false, 0, true), (Kind::Tomtom, "roll", 25, true, 0, true), (Kind::Tomtom, "rimshot", 29, false, 0, true),
         (Kind::SuspCymbal, "stroke, yarn mallet", 24, false, 0, true), (Kind::SuspCymbal, "roll, yarn mallet", 25, true, 0, true), (Kind::SuspCymbal, "stroke, stick", 24, false, 1, true), (Kind::SuspCymbal, "roll, timpani mallet", 25, true, 4, true), (Kind::SuspCymbal, "edge", 26, false, 0, true), (Kind::SuspCymbal, "scratch", 31, false, 0, true), (Kind::SuspCymbal, "superball", 32, true, 0, true), (Kind::SuspCymbal, "bow", 34, true, 0, true),
+        (Kind::Piatti, "crash", 24, false, 0, true), (Kind::Piatti, "roll", 25, true, 0, true), (Kind::Piatti, "slide", 31, false, 0, true),
     ] {
         let label = format!("{} {name}", kind.name());
         if !label.contains(&only) { continue; }

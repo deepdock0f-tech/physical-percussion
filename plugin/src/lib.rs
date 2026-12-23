@@ -171,7 +171,7 @@ impl SlotParams {
             custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
             muffle: BoolParam::new(format!("Slot {n} muffle"), false),
             snares: BoolParam::new(format!("Slot {n} snares"), true),
-            mute: IntParam::new(format!("Slot {n} mute"), 127, IntRange::Linear { min: 0, max: 127 })
+            mute: IntParam::new(format!("Slot {n} mute"), kind.map_or(127, |k| k.default_mute()) as i32, IntRange::Linear { min: 0, max: 127 })
                 .with_value_to_string(Arc::new(|v| if v < 64 { "On".into() } else { "Off".into() }))
                 .with_string_to_value(Arc::new(|s| match s.trim().to_ascii_lowercase().as_str() { "on" => Some(0), "off" => Some(127), s => s.parse().ok() })),
             humanize: FloatParam::new(format!("Slot {n} humanize"), 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01),

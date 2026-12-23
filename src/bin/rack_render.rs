@@ -68,7 +68,7 @@ fn main() {
         s.channel = i as u8;
         s.humanize = env("RR_HUMANIZE", 0.3);
         s.distance = env("RR_DIST", percussion_core::early::DEFAULT_DISTANCE);
-        if let Some((k, _)) = cfg[i] { s.position = k.default_position(); s.pan = k.default_pan(); s.roll_rate = env("RR_RATE", k.default_roll_rate()); }
+        if let Some((k, _)) = cfg[i] { s.position = k.default_position(); s.mute = k.default_mute(); s.pan = k.default_pan(); s.roll_rate = env("RR_RATE", k.default_roll_rate()); }
     }
     let block: usize = env("RR_BLOCK", 512);
     let end = evs.last().map_or(0.0, |e| e.0) + 1.5;

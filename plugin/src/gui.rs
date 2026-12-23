@@ -131,7 +131,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.position, kind.default_position() as f32);
         set(setter, &sl.roll_rate, kind.default_roll_rate() as f32);
         set(setter, &sl.snares, true);
-        set(setter, &sl.mute, 127);
+        set(setter, &sl.mute, kind.default_mute() as i32);
         set(setter, &sl.humanize, 0.3);
     }
 }
@@ -533,9 +533,14 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         KNOB_CELL.with(|c| c.set(84.0));
-                        knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
+                        // the Piatti's is a sustain pedal: the same values, named from the other side (docs/SPEC.md §4h)
+                        if kind.hand_waits() {
+                            let t = if sl.mute.value() >= 64 { "On" } else { "Off" };
+                            knob_t(ui, with_cc("Sustain", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t.to_string(), false)))
+                                .on_hover_text("As a sustain pedal. On (64–127): rings on after the key is released. Off (0–63): the sound stops when the key is released.");
+                        } else { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
                             "A hand on the instrument. On (0–63): stops the sound, strokes are muted. Off (64–127): rings."
-                        } else { "A hand on the instrument. On (0–63): stops the sound. Off (64–127): rings." });
+                        } else { "A hand on the instrument. On (0–63): stops the sound. Off (64–127): rings." }); }
                         if sl.beater.value() >= MAX_BEATERS as i32 {
                             { let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 100.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, LINE)); }
                             KNOB_CELL.with(|c| c.set(100.0));
