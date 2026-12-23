@@ -91,6 +91,9 @@ pub struct Params {
     pub edge_pure: f64,
     /// what the shoulder weighs there with the hand behind it (g), and the radius of the contact (mm)
     pub edge_m: f64, pub edge_rc: f64,
+    /// D: from this speed of the stick on (m/s) the thin rim bites into the wood and the contact gets no stiffer: a harder blow
+    /// lasts as long as this one (stiffness ~ speed^((1 - alpha) x this): 1 = the elastic part alone, 2 = with the damping, which grows with the speed; 0 = no bite)
+    pub edge_bite: f64, pub edge_wood: f64,
     /// C: how long the shaft leans on the rim after the blow (s), and its loss against the turning of the rim there (kg m2/s)
     pub edge_stay: f64, pub edge_rub: f64,
     /// C: share of that blow across the plate (the stick meets the rim from the side, nearly in its plane, where it does not yield);
@@ -134,7 +137,7 @@ pub struct Friction {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
+        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_bite: 1.71, edge_wood: 2.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
             finger: 30.0, bow_off: 1.5, bow_hz: 760.0, bow_heard: 0.0069, tilt_m: 0.33, tilt_hz: 4.0, tilt_d: 0.3,
             bow: Friction { high: 1.18, low: 0.29, fall: 3.0, lag: 1.5e-5, rough: 0.12, press: 3.6, speed: 0.8, rc: 8.0, r: 1.0, travel: 0.0, lean: 1.0, m: 0.01, k: 1.0e5, d: 20.0, rest: 0.0, rise: 0.7, wander: 0.6, steady: 0.0, loud: 2.5 },
             ball: Friction { high: 0.0, low: 0.0, fall: 0.0, lag: 1.0, rough: 0.0, press: 1.0, speed: 1.0, rc: 12.0, r: 0.69, travel: 0.18, lean: 1.0, m: 1.0, k: 0.0, d: 0.0, rest: 2.45, rise: 0.12, wander: 0.08, steady: 0.05, loud: 1.0 } }
@@ -571,6 +574,7 @@ impl Model for Cymbal {
                 let j = 0.06 * rnd(&mut self.rng) + if s.in_roll { self.turn ^= 1; self.turn as f64 * self.p.hands_apart } else { 0.0 };
                 let b = Beater { name: "Stick", hardness: self.p.edge_h, mass_g: self.p.edge_m, radius_mm: self.p.edge_rc };
                 let h = self.hit(1.0, j, self.p.edge_speed * speed, &b);
+                if speed > self.p.edge_bite { let hd = &mut self.hands[h]; hd.k *= (speed / self.p.edge_bite).powf((1.0 - hd.alpha) * self.p.edge_wood); }
                 {
                     // the lever turns the rim: it takes hold of each mode by its slope across the rim
                     let mut inner = std::mem::take(&mut self.tmp); let dr = 0.02;
