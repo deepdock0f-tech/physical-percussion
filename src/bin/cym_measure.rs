@@ -1,0 +1,47 @@
+//! Suspended cymbal alone: a phrase to a WAV, and its load. Not part of the plugin.
+//!
+//!     cargo run --release --bin cym_measure -- out.wav size=1 beater=1 secs=6 hit=0.1,100 roll=8,4,20,90,14 loss=0.6 ...
+//! hit=time,velocity; roll=start,length,first velocity,last velocity,strokes per second[,power of the ramp]; damp=time; art=0 plain 1 muted
+//! 2 bell 3 scrape; pos=0..1; h, m, rc: a Custom beater; any field of `cymbal::Params`.
+use percussion_core::cymbal::{Cymbal, Params};
+use percussion_core::keymap::Art;
+use percussion_core::kind::{Beater, Kind};
+use percussion_core::model::{Model, Stroke};
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let (mut p, mut size, mut beater, mut secs, mut pos, mut art) = (Params::default(), 1u8, 0usize, 6.0, 0.5, Art::Hit);
+    let mut custom: Option<Beater> = None;
+    let mut ev: Vec<(f64, f64, f64)> = vec![]; // time, velocity (< 0: damp), roll interval
+    for kv in &a[1..] {
+        let (k, v) = kv.split_once('=').unwrap(); let x: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect();
+        match k {
+            "size" => size = x[0] as u8, "beater" => beater = x[0] as usize, "secs" => secs = x[0], "pos" => pos = x[0],
+            "art" => art = [Art::Hit, Art::Muted, Art::Extra(0), Art::Extra(1)][x[0] as usize],
+            "h" | "m" | "rc" => { let b = custom.get_or_insert(Kind::SuspCymbal.beaters()[beater]); match k { "h" => b.hardness = x[0], "m" => b.mass_g = x[0], _ => b.radius_mm = x[0] } }
+            "hit" => ev.push((x[0], x[1] / 127.0, 0.0)), "damp" => ev.push((x[0], -1.0, 0.0)),
+            "roll" => { let n = (x[1] * x[4]) as usize; for i in 0..n { let u = (i as f64 / n as f64).powf(x.get(5).copied().unwrap_or(1.0)); let j = 0.06 * 0.3 * ((i * 7919 % 101) as f64 / 50.0 - 1.0); ev.push((x[0] + (i as f64 + j.max(0.0)) / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, 1.0 / x[4])); } }
+            "loss" => p.loss = x[0], "loss_exp" => p.loss_exp = x[0], "split" => p.split = x[0], "mix" => p.mix = x[0], "wide" => p.wide = x[0], "flow" => p.flow = x[0],
+            "flow_f" => p.flow_f = x[0], "hand" => p.hand = x[0], "flow_max" => p.flow_max = x[0], "top_hz" => p.top_hz = x[0], "g_max" => p.g_max = x[0], "gain" => p.gain = x[0], "apart" => p.hands_apart = x[0],
+            _ => panic!("{k}?"),
+        }
+    }
+    ev.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let sr = 48000.0; let mut c = Cymbal::with(size, sr, p); let n = (secs * sr) as usize;
+    let b = custom.unwrap_or(Kind::SuspCymbal.beaters()[beater]);
+    let (mut i, mut o) = (0, Vec::with_capacity(n)); let t0 = std::time::Instant::now();
+    for s in 0..n {
+        while i < ev.len() && ev[i].0 * sr <= s as f64 {
+            if ev[i].1 < 0.0 { c.damp(); } else { c.strike(Stroke { art, vel: ev[i].1, in_roll: ev[i].2 > 0.0, roll_interval: ev[i].2, position: pos, beater: b, muffle: false, hand: false }); }
+            i += 1;
+        }
+        o.push(c.tick() as f32);
+    }
+    let el = t0.elapsed().as_secs_f64();
+    println!("load {:.2} % of one core, peak {:.4}", 100.0 * el / secs, o.iter().fold(0f32, |m, x| m.max(x.abs())));
+    let mut w = vec![]; let len = (o.len() * 4) as u32;
+    w.extend(b"RIFF"); w.extend((36 + len).to_le_bytes()); w.extend(b"WAVEfmt "); w.extend(16u32.to_le_bytes()); w.extend(3u16.to_le_bytes()); w.extend(1u16.to_le_bytes());
+    w.extend(48000u32.to_le_bytes()); w.extend(192000u32.to_le_bytes()); w.extend(4u16.to_le_bytes()); w.extend(32u16.to_le_bytes()); w.extend(b"data"); w.extend(len.to_le_bytes());
+    for x in o { w.extend(x.to_le_bytes()); }
+    std::fs::write(&a[0], w).unwrap();
+}

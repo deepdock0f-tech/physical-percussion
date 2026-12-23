@@ -170,7 +170,8 @@ impl Kind {
             Kind::Snare => &[b!("Stick", 0.9, 50.0, 5.0), Beater::RESERVED],
             Kind::Tomtom => &[b!("Stick", 0.9, 50.0, 5.0), b!("Soft mallet", 0.3, 60.0, 15.0), b!("Brush", 0.4, 40.0, 30.0)],
             Kind::Triangle => &[b!("Beater", 0.95, 25.0, 2.0), b!("Thin beater", 0.95, 10.0, 1.5), b!("Thick beater", 0.95, 50.0, 3.0)],
-            Kind::SuspCymbal => &[b!("Yarn mallet", 0.3, 50.0, 15.0), b!("Stick", 0.9, 50.0, 5.0), b!("Brush", 0.4, 40.0, 30.0), b!("Triangle beater", 0.95, 25.0, 2.0)],
+            // the mass that takes part in the stroke; stick and timpani mallet fitted (docs/SUSP_CYMBAL.md §6)
+            Kind::SuspCymbal => &[b!("Yarn mallet", 0.38, 35.0, 16.0), b!("Stick", 0.98, 38.0, 4.0), b!("Brush", 0.4, 40.0, 30.0), b!("Triangle beater", 1.0, 25.0, 2.0), b!("Timpani mallet", 0.34, 26.0, 20.0)],
             Kind::Piatti => &[b!("Plates", 0.8, 1500.0, 40.0)],
             Kind::Tamtam => &[b!("Soft beater", 0.2, 600.0, 40.0), b!("Hard beater", 0.5, 400.0, 30.0), b!("Stick", 0.9, 50.0, 5.0)],
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
