@@ -99,6 +99,8 @@ pub struct Module {
     roll: Option<Roll>,
     /// a held sound (`Kind::extra_held`): its key, articulation, the note's velocity, the strength last told to the model
     held: Option<(u8, u8, f64, f64)>,
+    /// the key of a stroke still being drawn (`Kind::extra_drawn`)
+    drawn: Option<u8>,
     to_next: f64,
     rng: u64,
     /// current strike position (from the parameter or the channel's position CC, whichever moved last)
@@ -120,7 +122,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
-        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: None, drawn: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -164,7 +166,10 @@ impl Module {
         match keymap::key_action(offset) {
             // a white key whose articulation is a roll only (tambourine thumb roll) is silent
             KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
-            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, 0.0, ss),
+            KeyAction::Play { art, roll: false } => {
+                if matches!(art, Art::Extra(i) if self.kind.extra_drawn(i)) { self.drawn = Some(key); }
+                self.stroke(art, vel, false, 0.0, ss)
+            }
             // a black key with a sound of its own that lasts while it is held
             KeyAction::Play { art: Art::Extra(i), roll: true } if self.kind.extra_held(i).is_some() => {
                 self.held = Some((key, i, vel, vel));
@@ -187,6 +192,7 @@ impl Module {
     pub fn note_off(&mut self, key: u8) {
         if self.roll.map_or(false, |r| r.key == key) { self.roll = None; }
         if self.held.map_or(false, |h| h.0 == key) { self.held = None; self.model.hold(None); }
+        if self.drawn == Some(key) { self.drawn = None; self.model.lift(); }
     }
 
     /// The mute parameter or the channel's CC64 arrived (0..127). A hand coming to lie on the instrument (63 or below)
@@ -230,7 +236,7 @@ impl Module {
     /// The channel's position CC arrived (0..1).
     pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
 
-    pub fn reset(&mut self) { self.roll = None; self.held = None; self.model.silence(); }
+    pub fn reset(&mut self) { self.roll = None; self.held = None; self.drawn = None; self.model.silence(); }
 
     /// Nothing sounds and no roll is running: `tick` would return 0 and change nothing.
     pub fn is_silent(&self) -> bool { self.roll.is_none() && self.held.is_none() && self.model.is_silent() }

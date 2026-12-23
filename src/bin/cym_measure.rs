@@ -13,6 +13,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (mut p, mut size, mut beater, mut secs, mut pos, mut art) = (Params::default(), 1u8, 0usize, 6.0, 0.5, Art::Hit);
     let mut sr = 48000.0;
+    let mut up = f64::MAX; // the key of the scratch is released
     let mut custom: Option<Beater> = None;
     let mut rubs: Vec<(f64, Option<Hold>)> = vec![]; // in the order of time
     let mut ev: Vec<(f64, f64, f64)> = vec![]; // time, velocity (< 0: damp), roll interval
@@ -31,6 +32,7 @@ fn main() {
             }
             "stick_gain" => p.stick_gain = x[0], "stick_eta" => p.stick_eta = x[0], "stick_at" => p.stick_at = x[0], "edge_h" => p.edge_h = x[0], "edge_speed" => p.edge_speed = x[0], "scrape_v" => p.scrape_v = x[0], "scrape_imp" => p.scrape_imp = x[0], "scrape_rough" => p.scrape_rough = x[0], "scrape_t" => p.scrape_t = x[0], "bow_heard" => p.bow_heard = x[0], "finger" => p.finger = x[0], "bow_hz" => p.bow_hz = x[0], "loss" => p.loss = x[0], "loss_exp" => p.loss_exp = x[0], "split" => p.split = x[0], "mix" => p.mix = x[0], "wide" => p.wide = x[0], "flow" => p.flow = x[0],
             "flow_f" => p.flow_f = x[0], "hand" => p.hand = x[0], "hand_f" => p.hand_f = x[0], "cup_g" => p.cup_g = x[0], "cup_p" => p.cup_p = x[0], "cup_split" => p.cup_split = x[0], "cup_r" => p.cup_r = x[0], "hand_w" => p.hand_w = x[0], "hand_mix" => p.hand_mix = x[0], "edge_tilt" => p.edge_tilt = x[0], "edge_half" => p.edge_half = x[0], "grip" => p.grip = x[0], "grip_at" => p.grip_at = x[0], "scrape_step" => p.scrape_step = x[0], "flow_max" => p.flow_max = x[0], "top_hz" => p.top_hz = x[0], "g_max" => p.g_max = x[0], "gain" => p.gain = x[0], "apart" => p.hands_apart = x[0],
+            "lift" => up = x[0],
             _ => panic!("{k}?"),
         }
     }
@@ -45,6 +47,7 @@ fn main() {
             i += 1;
         }
         while ri < rubs.len() && rubs[ri].0 * sr <= s as f64 { c.hold(rubs[ri].1); ri += 1; }
+        if s as f64 >= up * sr { c.lift(); up = f64::MAX; }
         o.push(c.tick() as f32);
     }
     let el = t0.elapsed().as_secs_f64();

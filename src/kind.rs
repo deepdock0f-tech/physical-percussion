@@ -105,6 +105,10 @@ impl Kind {
         }
     }
 
+    /// A white key whose one stroke is drawn over the instrument and takes its time: it ends at the end of the way,
+    /// or earlier when the key is released (owner 2026-12-23: a scratch cannot go on like a roll).
+    pub fn extra_drawn(self, i: u8) -> bool { self == Kind::SuspCymbal && i == 1 }
+
     /// One line on what the plain stroke (C) is, and its roll (C#), for the plugin's Keys tab.
     pub fn hit_about(self) -> (&'static str, &'static str) {
         match self {

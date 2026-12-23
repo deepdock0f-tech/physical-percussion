@@ -374,6 +374,21 @@ mod tests {
         }
     }
 
+    /// The scratch (G) sounds for as long as its key is held, up to the end of its way.
+    #[test]
+    fn scratch_ends_with_its_key() {
+        let level = |held: usize, vel: f32| {
+            let (mut rack, rs, ss) = setup();
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOn { key: 31, vel } });
+            run(&mut rack, &rs, &ss, held);
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOff { key: 31 } });
+            run(&mut rack, &rs, &ss, 48000 - held);
+            run(&mut rack, &rs, &ss, 9600)
+        };
+        // released after 0.2 s it is weaker a second later than one drawn to the edge
+        assert!(level(9600, 0.2) < 0.7 * level(47000, 0.2));
+    }
+
     /// The output of `n` samples (left) of the default instrument on channel `ch` after `f` has set the rack up.
     fn take(ch: u8, n: usize, f: &dyn Fn(&mut Rack, &mut [SlotSettings; MAX_SLOTS])) -> Vec<f32> {
         let mut cfg = [None; MAX_SLOTS]; cfg[ch as usize] = default_config()[ch as usize];

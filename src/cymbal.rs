@@ -76,7 +76,7 @@ pub struct Params {
     pub edge_tilt: f64, pub edge_half: f64,
     /// C/D: where the hand holds the stick (share of its length from the butt) and its loss there (kg/s)
     pub grip_at: f64, pub grip: f64,
-    /// the scratch (G): speed of the tip at a middling stroke (m/s), push of one groove at 1 m/s (N s, level only), unevenness of the grooves
+    /// the scratch (G): speed of the tip at the softest stroke (m/s; the strongest is four times as fast), push of one groove at 1 m/s (N s, level only), unevenness of the grooves
     pub scrape_v: f64, pub scrape_imp: f64, pub scrape_rough: f64,
     /// C: distance of the bumps (m)
     pub scrape_step: f64,
@@ -113,7 +113,7 @@ pub struct Friction {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.13, stick_eta: 0.013, stick_at: 0.15, edge_speed: 1.0, edge_h: 0.89, edge_tilt: 0.0, edge_half: 0.35e-3, grip_at: 0.35, grip: 6.0, scrape_v: 0.27, scrape_step: 0.12e-3, scrape_imp: 0.24e-3, scrape_rough: 3.0, scrape_t: 1.0e-4, finger: 12.5, bow_hz: 840.0, bow_heard: 0.38,
+        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.13, stick_eta: 0.013, stick_at: 0.15, edge_speed: 1.0, edge_h: 0.89, edge_tilt: 0.0, edge_half: 0.35e-3, grip_at: 0.35, grip: 6.0, scrape_v: 0.09, scrape_step: 0.12e-3, scrape_imp: 0.36e-3, scrape_rough: 3.0, scrape_t: 1.0e-4, finger: 12.5, bow_hz: 840.0, bow_heard: 0.38,
             bow: Friction { high: 1.18, low: 0.29, fall: 3.0, lag: 1.5e-5, rough: 0.12, press: 3.6, speed: 1.1, rc: 2.9, r: 1.0, travel: 0.0, lean: 1.0, m: 0.01, k: 1.0e5, d: 20.0, rest: 0.0, rise: 0.7, wander: 0.6, skip: 0.0, duty: 1.0, steady: 0.0, loud: 5.0 },
             ball: Friction { high: 2.2, low: 0.59, fall: 23.7, lag: 4.2e-4, rough: 0.0, press: 7.1, speed: 0.27, rc: 21.0, r: 0.85, travel: 0.25, lean: 0.7, m: 0.024, k: 5.7e3, d: 3.0, rest: 4.4, rise: 0.06, wander: 0.2, skip: 7.0, duty: 0.75, steady: 0.2, loud: 15.0 } }
     }
@@ -134,8 +134,9 @@ struct Triad { i: u8, j: u8, k: u8, a: f64, b: f64, w: f64, fi: f64, fj: f64, fs
 struct Hand { on: bool, phi: Vec<f32>, x: f64, v: f64, k: f64, alpha: f64, m: f64, c: f64, d_prev: f64, f: f64, age: u32, off: u32 }
 
 /// A metal tip drawn across the grooves (articulation G): a push and a pull per groove, while it moves outward.
+/// `t`: time since the start, `up`: the key was released, `lift`: 1 on the metal .. 0 off it.
 #[derive(Clone, Copy, Default)]
-struct Scrape { left: u32, all: u32, next: f64, every: f64, r: f64, dr: f64, imp: f64, push: f32 }
+struct Scrape { left: u32, all: u32, next: f64, every: f64, r: f64, dr: f64, imp: f64, push: f32, t: f64, up: bool, lift: f64 }
 
 /// The stick's own bending vibration in the stroke on the edge: a hickory rod free at both ends (as in the Snare Drum and the
 /// Tomtom), which touches the cymbal with its shoulder. Heard as a short click.
@@ -490,10 +491,11 @@ impl Model for Cymbal {
                 // The tip is drawn outward over the bow. It rides on the fine unevenness of the turned surface and is thrown up and down
                 // by one bump after another: the sound lasts as long as the way takes at the hand's speed.
                 self.wake();
-                let v = self.p.scrape_v * (0.6 + 0.12 * speed); let (r0, r1) = (0.35, 0.95);
+                // a soft one is slow and long, a strong one quick and short
+                let v = self.p.scrape_v * 4f64.powf(s.vel); let (r0, r1) = (0.30, 0.95);
                 let every = self.p.scrape_step / v * self.sr;
                 let steps = ((r1 - r0) * self.a / self.p.scrape_step) as u32;
-                self.scrape = Scrape { left: steps, all: steps, next: 0.0, every, r: r0, dr: (r1 - r0) / steps as f64, imp: self.p.scrape_imp * speed, push: 0.0 };
+                self.scrape = Scrape { left: steps, all: steps, next: 0.0, every, r: r0, dr: (r1 - r0) / steps as f64, imp: self.p.scrape_imp * speed, push: 0.0, t: 0.0, up: false, lift: 1.0 };
                 self.knock(); self.turns();
             }
             Art::Extra(4) => {
@@ -541,6 +543,7 @@ impl Model for Cymbal {
         self.rub.ang = 0.5 * rnd(&mut self.rng);
         self.place_rub(); self.turns();
     }
+    fn lift(&mut self) { self.scrape.up = true; }
     fn is_silent(&self) -> bool { self.silent }
     fn tick(&mut self) -> f64 {
         if self.silent { return 0.0; }
@@ -568,15 +571,18 @@ impl Model for Cymbal {
         self.tick = (self.tick + 1) % STEP;
         let mut sum: f64 = acc.iter().map(|&x| x as f64).sum();
         if self.scrape.left > 0 {
-            self.scrape.next -= 1.0;
+            self.scrape.next -= 1.0; self.scrape.t += self.dt;
+            // the key was released: the tip leaves the metal within 30 ms, but no hand scratches for less than a tenth of a second
+            if self.scrape.up && self.scrape.t > 0.1 { self.scrape.lift -= self.dt / 0.03; if self.scrape.lift <= 0.0 { self.scrape.left = 1; self.scrape.lift = 0.0; } }
             if self.scrape.next <= 0.0 {
                 self.scrape.next += self.scrape.every * -(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln();
                 self.scrape.left -= 1; self.scrape.r += self.scrape.dr;
                 if self.scrape.left % 64 == 0 { self.knock(); }
-                // the pressure swells and leaves smoothly
-                let x = (self.scrape.left as f64 + 0.5) / self.scrape.all as f64;
+                // the pressure comes within 0.1 s, swells a little on the way and leaves smoothly
+                let x = 1.0 - (self.scrape.left as f64 + 0.5) / self.scrape.all as f64;
+                let press = (self.scrape.t / 0.1).min(1.0) * ((1.0 - x) / 0.15).min(1.0) * (0.7 + 0.3 * (std::f64::consts::PI * x).sin()) * self.scrape.lift;
                 let side = if self.scrape.left & 1 == 0 { 1.0 } else { -1.0 };
-                let imp = (side * self.scrape.imp * (std::f64::consts::PI * x).sin() * (1.0 + self.p.scrape_rough * rnd(&mut self.rng))) as f32;
+                let imp = (side * self.scrape.imp * press * (1.0 + self.p.scrape_rough * rnd(&mut self.rng))) as f32;
                 self.scrape.push += imp;
             }
             // one push lasts as long as the metal tip needs to give and spring back
@@ -739,10 +745,22 @@ mod tests {
                 assert!(e(0.0, 0.02) > 10.0 * e(0.3, 1.0), "{size} {level}");
             } else {
                 // the scratch: no blow at the start (the owner heard one), a rubbing that lasts, then the ring
-                let top = e(0.25, 0.4);
-                assert!(e(0.0, 0.03) < 0.02 * top && e(0.12, 0.2) > 0.05 * top && e(0.4, 0.5) > 0.2 * top, "{size} {level}: {} {} {top}", e(0.0, 0.03), e(0.12, 0.2));
+                let top = e(0.2, 0.3);
+                assert!(e(0.0, 0.02) < 0.05 * top && e(0.1, 0.2) > 0.1 * top && e(0.3, 0.4) > 0.3 * top, "{size} {level}: {} {} {top}", e(0.0, 0.02), e(0.1, 0.2));
             }
         } } }
+    }
+    #[test]
+    fn the_scratch_ends_with_its_way_or_its_key() {
+        // time until the tip has left the metal; `off`: when the key is released (s)
+        let len = |size: u8, sr: f64, vel: f64, off: f64| { let mut c = Cymbal::new(size, sr); c.strike(st(Art::Extra(1), vel, 0, 0.0)); let mut n = 0;
+            while c.scrape.left > 0 && n < (5.0 * sr) as usize { if n == (off * sr) as usize { c.lift(); } c.tick(); n += 1; } n as f64 / sr };
+        for size in 0..3 { for sr in [44100.0, 48000.0, 96000.0] {
+            let (soft, mid, loud) = (len(size, sr, 0.1, 9.0), len(size, sr, 0.6, 9.0), len(size, sr, 1.0, 9.0));
+            assert!(soft > 1.4 * mid && mid > 1.4 * loud && loud > 0.3 && soft < 2.0, "{size} {sr}: {soft} {mid} {loud}");
+            let early = len(size, sr, 0.1, 0.3); assert!((early - 0.33).abs() < 0.01, "{early}");
+            let tap = len(size, sr, 0.6, 0.01); assert!((tap - 0.13).abs() < 0.01, "{tap}");
+        } }
     }
     #[test]
     fn rings_out_to_silence() {
