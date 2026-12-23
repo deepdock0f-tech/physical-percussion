@@ -87,6 +87,8 @@ pub struct Params {
     /// D: speed of the stroke on the edge against a plain stroke: a light one, with a short movement
     /// C: and hardness of its contact: the side of the shoulder gives more than the tip
     pub edge_speed: f64, pub edge_h: f64,
+    /// C: 1 = the edge stroke is heard with each mode's own computed radiation, 0 = with the averaged one of `mix`
+    pub edge_pure: f64,
     /// what the shoulder weighs there with the hand behind it (g), and the radius of the contact (mm)
     pub edge_m: f64, pub edge_rc: f64,
     /// C: how long the shaft leans on the rim after the blow (s), and its loss against the turning of the rim there (kg m2/s)
@@ -132,7 +134,7 @@ pub struct Friction {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.216, stick_eta: 0.0094, stick_at: 0.75, edge_speed: 1.04, edge_h: 0.915, edge_m: 46.0, edge_rc: 23.3, edge_stay: 0.06, edge_rub: 2.5e-4, edge_tilt: 0.0, edge_half: 1.2e-3, grip_at: 0.39, grip: 19.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
+        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
             finger: 30.0, bow_off: 1.5, bow_hz: 760.0, bow_heard: 0.0069, tilt_m: 0.33, tilt_hz: 4.0, tilt_d: 0.3,
             bow: Friction { high: 1.18, low: 0.29, fall: 3.0, lag: 1.5e-5, rough: 0.12, press: 3.6, speed: 0.8, rc: 8.0, r: 1.0, travel: 0.0, lean: 1.0, m: 0.01, k: 1.0e5, d: 20.0, rest: 0.0, rise: 0.7, wander: 0.6, steady: 0.0, loud: 2.5 },
             ball: Friction { high: 0.0, low: 0.0, fall: 0.0, lag: 1.0, rough: 0.0, press: 1.0, speed: 1.0, rc: 12.0, r: 0.69, travel: 0.18, lean: 1.0, m: 1.0, k: 0.0, d: 0.0, rest: 2.45, rise: 0.12, wander: 0.08, steady: 0.05, loud: 1.0 } }
@@ -204,6 +206,7 @@ pub struct Cymbal {
     own: Vec<f32>, // 1: takes part in the flow, 0: a mode of the cup (stiff and strongly curved: it hardly meets the plate's waves)
     steadied: bool, // the free hand on the rim beside the ball: until the next stroke
     sung: Vec<(usize, f32)>, // the modes the bow makes sing, and how loud they are heard otherwise
+    pure: Vec<f32>, // each mode's computed sound / the averaged one in `out`
     leans: u32, bent: Vec<f32>, // samples for which the stick still leans on the edge, and the squared slope of each mode there
     bowed: bool, // the bow has left the edge and the hand has closed on it: until the next stroke
     fingers: bool, // the fingers on the edge for the bow: until the next stroke
@@ -250,7 +253,7 @@ impl Cymbal {
         let z = || vec![0f32; n];
         let mut q = Cymbal {
             p, sr, dt, a, n, md, src: vec![u32::MAX; n], y: z(), v: z(), c: vec![1.0; n], s: z(), rate: vec![0.7; n], cd: z(), sd: z(), out: z(), iw: z(),
-            nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, edge3: z(), own: vec![1.0; n], fingers: false, leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
+            nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, edge3: z(), own: vec![1.0; n], fingers: false, pure: z(), leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
             per: [0.0; NB], triads: vec![], dy: vec![], dv: vec![], soft: 0, hann: std::array::from_fn(|i| 1.0 - (tau * (i as f64 + 0.5) / STEP as f64).cos() as f32), loud: vec![], rho: vec![0.0; n / CH], top: 0, tick: 0,
             hands: std::array::from_fn(|_| Hand { on: false, phi: z(), x: 0.0, v: 0.0, k: 0.0, alpha: 1.5, m: 0.05, c: 0.0, d_prev: 0.0, f: 0.0, age: 0, off: 0 }),
             turn: 0, scrape: Scrape::default(), scr: z(),
@@ -267,7 +270,7 @@ impl Cymbal {
             let o = ((1.0 - p.mix) * rad(e).1 + p.mix * p2[i]).sqrt() * if m.p < 0.0 { -1.0 } else { 1.0 };
             let (g, o) = if in_cup(e) { (p.cup_g * m.g as f64 + p.loss * (f / 1000.0).powf(p.loss_exp), p.cup_p * m.p as f64) } else { (g, o) };
             if in_cup(e) { q.own[k] = 0.0; }
-            q.src[k] = e; q.set(k, tau * f, g, o, m.n, c0, s0);
+            q.src[k] = e; q.set(k, tau * f, g, o, m.n, c0, s0); q.pure[k] = (rad(e).1.sqrt() / o.abs().max(1e-12)) as f32;
             let here = 1.0 + { let x = m.n as f64 * p.hand_w; if m.n == 0 { 0.0 } else { x.sin() / x } } * { let x = c0.atan2(s0); (2.0 * x).cos() };
             q.fing[k] = ((0.9 * edge(e) + 0.1 * w2[i]) * here) as f32; // finger tips: small, on the very rim
             let here = here.max(0.5); // the soft hand has no sharp border
@@ -575,6 +578,7 @@ impl Model for Cymbal {
                     let (t, l) = (self.p.edge_tilt as f32, (self.p.edge_half / (dr * self.a)) as f32); let hd = &mut self.hands[h];
                     let turn = (1.0 / (dr * self.a)) as f32;
                     for ((x, i), b) in hd.phi.iter_mut().zip(&inner).zip(&mut self.bent) { let d = *x - i; *b = (d * turn) * (d * turn); *x = t * *x + l * d; }
+                    let e = self.p.edge_pure as f32; for (x, q) in hd.phi.iter_mut().zip(&self.pure) { *x *= 1.0 + e * (q - 1.0); }
                     self.leans = (self.p.edge_stay * self.sr) as u32;
                     self.tmp = inner;
                     self.settle(h);
