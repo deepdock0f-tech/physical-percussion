@@ -152,7 +152,7 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | Snare Drum | 14"×5"、**14"×6.5"** |
 | Tomtom | 6"、8"、10"、**12"**、14"、16"（両面のタム。2026-12-20 持ち主決定: 偶数の大きさだけ、片面のコンサートトムではなく両面） |
 | Triangle | 6"、**8"**、10" |
-| Suspended Cymbal | 16" thin、**18" medium**、20" medium |
+| Suspended Cymbal | 14" thin、16" thin、**18" medium**、20" medium |
 | Piatti | **18" medium**、20" heavy |
 | Tamtam | 28"、**32"**、38" |
 | Slapstick | （1種類） |

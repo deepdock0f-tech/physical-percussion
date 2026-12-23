@@ -11,7 +11,7 @@
 //!
 //! `new` allocates; everything else does not.
 
-use crate::cymbal_table::{Mode, M16, M18, M20, RADII};
+use crate::cymbal_table::{Mode, M14, M16, M18, M20, RADII};
 use crate::gran_cassa::{hertz_filter, vel_to_speed};
 use crate::keymap::Art;
 use crate::kind::Beater;
@@ -212,7 +212,7 @@ fn rnd(r: &mut u64) -> f64 { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; (*r 
 impl Cymbal {
     pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, Params::default()) }
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
-        let (mass, a, md) = match size { 0 => M16, 1 => M18, _ => M20 };
+        let (mass, a, md) = match size { 0 => M16, 1 => M18, 2 => M20, _ => M14 };
         let (mass, a, dt) = (mass as f64, a as f64, 1.0 / sr);
         let mut rng = 0x9E37_79B9_7F4A_7C15u64 ^ ((size as u64 + 1) << 32);
         // (table entry, f, cos n phi0, sin n phi0)
@@ -269,11 +269,13 @@ impl Cymbal {
             q.edge3[k] = (((1.0 - p.hand_mix) * edge(e) + p.hand_mix * w2[i]) * here) as f32 * (f / 1000.0).max(0.2).powf(p.mute_f) as f32;
             q.edge2[k] = (((1.0 - p.hand_mix) * edge(e) + p.hand_mix * w2[i]) * here) as f32 * (f / 1000.0).max(0.2).powf(p.hand_f) as f32;
         }
+        // on the 14" the figure near 760 Hz sounds mostly at its third partial (2.3 kHz): the fingers are set for the next one
+        let bow_hz = if size == 3 { 1.25 * p.bow_hz } else { p.bow_hz };
         // Fingers at two places of the edge where the wanted figure has a node stop the others (as when a plate is bowed)
-        let rim = l.iter().filter(|m| md[m.0 as usize].n > 0).map(|m| (edge(m.0), (m.1 / p.bow_hz).ln().abs(), md[m.0 as usize].n)).filter(|m| m.1 < 0.12);
+        let rim = l.iter().filter(|m| md[m.0 as usize].n > 0).map(|m| (edge(m.0), (m.1 / bow_hz).ln().abs(), md[m.0 as usize].n)).filter(|m| m.1 < 0.12);
         let nb = rim.fold((0.0, 1), |b, m| { let v = m.0 * (1.0 - m.1 * 4.0); if v > b.0 { (v, m.2) } else { b } }).1 as f64;
         for k in CH..n { if q.src[k] == u32::MAX { continue; } let x = q.nd[k] as f64 * std::f64::consts::PI / nb; q.fing[k] *= ((5.5 * x).cos().powi(2) + (3.5 * x).cos().powi(2) + 0.002) as f32; // + a little: a finger is no point
-            if q.nd[k] as f64 == nb && (q.w[k] / tau / p.bow_hz).ln().abs() < 0.12 && edge(q.src[k]) > 0.8 * l.iter().filter(|m| md[m.0 as usize].n as f64 == nb).map(|m| edge(m.0)).fold(0.0, f64::max) { q.sung.push((k, q.out[k])); }
+            if q.nd[k] as f64 == nb && (q.w[k] / tau / bow_hz).ln().abs() < 0.12 && edge(q.src[k]) > 0.8 * l.iter().filter(|m| md[m.0 as usize].n as f64 == nb).map(|m| edge(m.0)).fold(0.0, f64::max) { q.sung.push((k, q.out[k])); }
         }
         // bands: about a tenth of an octave wide, whole chunks
         let nc = n / CH; let f_of = |c: usize| q.w[(c * CH).min(n - 1)].max(tau * 20.0) / tau;

@@ -209,7 +209,7 @@ impl Kind {
             // even sizes 6–16" (owner 2026-12-20); the shells' depths are in analysis/tom_modes.py
             Kind::Tomtom => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0), s!("12\"", 30.5, 1.0), s!("14\"", 35.6, 1.0), s!("16\"", 40.6, 1.0)],
             Kind::Triangle => &[s!("6\"", 15.2, 1.0), s!("8\"", 20.3, 1.0), s!("10\"", 25.4, 1.0)],
-            Kind::SuspCymbal => &[s!("16\" thin", 40.6, 0.8), s!("18\" medium", 45.7, 1.0), s!("20\" medium", 50.8, 1.0)],
+            Kind::SuspCymbal => &[s!("16\" thin", 40.6, 0.8), s!("18\" medium", 45.7, 1.0), s!("20\" medium", 50.8, 1.0), s!("14\" thin", 35.6, 0.8)],
             Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
             Kind::Tamtam => &[s!("28\"", 71.0, 1.0), s!("32\"", 81.0, 1.0), s!("38\"", 96.5, 1.0)],
             Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
@@ -247,6 +247,12 @@ impl Kind {
 
     pub fn default_size(self) -> u8 {
         match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
+    }
+    /// The indices of the sizes from small to large, as a list shows them. (A size added later stands at the end of
+    /// `sizes`, so that the index a project has saved keeps its meaning.)
+    pub fn sizes_in_order(self) -> Vec<u8> {
+        let l = self.sizes(); let mut o: Vec<u8> = (0..l.len() as u8).collect();
+        o.sort_by(|&a, &b| l[a as usize].diameter_cm.total_cmp(&l[b as usize].diameter_cm)); o
     }
     /// The size at `index` (an index past the list = the last size).
     pub fn size(self, index: u8) -> Size { let l = self.sizes(); l[(index as usize).min(l.len() - 1)] }

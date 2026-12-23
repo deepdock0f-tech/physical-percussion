@@ -420,8 +420,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         });
                     });
                     col(ui, "Size", &mut |ui| {
-                        let n = kind.sizes().len() as i32;
-                        if n > 1 { int_combo(ui, ("size", sel), &sl.size, setter, cw - 8.0, 0..n, &|v| kind.size(v.max(0) as u8).name.to_string()); }
+                        if kind.sizes().len() > 1 { int_combo(ui, ("size", sel), &sl.size, setter, cw - 8.0, kind.sizes_in_order().into_iter().map(i32::from), &|v| kind.size(v.max(0) as u8).name.to_string()); }
                         else { ui.add_space(3.0); ui.label(kind.size(0).name); }
                     });
                     col(ui, "MIDI channel", &mut |ui| { int_combo(ui, ("ch", sel), &sl.channel, setter, cw - 8.0, 1..=16, &|v| v.to_string()); });
