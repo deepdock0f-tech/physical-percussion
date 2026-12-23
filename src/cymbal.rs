@@ -562,6 +562,11 @@ impl Cymbal {
             self.rate[m] += (0.5 * loss * w * w * if md.n == 0 { 1.0 } else { 0.5 } * self.dt) as f32; }
         self.turns();
     }
+    /// more loss for the slow modes: `loss` (1/s) at 250 Hz, falling with the fourth power of the frequency
+    pub(crate) fn slow_loss(&mut self, loss: f64) {
+        for m in CH..self.n { if self.src[m] == u32::MAX { continue; } let f = self.w[m] / std::f64::consts::TAU; self.rate[m] += (loss * (250.0 / f.max(200.0)).powi(4) * self.dt) as f32; }
+        self.turns();
+    }
     /// how far a push of 1 N during one sample moves the metal there (m)
     pub(crate) fn give(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.s).zip(&self.iw).map(|((p, s), w)| (p * p * s * w) as f64).sum::<f64>() * self.dt }
     /// where the metal is (m)
