@@ -11,7 +11,7 @@
 //! `new` allocates; everything else does not.
 
 use crate::cymbal::{Cymbal, Params as Plate};
-use crate::modal::contact_force;
+use crate::modal::{contact_force, dot32};
 use crate::piatti_table::{P18, P20};
 
 /// places watched around each rim (about half of them lie over the other plate)
@@ -80,6 +80,10 @@ struct Whole { x: [f64; 3], v: [f64; 3], m: [f64; 3] }
 pub struct Piatti {
     p: Params, dt: f64, a: f64,
     plates: [Cymbal; 2], whole: [Whole; 2], places: Vec<Place>,
+    /// how far a push of 1 N during one sample at place `i` closes or opens the gap at place `j` by bending the plates (m): `[i * places + j]`
+    cross: Vec<f64>,
+    /// scratch: the modes' displacements and pushes of this sample
+    moved: [Vec<f32>; 2], push: [Vec<f32>; 2],
     /// the hands: time since the start (s; < 0: at rest), first touch, closing speed, goal of each plate, sliding speed
     t: f64, touch: f64, speed: f64, kiss: f64, dwell: f64, goal: f64, slide: f64, grooves: Vec<f32>,
     damp_at: f64, near: bool, clock: u32, fast: f64,
@@ -116,13 +120,15 @@ impl Piatti {
                 places.push(Place { wait: 0, heard, phi, pos, rest: p.bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
             }
         }
+        let cross = places.iter().flat_map(|a| places.iter().map(|b| (0..2).map(|i| plates[i].across(&a.phi[i], &b.phi[i])).sum::<f64>()).collect::<Vec<_>>()).collect();
+        let z = vec![0f32; places[0].phi[0].len()]; let (moved, push) = ([z.clone(), z.clone()], [z.clone(), z]);
         // unevenness of the grooves: numbers of standard deviation 1, read with straight lines between them
         let mut x = 0x2545_F491_4F6C_DD1Du64; let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0 };
         let grooves = (0..4096).map(|_| ((rnd() + rnd() + rnd()) * 1.0) as f32).collect();
         for (i, q) in places.iter_mut().enumerate() { q.s = i as f64 * 0.0137; }
         let i = 0.25 * mass * a * a; // a disc about its diameter
         let whole = [Whole { m: [mass, i, i], ..Default::default() }; 2];
-        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
+        Piatti { p, dt, a, plates, whole, places, cross, moved, push, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
     }
 
     /// vel 0..1; `secco`: the plates go to the chest this long after the first touch (s)
@@ -245,29 +251,39 @@ impl Piatti {
         }
         self.clock -= 1;
         let moving: f64 = self.whole.iter().map(|w| w.v[0].abs() + (w.v[1].abs() + w.v[2].abs()) * self.a).sum();
-        let mut now = 0; let ds = self.slide * dt;
-        for q in &mut self.places {
+        let mut now = 0; let ds = self.slide * dt; let count = self.places.len(); let mut ready = false;
+        // the places that push in this sample, and with what (N): a push also moves the places looked at after it
+        let mut pushed = [(0usize, 0f64); 2 * POINTS];
+        for (at, q) in self.places.iter_mut().enumerate() {
             q.s += ds;
             if q.wait > 0 { q.wait -= 1; continue; }
             let open: f64 = q.rest + (0..2).map(|i| { let (w, r) = (&self.whole[i].x, q.pos[i]); w[0] + w[1] * r.0 + w[2] * r.1 }).sum::<f64>();
             if open > 0.012 { q.d_prev = -1e-3; q.f = 0.0; continue; } // out of reach of any vibration
+            if !ready { ready = true; for i in 0..2 { self.plates[i].moved(&mut self.moved[i]); } }
             let g = q.s / groove; let (i, f) = (g as usize, g.fract()); let (g0, g1) = (self.grooves[i & 4095] as f64, self.grooves[(i + 1) & 4095] as f64);
             let bump = rough * (g0 + (g1 - g0) * f);
-            let free = bump - open - self.plates[0].at(&q.phi[0]) - self.plates[1].at(&q.phi[1]);
+            let bent = dot32(&q.phi[0], &self.moved[0]) + dot32(&q.phi[1], &self.moved[1]) + pushed[..now].iter().map(|&(j, f)| f * self.cross[j * count + at]).sum::<f64>();
+            let free = bump - open - bent;
             let f = contact_force(free, q.c, p.k, 1.5, p.lambda, q.d_prev, dt, q.f);
             q.d_prev = free - q.c * f;
             if free < 0.0 { q.wait = ((-free / ((self.fast + moving) * dt)) as u32).saturating_sub(1).min(64); }
             if f > 0.0 {
-                now += 1; if q.f == 0.0 { self.stat.touches += 1; }
+                if q.f == 0.0 { self.stat.touches += 1; }
                 self.stat.force = self.stat.force.max(f); self.stat.impulse += f * dt;
+                let j = (f * dt) as f32;
                 for i in 0..2 {
-                    self.plates[i].kick(&q.phi[i], f * dt); sum += q.heard[i] * f * dt;
+                    let to = self.push[i].iter_mut().zip(&q.phi[i]);
+                    if now == 0 { for (a, p) in to { *a = p * j; } } else { for (a, p) in to { *a += p * j; } }
+                    sum += q.heard[i] * f * dt;
                     let w = &mut self.whole[i]; let r = q.pos[i];
                     for (l, arm) in [1.0, r.0, r.1].into_iter().enumerate() { let dv = f * dt * arm / w.m[l]; w.v[l] += dv; w.x[l] += dv * dt; }
                 }
+                pushed[now] = (at, f); now += 1;
             }
             q.f = f;
         }
+        if now > 0 { for i in 0..2 { self.plates[i].kick(&self.push[i]); } }
+        let now = now as u32;
         if now > 0 { self.stat.samples += 1; self.stat.at_once = self.stat.at_once.max(now); if self.touch < 0.0 { self.touch = self.t; self.stat.first = self.t; } self.stat.last = self.t; }
         if rolling || brushing { return sum; }
         // parted for good

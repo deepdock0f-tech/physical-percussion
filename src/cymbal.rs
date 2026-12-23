@@ -569,23 +569,22 @@ impl Cymbal {
     }
     /// how far a push of 1 N during one sample moves the metal there (m)
     pub(crate) fn give(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.s).zip(&self.iw).map(|((p, s), w)| (p * p * s * w) as f64).sum::<f64>() * self.dt }
-    /// where the metal is (m)
+    /// each mode's displacement (m, unit modal mass) of this sample, for `modal::dot32` with the shapes of any number of places
     #[inline]
-    pub(crate) fn at(&self, phi: &[f32]) -> f64 {
-        let mut part = [0f32; CH];
-        for ((p, y), w) in phi.chunks_exact(CH).zip(self.y.chunks_exact(CH)).zip(self.iw.chunks_exact(CH)) { for l in 0..CH { part[l] += p[l] * y[l] * w[l]; } }
-        part.iter().map(|&x| x as f64).sum()
+    pub(crate) fn moved(&self, into: &mut [f32]) {
+        for ((q, y), w) in into.chunks_exact_mut(CH).zip(self.y.chunks_exact(CH)).zip(self.iw.chunks_exact(CH)) { for l in 0..CH { q[l] = y[l] * w[l]; } }
     }
+    /// how far a push of 1 N during one sample at `a` moves the metal at `b` (m)
+    pub(crate) fn across(&self, a: &[f32], b: &[f32]) -> f64 { a.iter().zip(b).zip(&self.s).zip(&self.iw).map(|(((a, b), s), w)| (a * b * s * w) as f64).sum::<f64>() * self.dt }
     /// what a push of 1 N s there adds to the sound of its sample
     pub(crate) fn heard(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.c).zip(&self.out).map(|((p, c), o)| (p * c * o) as f64).sum() }
-    /// a push (N s)
+    /// all pushes of one sample together: `q` = the sum of (shape x push in N s) over the places
     #[inline]
-    pub(crate) fn kick(&mut self, phi: &[f32], j: f64) {
-        let j = j as f32;
-        for ((((p, y), v), s), c) in phi.chunks_exact(CH).zip(self.y.chunks_exact_mut(CH)).zip(self.v.chunks_exact_mut(CH)).zip(self.s.chunks_exact(CH)).zip(self.c.chunks_exact(CH)) {
-            let (p, s, c): (&[f32; CH], &[f32; CH], &[f32; CH]) = (p.try_into().unwrap(), s.try_into().unwrap(), c.try_into().unwrap());
+    pub(crate) fn kick(&mut self, q: &[f32]) {
+        for ((((q, y), v), s), c) in q.chunks_exact(CH).zip(self.y.chunks_exact_mut(CH)).zip(self.v.chunks_exact_mut(CH)).zip(self.s.chunks_exact(CH)).zip(self.c.chunks_exact(CH)) {
+            let (q, s, c): (&[f32; CH], &[f32; CH], &[f32; CH]) = (q.try_into().unwrap(), s.try_into().unwrap(), c.try_into().unwrap());
             let (y, v): (&mut [f32; CH], &mut [f32; CH]) = (y.try_into().unwrap(), v.try_into().unwrap());
-            for l in 0..CH { let q = p[l] * j; y[l] += s[l] * q; v[l] += c[l] * q; }
+            for l in 0..CH { y[l] += s[l] * q[l]; v[l] += c[l] * q[l]; }
         }
     }
     /// the other plate comes near (true) or is gone
