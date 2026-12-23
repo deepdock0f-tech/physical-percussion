@@ -27,8 +27,21 @@ pub struct Stroke {
     pub hand: bool,
 }
 
+/// A sound that lasts as long as its black key is held (`Kind::extra_held`): the bow, the rubber ball.
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    /// the articulation's number (as in `Art::Extra`)
+    pub art: u8,
+    /// 0..1: how strongly it is drawn (velocity, then the channel's CC11)
+    pub level: f64,
+}
+
 pub trait Model: Send {
     fn strike(&mut self, s: Stroke);
+    /// starts a held sound or changes its strength; None: the key was released (the instrument rings on)
+    fn hold(&mut self, _h: Option<Hold>) {}
+    /// the key of a stroke that takes its time (`Kind::extra_drawn`: the scratch) was released: the tip leaves the metal
+    fn lift(&mut self) {}
     /// a hand or cloth stops the instrument (the channel's CC64)
     fn damp(&mut self);
     /// the snares (Snare Drum) are laid on (true, as built) or thrown off, at once, also while the drum sounds; no allocation

@@ -6,7 +6,9 @@
 //! |---|---|---|
 //! | 0 | C  | hit |
 //! | 1 | C# | roll |
-//! | 2, 3, 4 | D, D#, E | free (silent) |
+//! | 2 | D  | articulation 5 (only where an instrument names one: the Suspended Cymbal's edge) |
+//! | 3 | D# | articulation 5 roll |
+//! | 4 | E | free (silent) |
 //! | 5 | F  | articulation 1 |
 //! | 6 | F# | articulation 1 roll |
 //! | 7 | G  | articulation 2 |
@@ -14,13 +16,15 @@
 //! | 9 | A  | articulation 3 |
 //! | 10 | A# | articulation 3 roll |
 //! | 11 | B  | articulation 4, single strokes only (used only by instruments that name one) |
+//!
+//! A black key can also carry a sound of its own that lasts while it is held (`Kind::extra_held`).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
     Hit,
     /// the plain stroke with a hand on the instrument (the channel's CC64)
     Muted,
-    /// instrument-specific articulation 0..=3 (keys F, G, A, B)
+    /// instrument-specific articulation 0..=4 (keys F, G, A, B, D)
     Extra(u8),
 }
 
@@ -42,6 +46,8 @@ pub fn key_action(offset: u8) -> KeyAction {
     match offset {
         0 => KeyAction::Play { art: Art::Hit, roll: false },
         1 => KeyAction::Play { art: Art::Hit, roll: true },
+        2 => KeyAction::Play { art: Art::Extra(4), roll: false },
+        3 => KeyAction::Play { art: Art::Extra(4), roll: true },
         5 => KeyAction::Play { art: Art::Extra(0), roll: false },
         6 => KeyAction::Play { art: Art::Extra(0), roll: true },
         7 => KeyAction::Play { art: Art::Extra(1), roll: false },
@@ -79,7 +85,7 @@ mod tests {
             let black = matches!(off, 1 | 3 | 6 | 8 | 10);
             match key_action(off) {
                 KeyAction::Play { roll, .. } => assert_eq!(roll, black, "offset {off}"),
-                KeyAction::None => assert!((2..=4).contains(&off), "offset {off}"),
+                KeyAction::None => assert_eq!(off, 4),
             }
         }
     }

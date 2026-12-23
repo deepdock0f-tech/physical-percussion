@@ -4,7 +4,7 @@
 
 use crate::keymap::{self, Art, KeyAction};
 use crate::kind::{Beater, Kind, MAX_BEATERS};
-use crate::model::{self, Model, Stroke};
+use crate::model::{self, Hold, Model, Stroke};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RollSpeed {
@@ -97,6 +97,10 @@ pub struct Module {
     model: Box<dyn Model>,
     sr: f64,
     roll: Option<Roll>,
+    /// a held sound (`Kind::extra_held`): its key, articulation, the note's velocity, the strength last told to the model
+    held: Option<(u8, u8, f64, f64)>,
+    /// the key of a stroke still being drawn (`Kind::extra_drawn`)
+    drawn: Option<u8>,
     to_next: f64,
     rng: u64,
     /// current strike position (from the parameter or the channel's position CC, whichever moved last)
@@ -118,7 +122,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
-        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: None, drawn: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -141,7 +145,7 @@ impl Module {
 
     fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, roll_interval: f64, ss: &SlotSettings) {
         // an articulation this instrument does not have is silent (keymap: "" names)
-        if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
+        if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 5].is_empty() { return; } }
         // with the hand on it C and C# are muted
         let art = if art == Art::Hit && self.hand { Art::Muted } else { art };
         let hand = self.hand && matches!(art, Art::Extra(i) if self.kind.extra_takes_hand(i));
@@ -162,7 +166,16 @@ impl Module {
         match keymap::key_action(offset) {
             // a white key whose articulation is a roll only (tambourine thumb roll) is silent
             KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
-            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, 0.0, ss),
+            KeyAction::Play { art, roll: false } => {
+                if matches!(art, Art::Extra(i) if self.kind.extra_drawn(i)) { self.drawn = Some(key); }
+                self.stroke(art, vel, false, 0.0, ss)
+            }
+            // a black key with a sound of its own that lasts while it is held
+            KeyAction::Play { art: Art::Extra(i), roll: true } if self.kind.extra_held(i).is_some() => {
+                self.held = Some((key, i, vel, vel));
+                self.model.hold(Some(Hold { art: i, level: vel }));
+                self.strokes += 1; self.last_vel = vel;
+            }
             // a black key whose articulation has no roll (e.g. snare rim only) is silent
             KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
             // an instrument without rolls (the hammer) leaves C# silent
@@ -178,13 +191,19 @@ impl Module {
 
     pub fn note_off(&mut self, key: u8) {
         if self.roll.map_or(false, |r| r.key == key) { self.roll = None; }
+        if self.held.map_or(false, |h| h.0 == key) { self.held = None; self.model.hold(None); }
+        if self.drawn == Some(key) { self.drawn = None; self.model.lift(); }
     }
 
     /// The mute parameter or the channel's CC64 arrived (0..127). A hand coming to lie on the instrument (63 or below)
     /// stops what sounds; a roll goes on, muted.
     pub fn set_mute(&mut self, v: u8) {
         let hand = v < 64;
-        if hand && !self.hand && !self.model.is_silent() { self.model.damp(); }
+        if hand && !self.hand {
+            // a held sound (bow, ball) ends: the next change of CC11 must not start it again
+            if self.held.take().is_some() { self.model.hold(None); }
+            if !self.model.is_silent() { self.model.damp(); }
+        }
         self.hand = hand;
     }
 
@@ -217,10 +236,10 @@ impl Module {
     /// The channel's position CC arrived (0..1).
     pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
 
-    pub fn reset(&mut self) { self.roll = None; self.model.silence(); }
+    pub fn reset(&mut self) { self.roll = None; self.held = None; self.drawn = None; self.model.silence(); }
 
     /// Nothing sounds and no roll is running: `tick` would return 0 and change nothing.
-    pub fn is_silent(&self) -> bool { self.roll.is_none() && self.model.is_silent() }
+    pub fn is_silent(&self) -> bool { self.roll.is_none() && self.held.is_none() && self.model.is_silent() }
 
     /// One sample (mono, before gain and pan).
     pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64) -> f64 {
@@ -235,6 +254,8 @@ impl Module {
                 self.to_next += next;
             }
         }
+        // the channel's roll dynamics CC is also the strength of a held sound
+        if let (Some(h), Some(v)) = (&mut self.held, ch.roll_dyn) { if v != h.3 { h.3 = v; let art = h.1; self.model.hold(Some(Hold { art, level: v })); } }
         self.model.tick()
     }
 }

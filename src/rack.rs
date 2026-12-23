@@ -336,15 +336,57 @@ mod tests {
         }
     }
 
-    /// D, D# and E are free in every instrument
+    /// E is free in every instrument, D and D# in all but the Suspended Cymbal
     #[test]
     fn free_keys_are_silent() {
         let (mut rack, rs, ss) = setup();
         for i in 0..crate::kind::ALL.len() { for key in [26u8, 27, 28] {
+            if crate::kind::ALL[i] == crate::kind::Kind::SuspCymbal && key != 28 { continue; }
             rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key, vel: 1.0 } });
             assert_eq!(run(&mut rack, &rs, &ss, 2400), 0.0, "slot {i} key {key}");
             assert!(!rack.slots[i].as_ref().unwrap().is_rolling());
         } }
+    }
+
+    /// The Suspended Cymbal's superball (G#) and bow (A#): they sound while the key is held, follow CC11 and then ring out.
+    #[test]
+    fn held_keys_of_the_cymbal() {
+        for key in [32u8, 34] {
+            let (mut rack, rs, ss) = setup();
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOn { key, vel: 0.6 } });
+            run(&mut rack, &rs, &ss, 192000);
+            let on = run(&mut rack, &rs, &ss, 9600);
+            assert!(on > 1e-4, "key {key}: {on}");
+            assert!(!rack.slots[4].as_ref().unwrap().is_rolling());
+            cc(&mut rack, 4, 11, 5);
+            run(&mut rack, &rs, &ss, 192000); // the metal rings on under the softer ball
+            let soft = run(&mut rack, &rs, &ss, 9600);
+            assert!(soft < 0.7 * on, "key {key}: CC11 {on} -> {soft}");
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOff { key } });
+            run(&mut rack, &rs, &ss, 48000 * 6);
+            assert!(run(&mut rack, &rs, &ss, 9600) < 0.3 * soft, "key {key} goes on");
+            // a hand on it ends the sound, and CC11 does not bring it back while the key is still down
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOn { key, vel: 0.6 } });
+            run(&mut rack, &rs, &ss, 48000);
+            cc(&mut rack, 4, 64, 0); cc(&mut rack, 4, 11, 100);
+            run(&mut rack, &rs, &ss, 48000 * 3);
+            assert!(run(&mut rack, &rs, &ss, 9600) < 1e-4, "key {key} under the hand");
+        }
+    }
+
+    /// The scratch (G) sounds for as long as its key is held, up to the end of its way.
+    #[test]
+    fn scratch_ends_with_its_key() {
+        let level = |held: usize, vel: f32| {
+            let (mut rack, rs, ss) = setup();
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOn { key: 31, vel } });
+            run(&mut rack, &rs, &ss, held);
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOff { key: 31 } });
+            run(&mut rack, &rs, &ss, 48000 - held);
+            run(&mut rack, &rs, &ss, 9600)
+        };
+        // released after 0.2 s it is weaker a second later than one drawn to the edge
+        assert!(level(9600, 0.2) < 0.7 * level(47000, 0.2));
     }
 
     /// The output of `n` samples (left) of the default instrument on channel `ch` after `f` has set the rack up.
@@ -394,9 +436,9 @@ mod tests {
             let hand = take(ch, 9600, &|r, _| { cc(r, ch, 64, 63); note(r, 0, ch, 24) });
             assert_eq!(free, take(ch, 9600, &|r, _| { cc(r, ch, 64, 64); note(r, 0, ch, 24) }), "{}: 64 = hand off", k.name());
             assert_eq!(free != hand, k.has_muted(), "{}", k.name());
-            for e in 0..4u8 {
+            for e in 0..5u8 {
                 if !k.extra_has_single(e) { continue; }
-                let key = [29, 31, 33, 35][e as usize];
+                let key = [29, 31, 33, 35, 26][e as usize];
                 let free = take(ch, 9600, &|r, _| note(r, 0, ch, key));
                 let hand = take(ch, 9600, &|r, _| { cc(r, ch, 64, 0); note(r, 0, ch, key) });
                 assert_eq!(free != hand, k.extra_takes_hand(e), "{} {}", k.name(), k.extra_names()[e as usize]);
@@ -498,16 +540,16 @@ mod tests {
     #[test]
     fn beater_param_cc_and_custom() {
         let (mut rack, rs, mut ss) = setup();
-        // slot 4 = suspended cymbal (yarn, stick, brush, triangle beater, timpani mallet) on channel 5
+        // slot 4 = suspended cymbal (yarn, stick, brush, triangle beater, timpani mallet, hard yarn) on channel 5
         let name = |r: &Rack, ss: &[SlotSettings; MAX_SLOTS]| r.slots[4].as_ref().unwrap().beater(&ss[4]).name;
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(name(&rack, &ss), "Yarn mallet");
-        rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 40.0 / 127.0 } }); // 2nd fifth
+        rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 40.0 / 127.0 } }); // 2nd sixth
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(name(&rack, &ss), "Stick");
         rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 1.0 } });
         run(&mut rack, &rs, &ss, 64);
-        assert_eq!(name(&rack, &ss), "Timpani mallet");
+        assert_eq!(name(&rack, &ss), "Hard yarn mallet");
         ss[4].beater = crate::kind::MAX_BEATERS as u8; ss[4].custom_hardness = 0.7;
         run(&mut rack, &rs, &ss, 64);
         let b = rack.slots[4].as_ref().unwrap().beater(&ss[4]);

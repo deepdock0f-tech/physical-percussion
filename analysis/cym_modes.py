@@ -20,6 +20,7 @@ FMAX = 19000.0
 
 # radius (m), cup radius, cup height, total height, thickness of the cup and of the edge (m), hole radius
 SIZES = {
+    '14in': dict(a=0.1778, rc=0.056, hc=0.018, h=0.037, tc=1.00e-3, te=0.65e-3),
     '16in': dict(a=0.2032, rc=0.060, hc=0.019, h=0.042, tc=1.12e-3, te=0.67e-3),
     '18in': dict(a=0.2286, rc=0.064, hc=0.020, h=0.040, tc=1.40e-3, te=0.68e-3),
     '20in': dict(a=0.2540, rc=0.068, hc=0.021, h=0.044, tc=1.50e-3, te=0.76e-3),
