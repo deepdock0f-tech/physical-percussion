@@ -8,10 +8,13 @@
 //! - `gran_cassa` (+ `gran_cassa_table`, `bessel`): the Gran Cassa's physical model (docs/GRAN_CASSA.md)
 //! - `snare` (+ `snare_table`): the snare drum's physical model (docs/SNARE.md)
 //! - `tomtom` (+ `tomtom_table`): the Tomtom's physical model on the same engine (docs/TOMTOM.md)
+//! - `cymbal` (+ `cymbal_table`): the suspended cymbal's physical model (docs/SUSP_CYMBAL.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
 pub mod bessel;
+pub mod cymbal;
+pub mod cymbal_table;
 pub mod early;
 pub mod gran_cassa;
 pub mod gran_cassa_table;
