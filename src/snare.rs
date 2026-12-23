@@ -1801,7 +1801,9 @@ mod tests {
     }
 
     /// throwing the snares off and laying them back on, with the drum at rest or ringing after any stroke, makes no blow
-    /// of its own: a drum at rest stays silent, and a ringing one gets hardly louder than the stroke is with the snares on or off throughout
+    /// of its own: a drum at rest stays silent; under a ringing one the output does not jump at the switch, and what follows
+    /// stays near the stroke's own level. (Wires laid on the head within 20 ms of a stroke, while it swings widest, rattle
+    /// harder than wires that lay there all along: up to 1.27 times the stroke's peak, 2 to 14 ms after the switch.)
     #[test]
     fn switching_the_snares_makes_no_blow() {
         let peak = |x: Vec<f64>| x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
@@ -1811,13 +1813,18 @@ mod tests {
             for art in [Art::Hit, Art::Muted, Art::Extra(0), Art::Extra(1), Art::Extra(2), Art::Extra(3)] {
                 let whole = |on: bool| { let mut sd = Snare::new(size, SR); sd.set_snares(on); sd.strike(stroke(0.9, art, false)); peak(run(&mut sd, 0.2)) };
                 let hit = whole(true).max(whole(false));
+                let jump = |x: &[f64]| x.windows(2).fold(0.0f64, |m, w| m.max((w[1] - w[0]).abs()));
                 for first in [true, false] { for after in [0.003, 0.02, 0.05, 0.4] {
                 let mut sd = Snare::new(size, SR); sd.set_snares(first);
                 sd.strike(stroke(0.9, art, false));
-                run(&mut sd, after);
+                let mut x = run(&mut sd, after);
+                let n = x.len();
                 sd.set_snares(!first);
-                let sw = peak(run(&mut sd, 0.2));
-                assert!(sw <= 1.2 * hit, "size {size} {art:?} on {first}, switched after {after} s: {sw} after a stroke of {hit}");
+                x.extend(run(&mut sd, 0.2));
+                let (at, own) = (jump(&x[n - 1..n + 3]), jump(&x[..n]));
+                assert!(at <= own, "size {size} {art:?} on {first}, switched after {after} s: a step of {at}, the stroke's own {own}");
+                let sw = peak(x.split_off(n));
+                assert!(sw <= 1.35 * hit, "size {size} {art:?} on {first}, switched after {after} s: {sw} after a stroke of {hit}");
                 sd.set_snares(first);
                 sd.strike(stroke(0.4, Art::Hit, false));
                 let next = peak(run(&mut sd, 0.3));
