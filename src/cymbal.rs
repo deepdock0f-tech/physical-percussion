@@ -212,6 +212,7 @@ pub struct Cymbal {
     pure: Vec<f32>, // each mode's computed sound / the averaged one in `out`
     leans: u32, bent: Vec<f32>, // samples for which the stick still leans on the edge, and the squared slope of each mode there
     bowed: bool, // the bow has left the edge and the hand has closed on it: until the next stroke
+    pub(crate) met: bool, // the other plate of a pair touches this one (`piatti`)
     fingers: bool, // the fingers on the edge for the bow: until the next stroke
     thin: f64, // the bow's and the ball's sound is louder than its motion (`Friction::loud`): the flow follows the motion
     tmp: Vec<f32>, rod: Rod,
@@ -223,14 +224,18 @@ fn rnd(r: &mut u64) -> f64 { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; (*r 
 impl Cymbal {
     pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, Params::default()) }
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
-        let (mass, a, md) = match size { 0 => M16, 1 => M18, 2 => M20, _ => M14 };
+        Self::plate(match size { 0 => M16, 1 => M18, 2 => M20, _ => M14 }, size, 1.0, sr, p)
+    }
+    /// Any plate from a table of modes, all its pitches times `tune` (the Piatti's two plates; `size` also seeds the unevenness).
+    pub(crate) fn plate(table: (f32, f32, &'static [Mode]), size: u8, tune: f64, sr: f64, p: Params) -> Self {
+        let (mass, a, md) = table;
         let (mass, a, dt) = (mass as f64, a as f64, 1.0 / sr);
         let mut rng = 0x9E37_79B9_7F4A_7C15u64 ^ ((size as u64 + 1) << 32);
         // (table entry, f, cos n phi0, sin n phi0)
         let mut l: Vec<(u32, f64, f64, f64)> = vec![];
         let in_cup = |e: u32| { let m = &md[e as usize]; m.f > 1000.0 && m.w[0].abs() > 1.7 * m.w[RADII.len() - 1].abs() };
         for (i, m) in md.iter().enumerate() {
-            let f = m.f as f64; let split = if in_cup(i as u32) { p.cup_split } else { p.split };
+            let f = m.f as f64 * tune; let split = if in_cup(i as u32) { p.cup_split } else { p.split };
             if m.n == 0 { l.push((i as u32, f, 1.0, 0.0)); continue; }
             let g = (0..4).map(|_| rnd(&mut rng)).sum::<f64>() * 0.866; // near-normal, variance 1
             let t = rnd(&mut rng) * std::f64::consts::PI;
@@ -256,7 +261,7 @@ impl Cymbal {
         let z = || vec![0f32; n];
         let mut q = Cymbal {
             p, sr, dt, a, n, md, src: vec![u32::MAX; n], y: z(), v: z(), c: vec![1.0; n], s: z(), rate: vec![0.7; n], cd: z(), sd: z(), out: z(), iw: z(),
-            nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, edge3: z(), own: vec![1.0; n], fingers: false, pure: z(), leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
+            nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, edge3: z(), own: vec![1.0; n], met: false, fingers: false, pure: z(), leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
             per: [0.0; NB], triads: vec![], dy: vec![], dv: vec![], soft: 0, hann: std::array::from_fn(|i| 1.0 - (tau * (i as f64 + 0.5) / STEP as f64).cos() as f32), loud: vec![], rho: vec![0.0; n / CH], top: 0, tick: 0,
             hands: std::array::from_fn(|_| Hand { on: false, phi: z(), x: 0.0, v: 0.0, k: 0.0, alpha: 1.5, m: 0.05, c: 0.0, d_prev: 0.0, f: 0.0, age: 0, off: 0 }),
             turn: 0, scrape: Scrape::default(), scr: z(),
@@ -363,7 +368,7 @@ impl Cymbal {
             for ((y, v), w) in self.y[k0..k1].chunks_exact(CH).zip(self.v[k0..k1].chunks_exact(CH)).zip(self.own[k0..k1].chunks_exact(CH)) { for l in 0..CH { let x = y[l] * y[l] + v[l] * v[l]; all[l] += x; s[l] += w[l] * x; } }
             e[i] = 0.5 * s.iter().map(|&x| x as f64).sum::<f64>(); let h = 0.5 * all.iter().map(|&x| x as f64).sum::<f64>() * self.loud[self.b0[i]] as f64; heard += h; if h > 1e-13 { last = i; } sum += e[i];
         }
-        let busy = self.hands.iter().any(|h| h.on) || self.scrape.left > 0 || self.rub.on;
+        let busy = self.hands.iter().any(|h| h.on) || self.scrape.left > 0 || self.rub.on || self.met;
         if heard < 1e-12 && !busy {
             self.y.fill(0.0); self.v.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.flowing = false; self.silent = true; return;
         }
@@ -399,7 +404,7 @@ impl Cymbal {
         // While a beater is at the cymbal the flow waits: pushes would move the cymbal against it and the contact would turn
         // that into energy from nowhere. (The contact is short against the flow.)
         // Under the bow, the ball and in their ring it waits too: the motion is regular, and pushes of random sign would only blur the pitch.
-        if most < 1e-6 || self.fingers || self.steadied || self.hand_on || self.hands.iter().any(|h| h.on) {
+        if most < 1e-6 || self.met || self.fingers || self.steadied || self.hand_on || self.hands.iter().any(|h| h.on) {
             if self.flowing { self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); }
             let keep = self.b0[(last + 1).min(nb)]; if !busy && keep < self.top { for k in keep * CH..self.top * CH { self.y[k] = 0.0; self.v[k] = 0.0; } self.top = keep; }
             self.turns(); return;
@@ -545,6 +550,31 @@ impl Cymbal {
         }
         add.iter().map(|&x| x as f64).sum()
     }
+
+    // ---- for a pair of plates (`piatti`) ----
+    /// the shape at a place, without the motions of the whole plate (the hands' business)
+    pub(crate) fn place(&self, r: f64, ang: f64, rc: f64) -> Vec<f32> { let mut v = vec![0.0; self.n]; self.shape(r, ang, rc, &mut v); v[..CH].fill(0.0); v }
+    /// how far a push of 1 N during one sample moves the metal there (m)
+    pub(crate) fn give(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.s).zip(&self.iw).map(|((p, s), w)| (p * p * s * w) as f64).sum::<f64>() * self.dt }
+    /// where the metal is (m)
+    #[inline]
+    pub(crate) fn at(&self, phi: &[f32]) -> f64 {
+        let mut part = [0f32; CH];
+        for ((p, y), w) in phi.chunks_exact(CH).zip(self.y.chunks_exact(CH)).zip(self.iw.chunks_exact(CH)) { for l in 0..CH { part[l] += p[l] * y[l] * w[l]; } }
+        part.iter().map(|&x| x as f64).sum()
+    }
+    /// a push (N s); returns what it adds to the sound of this sample
+    #[inline]
+    pub(crate) fn kick(&mut self, phi: &[f32], j: f64) -> f64 {
+        let j = j as f32; let mut add = [0f32; CH];
+        for (((((p, y), v), s), c), o) in phi.chunks_exact(CH).zip(self.y.chunks_exact_mut(CH)).zip(self.v.chunks_exact_mut(CH)).zip(self.s.chunks_exact(CH)).zip(self.c.chunks_exact(CH)).zip(self.out.chunks_exact(CH)) {
+            for l in 0..CH { let q = p[l] * j; y[l] += s[l] * q; let dv = c[l] * q; v[l] += dv; add[l] += o[l] * dv; }
+        }
+        add.iter().map(|&x| x as f64).sum()
+    }
+    /// the other plate comes near (true) or is gone
+    pub(crate) fn meet(&mut self, on: bool) { self.met = on; if on { self.sing(false); self.hand_on = false; self.wake(); self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.turns(); } }
+    pub(crate) fn energy(&self) -> f64 { 0.5 * self.y.iter().zip(&self.v).map(|(y, v)| (y * y + v * v) as f64).sum::<f64>() }
 
     fn knock(&mut self) {
         let mut s = std::mem::take(&mut self.scr); let r = self.scrape.r;
