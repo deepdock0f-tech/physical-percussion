@@ -571,14 +571,17 @@ impl Cymbal {
         for ((p, y), w) in phi.chunks_exact(CH).zip(self.y.chunks_exact(CH)).zip(self.iw.chunks_exact(CH)) { for l in 0..CH { part[l] += p[l] * y[l] * w[l]; } }
         part.iter().map(|&x| x as f64).sum()
     }
-    /// a push (N s); returns what it adds to the sound of this sample
+    /// what a push of 1 N s there adds to the sound of its sample
+    pub(crate) fn heard(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.c).zip(&self.out).map(|((p, c), o)| (p * c * o) as f64).sum() }
+    /// a push (N s)
     #[inline]
-    pub(crate) fn kick(&mut self, phi: &[f32], j: f64) -> f64 {
-        let j = j as f32; let mut add = [0f32; CH];
-        for (((((p, y), v), s), c), o) in phi.chunks_exact(CH).zip(self.y.chunks_exact_mut(CH)).zip(self.v.chunks_exact_mut(CH)).zip(self.s.chunks_exact(CH)).zip(self.c.chunks_exact(CH)).zip(self.out.chunks_exact(CH)) {
-            for l in 0..CH { let q = p[l] * j; y[l] += s[l] * q; let dv = c[l] * q; v[l] += dv; add[l] += o[l] * dv; }
+    pub(crate) fn kick(&mut self, phi: &[f32], j: f64) {
+        let j = j as f32;
+        for ((((p, y), v), s), c) in phi.chunks_exact(CH).zip(self.y.chunks_exact_mut(CH)).zip(self.v.chunks_exact_mut(CH)).zip(self.s.chunks_exact(CH)).zip(self.c.chunks_exact(CH)) {
+            let (p, s, c): (&[f32; CH], &[f32; CH], &[f32; CH]) = (p.try_into().unwrap(), s.try_into().unwrap(), c.try_into().unwrap());
+            let (y, v): (&mut [f32; CH], &mut [f32; CH]) = (y.try_into().unwrap(), v.try_into().unwrap());
+            for l in 0..CH { let q = p[l] * j; y[l] += s[l] * q; v[l] += c[l] * q; }
         }
-        add.iter().map(|&x| x as f64).sum()
     }
     /// the other plate comes near (true) or is gone
     pub(crate) fn meet(&mut self, on: bool) { self.met = on; if on { self.sing(false); self.hand_on = false; self.wake(); self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.turns(); } }

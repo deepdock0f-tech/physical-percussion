@@ -63,7 +63,7 @@ impl Default for Params {
 
 /// One place: the shape of each plate there, its position from the first / second centre (m), the rest gap (m)
 /// `wait`: samples during which it cannot close (see `REACH`)
-struct Place { wait: u32, phi: [Vec<f32>; 2], pos: [(f64, f64); 2], rest: f64, c: f64, d_prev: f64, f: f64, s: f64 }
+struct Place { wait: u32, heard: [f64; 2], phi: [Vec<f32>; 2], pos: [(f64, f64); 2], rest: f64, c: f64, d_prev: f64, f: f64, s: f64 }
 
 /// a plate as a whole: outward position (m), tilts (rad), and their speeds
 #[derive(Clone, Copy, Default)]
@@ -102,7 +102,8 @@ impl Piatti {
                 phi[rim] = plates[rim].place(1.0, ang, p.rc);
                 phi[face] = plates[face].place(r, pos[face].1.atan2(pos[face].0), p.rc);
                 let c = plates[0].give(&phi[0]) + plates[1].give(&phi[1]) + dt * dt * pos.iter().map(|q| (1.0 + 4.0 * (q.0 * q.0 + q.1 * q.1) / (a * a)) / mass).sum::<f64>();
-                places.push(Place { wait: 0, phi, pos, rest: p.bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
+                let heard = [plates[0].heard(&phi[0]), plates[1].heard(&phi[1])];
+                places.push(Place { wait: 0, heard, phi, pos, rest: p.bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
             }
         }
         // unevenness of the grooves: numbers of standard deviation 1, read with straight lines between them
@@ -222,7 +223,7 @@ impl Piatti {
                 now += 1; if q.f == 0.0 { self.stat.touches += 1; }
                 self.stat.force = self.stat.force.max(f); self.stat.impulse += f * dt;
                 for i in 0..2 {
-                    sum += self.plates[i].kick(&q.phi[i], f * dt);
+                    self.plates[i].kick(&q.phi[i], f * dt); sum += q.heard[i] * f * dt;
                     let w = &mut self.whole[i]; let r = q.pos[i];
                     for (l, arm) in [1.0, r.0, r.1].into_iter().enumerate() { let dv = f * dt * arm / w.m[l]; w.v[l] += dv; w.x[l] += dv * dt; }
                 }
