@@ -41,6 +41,8 @@ pub struct Params {
     pub hand_k: f64, pub hand_d: f64, pub hand_t: f64,
     /// speed of the first touch as a share of the closing speed the hands reach while the plates roll together
     pub kiss: f64,
+    /// how the hands change with the closing speed (powers of speed / 2.5 m/s): first touch, pressing time, tilt
+    pub kiss_v: f64, pub dwell_v: f64, pub tilt_v: f64,
     /// the knuckles against the cup, where the strap is gripped: loss (kg/s)
     pub knuckle: f64,
     /// loss of the slow modes at 250 Hz (1/s): the whole hand and the strap move with them (a guess)
@@ -54,12 +56,16 @@ pub struct Params {
     pub roll_lean: f64, pub roll_turn: f64, pub roll_press: f64, pub roll_slide: f64, pub roll_sway: f64, pub roll_rough: f64,
     /// how firmly the hands steer the approach (kg/s): loose ones would let the plates part and slam together again
     pub roll_hold: f64,
+    /// the brush (one edge drawn once across the other plate's face): time on the metal at the softest and the strongest (s), way (m), press (N)
+    /// at full strength, how firmly the hands steer (kg/s), lean (rad), distance (m) and height (m) of the unevenness it meets
+    pub brush_t0: f64, pub brush_t1: f64, pub brush_way: f64, pub brush_press: f64, pub brush_hold: f64, pub brush_lean: f64, pub brush_groove: f64, pub brush_rough: f64,
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { plate: Plate { flow: 6.9e4, flow_max: 0.134, loss: 1.01, loss_exp: 0.253, g_max: 5.0, mix: 0.795, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 0.97, rc: 1.0e-3, v0: 0.05, v1: 3.9, tilt: 0.143, twist: 0.011, kiss: 0.475, knuckle: 77.0, strap: 0.7,
-            hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0627, part: 0.34, slide: 0.98, groove: 5.8e-4, rough: 1.63e-5,
-            roll_lean: 0.03, roll_turn: 1.0, roll_press: 11.0, roll_slide: 0.35, roll_sway: 1.3, roll_rough: 2.5e-5, roll_hold: 60.0 }
+        Params { plate: Plate { flow: 1.43e5, flow_max: 0.115, loss: 0.974, loss_exp: 0.519, g_max: 2.36, mix: 0.666, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 1.04, rc: 1.0e-3, v0: 0.05, v1: 3.44, tilt: 0.140, twist: 0.011, kiss: 0.423, kiss_v: 0.232, dwell_v: 0.0, tilt_v: 0.814, knuckle: 45.0, strap: 1.64,
+            hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0724, part: 0.34, slide: 1.10, groove: 5.8e-4, rough: 2.28e-5,
+            roll_lean: 0.03, roll_turn: 1.0, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.3, roll_rough: 2.5e-5, roll_hold: 60.0,
+            brush_t0: 0.40, brush_t1: 0.23, brush_way: 0.14, brush_press: 22.5, brush_hold: 32.0, brush_lean: 0.062, brush_groove: 5.5e-4, brush_rough: 3.1e-5 }
     }
 }
 
@@ -75,10 +81,12 @@ pub struct Piatti {
     p: Params, dt: f64, a: f64,
     plates: [Cymbal; 2], whole: [Whole; 2], places: Vec<Place>,
     /// the hands: time since the start (s; < 0: at rest), first touch, closing speed, goal of each plate, sliding speed
-    t: f64, touch: f64, speed: f64, goal: f64, slide: f64, grooves: Vec<f32>,
+    t: f64, touch: f64, speed: f64, kiss: f64, dwell: f64, goal: f64, slide: f64, grooves: Vec<f32>,
     damp_at: f64, near: bool, clock: u32, fast: f64,
     /// the roll: strength (< 0: none), its smoothed value, direction of the lean, unsteadiness, random numbers
     roll: f64, level: f64, lean: f64, sway: f64, slow: f64, rng: u64,
+    /// the brush: time left and whole time (s; 0: none), strength
+    brush: f64, brush_all: f64, strength: f64,
     /// for measurements: samples with a contact, number of separate touches, the largest force (N), largest number of places at once, last touch (s)
     pub stat: Stat,
 }
@@ -114,7 +122,7 @@ impl Piatti {
         for (i, q) in places.iter_mut().enumerate() { q.s = i as f64 * 0.0137; }
         let i = 0.25 * mass * a * a; // a disc about its diameter
         let whole = [Whole { m: [mass, i, i], ..Default::default() }; 2];
-        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
+        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
     }
 
     /// vel 0..1; `secco`: the plates go to the chest this long after the first touch (s)
@@ -124,20 +132,20 @@ impl Piatti {
         self.stat = Stat::default();
         // the top edge leads (y > 0), the other side is still open: the softer, the flatter (teaching material), so that the
         // two touches stay about as far apart in time. The first edges are half a millisecond from touching
-        let lean = (v / 2.1).min(2.0); let (tilt, twist) = (p.tilt * lean, p.twist * lean);
+        let q = v / 2.5; let lean = 1.19 * q.powf(p.tilt_v).min(1.7); let (kiss, dwell) = ((p.kiss * q.powf(p.kiss_v)).clamp(0.05, 1.0), (p.dwell * q.powf(p.dwell_v)).clamp(0.02, 0.15)); let (tilt, twist) = (p.tilt * lean, p.twist * lean);
         let near = self.places.iter().map(|q| q.rest + (0..2).map(|i| 0.5 * twist * q.pos[i].0 - 0.5 * tilt * q.pos[i].1).sum::<f64>()).fold(f64::MAX, f64::min);
-        let open = 5e-4 * v * p.kiss - near; self.goal = 0.5 * open;
+        self.kiss = kiss; self.dwell = dwell; let open = 5e-4 * v * kiss - near; self.goal = 0.5 * open;
         for w in &mut self.whole {
-            w.x = [0.5 * open, 0.5 * twist, -0.5 * tilt]; w.v = [-0.5 * v * p.kiss, 0.0, 0.0];
+            w.x = [0.5 * open, 0.5 * twist, -0.5 * tilt]; w.v = [-0.5 * v * kiss, 0.0, 0.0];
         }
         for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
-        self.roll = -1.0; self.near = true; for c in &mut self.plates { c.meet(true); }
+        self.roll = -1.0; self.brush = 0.0; self.near = true; for c in &mut self.plates { c.meet(true); }
     }
     /// the roll: strength 0..1, None: the plates part and ring on
     pub fn roll(&mut self, level: Option<f64>) {
-        let Some(l) = level else { if self.roll >= 0.0 { self.roll = -1.0; self.speed = 0.5; self.touch = self.t - self.p.dwell; self.goal = 0.5 * (self.whole[0].x[0] + self.whole[1].x[0]); } return; };
+        let Some(l) = level else { if self.roll >= 0.0 { self.roll = -1.0; self.apart(); } return; };
         if self.roll < 0.0 {
-            self.level = 0.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0;
+            self.brush = 0.0; self.level = 0.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0;
             // brought near from outside, about a millimetre open
             for w in &mut self.whole { w.x = [0.0005 + 0.5 * self.p.roll_lean * self.a, 0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()]; w.v = [0.0; 3]; }
             for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
@@ -145,6 +153,33 @@ impl Piatti {
         }
         self.roll = l.clamp(0.0, 1.0);
     }
+    /// the brush: one edge lies lightly on the other plate's face and is drawn across it once, without a blow. vel 0..1
+    pub fn brush(&mut self, vel: f64) {
+        let p = &self.p; let l = vel.clamp(0.0, 1.0);
+        self.brush_all = p.brush_t0 * (p.brush_t1 / p.brush_t0).powf(l); self.brush = self.brush_all; self.strength = 0.03 * (1.0f64 / 0.03).powf(l);
+        self.roll = -1.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0; self.touch = -1.0;
+        let tilt = p.brush_lean;
+        let near = self.places.iter().map(|q| q.rest - tilt * q.pos[0].1.midpoint(q.pos[1].1)).fold(f64::MAX, f64::min);
+        for w in &mut self.whole { w.x = [0.5 * (5e-5 - near), 0.0, -0.5 * tilt]; w.v = [0.0; 3]; }
+        for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; }
+        self.clock = 0; self.near = true; for c in &mut self.plates { c.meet(true); }
+    }
+    fn lead_brush(&mut self) {
+        let (p, dt) = (self.p, self.dt); self.brush -= dt;
+        let x = (1.0 - self.brush / self.brush_all).clamp(0.0, 1.0);
+        // the press swells and fades; the hand is quickest in the middle of its way
+        let swell = (std::f64::consts::PI * x).sin();
+        self.slide = p.brush_way / self.brush_all * 1.57 * swell; let press = p.brush_press * self.strength * swell * swell;
+        let w0 = std::f64::consts::TAU * 4.0;
+        for w in &mut self.whole {
+            w.v[0] = (w.v[0] - dt * press / w.m[0]) / (1.0 + dt * p.brush_hold / w.m[0]); w.x[0] += dt * w.v[0];
+            let to = [0.0, -0.5 * p.brush_lean];
+            for i in 0..2 { w.v[i + 1] = (w.v[i + 1] + dt * w0 * w0 * (to[i] - w.x[i + 1])) / (1.0 + dt * 1.4 * w0); w.x[i + 1] += dt * w.v[i + 1]; }
+        }
+        if self.brush <= 0.0 { self.brush = 0.0; self.apart(); }
+    }
+    /// from here on the hands take the plates apart
+    fn apart(&mut self) { self.speed = 0.5; self.touch = self.t - self.dwell; self.goal = 0.5 * (self.whole[0].x[0] + self.whole[1].x[0]); }
     /// the hands of the roll: they hold the lean, turn it slowly, and press lightly
     fn lead_roll(&mut self) {
         let (p, dt) = (self.p, self.dt);
@@ -173,10 +208,10 @@ impl Piatti {
     fn lead(&mut self) {
         let (p, dt) = (self.p, self.dt);
         let since = if self.touch < 0.0 { -1.0 } else { self.t - self.touch };
-        let lead = if since < 0.0 { -0.5 * self.speed * p.kiss } else if since < p.dwell { 0.0 } else { 0.5 * self.speed.max(0.3) * p.part };
+        let lead = if since < 0.0 { -0.5 * self.speed * self.kiss } else if since < self.dwell { 0.0 } else { 0.5 * self.speed.max(0.3) * p.part };
         self.goal += lead * dt;
         // while they press on, a steady push that would bring the plates to the full closing speed
-        let press = if since >= 0.0 && since < p.dwell { self.goal = 0.5 * (self.whole[0].x[0] + self.whole[1].x[0]); -0.5 * self.speed * (1.0 - p.kiss) / p.dwell } else { 0.0 };
+        let press = if since >= 0.0 && since < self.dwell { self.goal = 0.5 * (self.whole[0].x[0] + self.whole[1].x[0]); -0.5 * self.speed * (1.0 - self.kiss) / self.dwell } else { 0.0 };
         for w in &mut self.whole {
             w.v[0] += press * dt;
             let k = [p.hand_k, p.hand_t * p.hand_k * self.a * self.a, p.hand_t * p.hand_k * self.a * self.a];
@@ -198,8 +233,9 @@ impl Piatti {
         if self.touch >= 0.0 && self.roll < 0.0 && self.t - self.touch > self.damp_at { self.damp_at = f64::MAX; self.near = false; for c in &mut self.plates { c.meet(false); c.damp(); } }
         if !self.near { return sum; }
         let (p, dt) = (self.p, self.dt);
-        let rolling = self.roll >= 0.0; let rough = if rolling { p.roll_rough } else { p.rough };
-        if rolling { self.lead_roll(); } else { self.lead(); }
+        let rolling = self.roll >= 0.0; let brushing = self.brush > 0.0;
+        let (rough, groove) = if rolling { (p.roll_rough, p.groove) } else if brushing { (p.brush_rough, p.brush_groove) } else { (p.rough, p.groove) };
+        if rolling { self.lead_roll(); } else if brushing { self.lead_brush(); } else { self.lead(); }
         let since = if self.touch < 0.0 { -1.0 } else { self.t - self.touch };
         if self.clock == 0 {
             // the fastest approach (m/s) for the next samples
@@ -215,7 +251,7 @@ impl Piatti {
             if q.wait > 0 { q.wait -= 1; continue; }
             let open: f64 = q.rest + (0..2).map(|i| { let (w, r) = (&self.whole[i].x, q.pos[i]); w[0] + w[1] * r.0 + w[2] * r.1 }).sum::<f64>();
             if open > 0.012 { q.d_prev = -1e-3; q.f = 0.0; continue; } // out of reach of any vibration
-            let g = q.s / p.groove; let (i, f) = (g as usize, g.fract()); let (g0, g1) = (self.grooves[i & 4095] as f64, self.grooves[(i + 1) & 4095] as f64);
+            let g = q.s / groove; let (i, f) = (g as usize, g.fract()); let (g0, g1) = (self.grooves[i & 4095] as f64, self.grooves[(i + 1) & 4095] as f64);
             let bump = rough * (g0 + (g1 - g0) * f);
             let free = bump - open - self.plates[0].at(&q.phi[0]) - self.plates[1].at(&q.phi[1]);
             let f = contact_force(free, q.c, p.k, 1.5, p.lambda, q.d_prev, dt, q.f);
@@ -233,9 +269,9 @@ impl Piatti {
             q.f = f;
         }
         if now > 0 { self.stat.samples += 1; self.stat.at_once = self.stat.at_once.max(now); if self.touch < 0.0 { self.touch = self.t; self.stat.first = self.t; } self.stat.last = self.t; }
-        if rolling { return sum; }
+        if rolling || brushing { return sum; }
         // parted for good
-        if since > p.dwell && self.t - self.stat.last > 0.03 { self.near = false; for c in &mut self.plates { c.meet(false); } }
+        if since > self.dwell && self.t - self.stat.last > 0.03 { self.near = false; for c in &mut self.plates { c.meet(false); } }
         sum
     }
 }
@@ -250,7 +286,7 @@ mod tests {
     fn the_contacts_add_no_energy() {
         // plates thrown at each other without hands, grooves or losses of their own: what they had is all there is
         for vel in [0.3, 0.7, 1.0] {
-            let mut p = Params { hand_k: 0.0, hand_d: 0.0, kiss: 1.0, rough: 0.0, ..Params::default() }; p.plate.loss = 0.0;
+            let mut p = Params { hand_k: 0.0, hand_d: 0.0, kiss: 1.0, kiss_v: 0.0, rough: 0.0, ..Params::default() }; p.plate.loss = 0.0;
             let mut c = Piatti::with(0, 48000.0, p); c.crash(vel, None);
             let (a, b) = c.energy(); let start = a + b; let mut top = 0f64;
             for _ in 0..9600 { c.tick(); let (a, b) = c.energy(); top = top.max(a + b); }
@@ -273,5 +309,24 @@ mod tests {
         let mut c = Piatti::with(0, 48000.0, Params::default()); c.roll(Some(0.6)); let o = run(&mut c, 3.0);
         let (a, b) = (rms(&o[48000..96000]), rms(&o[96000..])); assert!(a > 1e-4 && b > 0.4 * a && b < 2.5 * a, "{a} {b}");
         c.roll(None); let o = run(&mut c, 2.0); assert!(!c.near && rms(&o[72000..]) < 0.5 * b);
+    }
+    #[test]
+    fn a_brush_swells_without_a_blow_and_ends() {
+        let mut soft = 0.0;
+        for vel in [0.2, 0.6, 1.0] {
+            let mut c = Piatti::with(0, 48000.0, Params::default()); c.brush(vel); let o = run(&mut c, 1.0);
+            let (start, late) = (rms(&o[..960]), rms(&o[43200..])); let top = o[..28800].chunks(2400).map(rms).fold(0.0, f64::max);
+            assert!(start < 0.3 * top && late < 0.5 * top && top > soft, "{vel}: {start} {top} {late}"); soft = top;
+            assert!(!c.near && c.stat.last < 0.6, "{vel}: {:?}", c.stat);
+        }
+    }
+    #[test]
+    fn waiting_places_miss_no_touch() {
+        // the shortcut (a place with an open gap is not looked at) changes nothing: the same sound with every place looked at always
+        for how in 0..2 {
+            let (mut a, mut b) = (Piatti::with(0, 48000.0, Params::default()), Piatti::with(0, 48000.0, Params::default()));
+            for c in [&mut a, &mut b] { if how == 0 { c.crash(1.0, None); } else { c.roll(Some(1.0)); } }
+            for i in 0..14400 { for q in &mut b.places { q.wait = 0; } let (x, y) = (a.tick(), b.tick()); assert!(x == y, "{how}: sample {i}: {x} {y}"); }
+        }
     }
 }
