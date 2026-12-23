@@ -46,12 +46,14 @@ pub struct Params {
     /// the roll (one face led along the other's rim): lean between the plates (rad), turns of the lean per second, press of the hands (N)
     /// and sliding speed (m/s) at full strength, unsteadiness of the press (standard deviation, within about 0.15 s), height of the unevenness (m)
     pub roll_lean: f64, pub roll_turn: f64, pub roll_press: f64, pub roll_slide: f64, pub roll_sway: f64, pub roll_rough: f64,
+    /// how firmly the hands steer the approach (kg/s): loose ones would let the plates part and slam together again
+    pub roll_hold: f64,
 }
 impl Default for Params {
     fn default() -> Self {
         Params { plate: Plate { flow: 6.9e4, flow_max: 0.134, loss: 1.01, loss_exp: 0.253, g_max: 5.0, mix: 0.795, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 0.97, rc: 1.0e-3, v0: 0.05, v1: 3.9, tilt: 0.143, twist: 0.011, kiss: 0.475, knuckle: 77.0,
             hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0627, part: 0.34, slide: 0.98, groove: 5.8e-4, rough: 1.63e-5,
-            roll_lean: 0.03, roll_turn: 1.0, roll_press: 8.5, roll_slide: 0.25, roll_sway: 1.3, roll_rough: 2.5e-5 }
+            roll_lean: 0.03, roll_turn: 1.0, roll_press: 11.0, roll_slide: 0.35, roll_sway: 1.3, roll_rough: 2.5e-5, roll_hold: 60.0 }
     }
 }
 
@@ -69,7 +71,7 @@ pub struct Piatti {
     t: f64, touch: f64, speed: f64, goal: f64, slide: f64, grooves: Vec<f32>,
     damp_at: f64, near: bool,
     /// the roll: strength (< 0: none), its smoothed value, direction of the lean, unsteadiness, random numbers
-    roll: f64, level: f64, lean: f64, sway: f64, rng: u64,
+    roll: f64, level: f64, lean: f64, sway: f64, slow: f64, rng: u64,
     /// for measurements: samples with a contact, number of separate touches, the largest force (N), largest number of places at once, last touch (s)
     pub stat: Stat,
 }
@@ -104,7 +106,7 @@ impl Piatti {
         for (i, q) in places.iter_mut().enumerate() { q.s = i as f64 * 0.0137; }
         let i = 0.25 * mass * a * a; // a disc about its diameter
         let whole = [Whole { m: [mass, i, i], ..Default::default() }; 2];
-        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
+        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
     }
 
     /// vel 0..1; `secco`: the plates go to the chest this long after the first touch (s)
@@ -140,15 +142,17 @@ impl Piatti {
         let (p, dt) = (self.p, self.dt);
         self.rng = self.rng.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F); let z = (self.rng >> 32) as f64 / 2f64.powi(31) - 1.0;
         let b = dt / 0.15; self.sway += -b * self.sway + (2.0 * b).sqrt() * 1.73 * z;
+        // no hand jerks: smoothed once more (the factor keeps the standard deviation)
+        self.slow += (1.58 * self.sway - self.slow) * dt / 0.1;
         self.level += ((0.15 + 0.85 * self.roll) - self.level) * dt / 0.35;
-        self.lean += std::f64::consts::TAU * p.roll_turn * (1.0 + 0.3 * self.sway).max(0.0) * dt;
-        let press = p.roll_press * self.level * (1.0 + p.roll_sway * self.sway).max(0.05);
-        self.slide = p.roll_slide * self.level.sqrt();
+        self.lean += std::f64::consts::TAU * p.roll_turn * (1.0 + 0.3 * self.slow).max(0.0) * dt;
+        let press = p.roll_press * self.level * (1.0 + p.roll_sway * self.slow).max(0.05);
+        self.slide = p.roll_slide * self.level;
         let to = [0.5 * p.roll_lean * self.lean.cos(), 0.5 * p.roll_lean * self.lean.sin()];
         // the wrists hold the lean firmly (about 4 Hz, well damped); toward each other the plates are only pressed
         let w0 = std::f64::consts::TAU * 4.0;
         for w in &mut self.whole {
-            w.v[0] = (w.v[0] - dt * press / w.m[0]) / (1.0 + dt * 2.0 * p.hand_d / w.m[0]); w.x[0] += dt * w.v[0];
+            w.v[0] = (w.v[0] - dt * press / w.m[0]) / (1.0 + dt * p.roll_hold / w.m[0]); w.x[0] += dt * w.v[0];
             for i in 0..2 { w.v[i + 1] = (w.v[i + 1] + dt * w0 * w0 * (to[i] - w.x[i + 1])) / (1.0 + dt * 1.4 * w0); w.x[i + 1] += dt * w.v[i + 1]; }
         }
     }
@@ -246,7 +250,8 @@ mod tests {
     #[test]
     fn to_the_chest_it_stops_and_a_roll_goes_on() {
         let mut c = Piatti::with(0, 48000.0, Params::default()); c.crash(0.9, Some(0.3)); let o = run(&mut c, 1.0);
-        assert!(rms(&o[40000..]) < 1e-3 * rms(&o[4800..9600]));
+        // half a second after the chest took it: 50 dB down (the recording: more than 50 dB)
+        assert!(rms(&o[40000..]) < 3e-3 * rms(&o[4800..9600]));
         let mut c = Piatti::with(0, 48000.0, Params::default()); c.roll(Some(0.6)); let o = run(&mut c, 3.0);
         let (a, b) = (rms(&o[48000..96000]), rms(&o[96000..])); assert!(a > 1e-4 && b > 0.4 * a && b < 2.5 * a, "{a} {b}");
         c.roll(None); let o = run(&mut c, 2.0); assert!(!c.near && rms(&o[72000..]) < 0.5 * b);

@@ -16,7 +16,7 @@ fn main() {
             "tune" => &mut p.tune, "offset" => &mut p.offset, "bow" => &mut p.bow, "k" => &mut p.k, "lambda" => &mut p.lambda, "rc" => &mut p.rc, "v0" => &mut p.v0, "v1" => &mut p.v1,
             "tilt" => &mut p.tilt, "twist" => &mut p.twist, "hand_k" => &mut p.hand_k, "hand_d" => &mut p.hand_d, "hand_t" => &mut p.hand_t, "knuckle" => &mut p.knuckle, "kiss" => &mut p.kiss, "dwell" => &mut p.dwell, "part" => &mut p.part,
             "slide" => &mut p.slide, "groove" => &mut p.groove, "rough" => &mut p.rough,
-            "roll_lean" => &mut p.roll_lean, "roll_turn" => &mut p.roll_turn, "roll_press" => &mut p.roll_press, "roll_slide" => &mut p.roll_slide, "roll_sway" => &mut p.roll_sway, "roll_rough" => &mut p.roll_rough,
+            "roll_hold" => &mut p.roll_hold, "roll_lean" => &mut p.roll_lean, "roll_turn" => &mut p.roll_turn, "roll_press" => &mut p.roll_press, "roll_slide" => &mut p.roll_slide, "roll_sway" => &mut p.roll_sway, "roll_rough" => &mut p.roll_rough,
             "flow" => &mut p.plate.flow, "flow_f" => &mut p.plate.flow_f, "flow_max" => &mut p.plate.flow_max, "loss" => &mut p.plate.loss, "loss_exp" => &mut p.plate.loss_exp, "g_max" => &mut p.plate.g_max, "mix" => &mut p.plate.mix, "hand" => &mut p.plate.hand, "gain" => &mut p.plate.gain,
             _ => panic!("{k}?"),
         }) = x;
