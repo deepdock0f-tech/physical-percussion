@@ -24,7 +24,7 @@
 - `src/gran_cassa.rs` — Gran Cassa の物理モデル。`src/gran_cassa_table.rs` は `analysis/gc_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/GRAN_CASSA.md**
 - `src/tomtom.rs` — Tomtom。Gran Cassa の計算（`gran_cassa::Spec`）に、`src/tomtom_table.rs`（`analysis/tom_modes.py` が生成）と値を渡すだけ。説明は **docs/TOMTOM.md**。測定は `src/bin/tom_measure.rs`
 - `src/bin/gc_measure.rs` — Gran Cassa の測定と WAV（`cargo run --release --bin gc_measure -- --wav DIR`）
-- `src/snare.rs` — Snare Drum の物理モデル。`src/snare_table.rs` は `analysis/sd_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/SNARE.md**。測定は `src/bin/sd_measure.rs`
+- `src/snare.rs` — Snare Drum の物理モデル。`src/snare_table.rs` は `analysis/sd_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/SNARE.md**。測定は `src/bin/sd_measure.rs`。フープを使う奏法（F・G・B）は `src/snare_rim.rs`、フープと胴の揺れ方は `src/snare_rim_table.rs`（`analysis/sd_rim.py` が生成、手で書き換えない）（docs/SNARE.md §10）
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
 - `src/bin/rack_load.rs` — 全スロットの負荷（無音時・1音のあと）と、変更前後の音を比べるための書き出し

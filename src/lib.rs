@@ -21,6 +21,8 @@ pub mod module;
 pub mod placeholder;
 pub mod rack;
 pub mod snare;
+pub mod snare_rim;
+pub mod snare_rim_table;
 pub mod snare_table;
 pub mod snare_free_table;
 pub mod tomtom;
