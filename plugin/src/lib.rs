@@ -133,6 +133,9 @@ pub struct SlotParams {
     /// the snares on or thrown off (Snare Drum)
     #[id = "snares"]
     pub snares: BoolParam,
+    /// a hand on the instrument, as CC64's value: 0..63 on it (muted), 64..127 off it
+    #[id = "mute"]
+    pub mute: IntParam,
 }
 impl SlotParams {
     fn new(k: usize, cfg: SlotConfig) -> Self {
@@ -162,6 +165,9 @@ impl SlotParams {
             custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
             muffle: BoolParam::new(format!("Slot {n} muffle"), false),
             snares: BoolParam::new(format!("Slot {n} snares"), true),
+            mute: IntParam::new(format!("Slot {n} mute"), 127, IntRange::Linear { min: 0, max: 127 })
+                .with_value_to_string(Arc::new(|v| if v < 64 { "On".into() } else { "Off".into() }))
+                .with_string_to_value(Arc::new(|s| match s.trim().to_ascii_lowercase().as_str() { "on" => Some(0), "off" => Some(127), s => s.parse().ok() })),
             channel: IntParam::new(format!("Slot {n} MIDI channel"), (n as i32).min(16), IntRange::Linear { min: 1, max: 16 }).non_automatable(),
             // the octave base .. base + 11 must stay inside 0..127
             base: IntParam::new(format!("Slot {n} base note"), 24, IntRange::Linear { min: 0, max: 116 }).non_automatable()
@@ -194,6 +200,7 @@ impl SlotParams {
             custom_radius_mm: self.custom_radius.value() as f64,
             muffle: self.muffle.value(),
             snares: self.snares.value(),
+            mute: self.mute.value().clamp(0, 127) as u8,
         }
     }
 }
@@ -376,7 +383,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 17 + 3);
+        assert_eq!(ids.len(), MAX_SLOTS * 18 + 3);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

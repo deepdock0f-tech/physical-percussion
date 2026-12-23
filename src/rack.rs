@@ -133,13 +133,9 @@ impl Rack {
                     }
                 }
                 if cc == CC_DAMP {
-                    let hand = v < 0.5;
-                    if hand && !self.chans[ci].hand {
-                        for (m, s) in self.slots.iter_mut().zip(ss) {
-                            if let Some(m) = m { if s.channel as usize == ci { m.hand_down(); } }
-                        }
+                    for (m, s) in self.slots.iter_mut().zip(ss) {
+                        if let Some(m) = m { if s.channel as usize == ci { m.set_mute((v * 127.0).round() as u8); } }
                     }
-                    self.chans[ci].hand = hand;
                 }
             }
             Msg::NoteOn { key, vel } => {
@@ -433,6 +429,31 @@ mod tests {
         rack.process(&rs, &ss, &mut l, &mut r);
         assert_eq!(a, l);
         assert!(peak(&a) > 0.0);
+    }
+
+    /// The slot's mute parameter does what CC64 does, stopping what sounds included; the one moved last holds.
+    #[test]
+    fn mute_parameter_and_cc64() {
+        let by_cc = take(1, 9600, &|r, _| { cc(r, 1, 64, 63); note(r, 0, 1, 24) });
+        assert_eq!(by_cc, take(1, 9600, &|r, ss| { ss[1].mute = 63; note(r, 0, 1, 24) }));
+        let open = take(1, 9600, &|r, _| note(r, 0, 1, 24));
+        assert_eq!(open, take(1, 9600, &|r, ss| { ss[1].mute = 64; note(r, 0, 1, 24) }));
+        assert_eq!(open, take(1, 9600, &|r, ss| { ss[1].mute = 0; cc(r, 1, 64, 127); note(r, 0, 1, 24) }), "the CC moved last");
+        // both stop a ringing drum alike; without them it rings on
+        let tail = |how: u8| {
+            let (mut rack, rs, mut ss) = setup();
+            note(&mut rack, 0, 0, 24);
+            run(&mut rack, &rs, &ss, 9600);
+            match how { 1 => cc(&mut rack, 0, 64, 0), 2 => ss[0].mute = 0, _ => {} }
+            run(&mut rack, &rs, &ss, 24000);
+            let p = run(&mut rack, &rs, &ss, 4800);
+            // the parameter moved after the CC takes over
+            if how == 1 { ss[0].mute = 100; run(&mut rack, &rs, &ss, 64); assert!(!rack.slots[0].as_ref().unwrap().hand); }
+            p
+        };
+        let (rings, cc64, knob) = (tail(0), tail(1), tail(2));
+        assert_eq!(cc64, knob);
+        assert!(knob < 0.2 * rings, "{knob} after the knob, {rings} without");
     }
 
     /// Snares and hand moving all the time under strokes on every key at 127, close up: below full scale.
