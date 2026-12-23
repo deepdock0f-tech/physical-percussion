@@ -38,7 +38,7 @@ pub const CC_POSITION: u8 = 20;
 pub const CC_BEATER: u8 = 21;
 /// snares (Snare Drum): 0..63 off, 64..127 on
 pub const CC_SNARES: u8 = 22;
-/// as physical-timpani's: 0..63 a hand on the instrument, 64..127 off it
+/// as physical-timpani's: 0..63 a hand on the instrument, 64..127 off it (for the Piatti a sustain pedal: `Kind::hand_waits`)
 pub const CC_DAMP: u8 = 64;
 
 /// Values for the whole rack, read once per block.
@@ -374,9 +374,10 @@ mod tests {
         }
     }
 
-    /// The Piatti with the hand on (CC64): what a key plays is the usual sound until the key is released, then the plates go to the chest.
+    /// CC64 is a sustain pedal for the Piatti. Up: what a key plays is the usual sound until the key is released, then the plates go to the
+    /// chest; down: it rings on.
     #[test]
-    fn piatti_hand_waits_for_the_key() {
+    fn piatti_cc64_is_a_sustain_pedal() {
         const CH: u8 = 5;
         let rms = |x: &[f32]| (x.iter().map(|v| (v * v) as f64).sum::<f64>() / x.len() as f64).sqrt();
         let off = |r: &mut Rack, t: u32, key: u8| r.push_event(Event { t, ch: CH, msg: Msg::NoteOff { key } });
@@ -387,12 +388,19 @@ mod tests {
             let (a, b) = (rms(&free[52800..]), rms(&hand[52800..]));
             assert!(a > 1e-5 && b < 0.03 * a, "key {key}: half a second after its release {a} {b}");
         }
+        // 0..63 is up, 64..127 down; with no CC64 at all the slot's parameter counts, and the Piatti's starts as a pedal that is up
+        let play = |r: &mut Rack| { note(r, 0, CH, 24); off(r, 14400, 24) };
+        let (up, down) = (take(CH, 48000, &|r, _| { cc(r, CH, 64, 0); play(r) }), take(CH, 48000, &|r, _| { cc(r, CH, 64, 127); play(r) }));
+        assert!(rms(&up[38400..]) < 0.03 * rms(&down[38400..]));
+        assert_eq!(up, take(CH, 48000, &|r, _| { cc(r, CH, 64, 63); play(r) }));
+        assert_eq!(down, take(CH, 48000, &|r, _| { cc(r, CH, 64, 64); play(r) }));
+        assert_eq!(up, take(CH, 48000, &|r, ss| { ss[CH as usize].mute = crate::kind::Kind::Piatti.default_mute(); play(r) }), "no CC64 yet");
         // a very short note is still a whole crash, and then stops
         let short = take(CH, 48000, &|r, _| { cc(r, CH, 64, 0); note(r, 0, CH, 24); off(r, 480, 24) });
         let free = take(CH, 48000, &|r, _| note(r, 0, CH, 24));
         assert_eq!(short[..4800], free[..4800]);
         assert!(rms(&short[33600..]) < 0.03 * rms(&free[33600..]));
-        // the hand comes while a key is held: it waits; with no key down: it stops the ring at once
+        // the pedal goes up while a key is held: the sound waits for the key; with no key down: it stops at once
         let late = take(CH, 72000, &|r, _| { note(r, 0, CH, 24); r.push_event(Event { t: 14400, ch: CH, msg: Msg::Cc { cc: 64, value: 0.0 } }); off(r, 28800, 24) });
         let free = take(CH, 72000, &|r, _| { note(r, 0, CH, 24); off(r, 4800, 24) });
         let now = take(CH, 72000, &|r, _| { note(r, 0, CH, 24); off(r, 4800, 24); r.push_event(Event { t: 14400, ch: CH, msg: Msg::Cc { cc: 64, value: 0.0 } }) });

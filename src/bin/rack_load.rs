@@ -16,7 +16,7 @@ type Settings = [SlotSettings; MAX_SLOTS];
 fn settings(cfg: &[SlotConfig; MAX_SLOTS], dist: f64) -> Settings {
     std::array::from_fn(|i| {
         let mut s = SlotSettings { channel: i as u8, distance: dist, ..Default::default() };
-        if let Some((k, _)) = cfg[i] { s.pan = k.default_pan(); s.position = k.default_position(); s.roll_rate = k.default_roll_rate(); }
+        if let Some((k, _)) = cfg[i] { s.pan = k.default_pan(); s.position = k.default_position(); s.mute = k.default_mute(); s.roll_rate = k.default_roll_rate(); }
         s
     })
 }

@@ -115,7 +115,12 @@ impl Kind {
 
     /// The hand (CC64) waits for the key: what is played rings as usual while its key is held and is stopped when the key is
     /// released (owner 2026-12-23: the plates go to the chest; quick passages are then written with the note lengths alone).
+    /// Seen from the player's side this is a sustain pedal: up (0..63) = the key ends the sound, down (64..127) = it rings on.
     pub fn hand_waits(self) -> bool { self == Kind::Piatti }
+
+    /// The slot's mute parameter where nothing has moved it (0..63: the hand on, 64..127: off it). For the Piatti CC64 is a sustain
+    /// pedal, and one that was never pressed is up: the sound stops with its key (owner 2026-12-23).
+    pub fn default_mute(self) -> u8 { if self.hand_waits() { 0 } else { 127 } }
 
     /// One line on what the plain stroke (C) is, and its roll (C#), for the plugin's Keys tab.
     pub fn hit_about(self) -> (&'static str, &'static str) {
