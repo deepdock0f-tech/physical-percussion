@@ -73,6 +73,9 @@ pub struct RimParams {
     /// A/D: with pressed hoops, the loss factors of the rods with their threads and washers and of the head's collar under
     /// the hoop, of the stick's wood in shear; and the modes also lose what they radiate
     pub j_eta: f64, pub c_eta: f64, pub shear_eta: f64, pub rad_loss: f64,
+    /// A: with pressed hoops, of the maple shell: 0.0083 along the grain (Ono and Norimoto's relation, docs/SNARE.md §10.3),
+    /// with a little for the plies across it
+    pub ply_eta: f64,
     /// the direction in which the stick pushes the head in the drum's modes: −1 inwards (the tables count outwards), +1 as
     /// the plain stroke does (docs/SNARE.md §10.7)
     pub push: f64,
@@ -92,7 +95,7 @@ impl Default for RimParams {
             r_shot: 0.55, shot_gap: 1.0e-3, v_shot: 1.8,
             r_cross: 0.45, x_cross: 0.31, x_palm: 0.05, t_palm: 0.12, v_cross: 1.0, palm: 0.05,
             r_two: 0.2, x_hit: 0.12, x_hold: 0.34, x_two: 0.05, v_two: 1.1, hand_c_two: 5.0, k_wood: 1.0e8, k_cross: 1.0e8, k_bead: 7e7, free_loss: true, theta: 50f64.to_radians(),
-            h_eta: 0.002, s_eta: 0.016, j_eta: 0.05, c_eta: 0.05, shear_eta: 0.03, rad_loss: 1.0,
+            h_eta: 0.002, s_eta: 0.016, j_eta: 0.02, c_eta: 0.02, shear_eta: 0.03, rad_loss: 1.0, ply_eta: 0.011,
             push: -1.0,
             g_stick: 1.0, g_hoop: 1.0, g_shell: 1.0,
         }
@@ -224,7 +227,7 @@ impl Rim {
                 let rad = (m.shell * p.g_shell).hypot(m.hoops * p.g_hoop);
                 // the drum on its stand (below 60 Hz) is strongly damped
                 let g = if m.f < 60.0 { 0.5 * w }
-                    else if k == 1 { 0.5 * w * (m.wood * p.s_eta + m.rods * p.j_eta + m.collar * p.c_eta + (1.0 - m.wood - m.rods - m.collar) * p.h_eta) + p.rad_loss * 2.0 * PI * (rad * w).powi(2) / (RHO_AIR * C_AIR) }
+                    else if k == 1 { 0.5 * w * (m.wood * p.ply_eta + m.rods * p.j_eta + m.collar * p.c_eta + (1.0 - m.wood - m.rods - m.collar) * p.h_eta) + p.rad_loss * 2.0 * PI * (rad * w).powi(2) / (RHO_AIR * C_AIR) }
                     else { 0.5 * (m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta) * w };
                 (m.f, g, rad)
             }), dt),
