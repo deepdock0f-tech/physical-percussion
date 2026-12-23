@@ -27,19 +27,23 @@ impl Event {
     fn prio(&self) -> u8 { match self.msg { Msg::Cc { .. } => 0, Msg::NoteOff { .. } => 1, Msg::NoteOn { .. } => 2 } }
 }
 
+// The CC numbers are fixed (owner 2026-12-23). Values are kept per MIDI channel (docs/SPEC.md §4–§4h).
+/// strength of a held roll's strokes
+pub const CC_ROLL_DYN: u8 = 11;
+/// roll speed: 0 = the slot's setting, 1..127 slow to fast
+pub const CC_ROLL_SPEED: u8 = 19;
+/// strike position: 0 = centre, 64 = usual spot, 127 = edge (Snare Drum: Auto)
+pub const CC_POSITION: u8 = 20;
+/// beater: 0..127 split evenly among the instrument's beaters
+pub const CC_BEATER: u8 = 21;
+/// snares (Snare Drum): 0..63 off, 64..127 on
+pub const CC_SNARES: u8 = 22;
+/// as physical-timpani's: 0..63 a hand on the instrument, 64..127 off it
+pub const CC_DAMP: u8 = 64;
+
 /// Values for the whole rack, read once per block.
 #[derive(Clone, Copy, Debug)]
 pub struct RackSettings {
-    pub cc_roll_dyn: u8,
-    pub cc_roll_speed: u8,
-    /// strike position CC (0 = centre, 64 = usual spot, 127 = edge), per channel
-    pub cc_position: u8,
-    /// beater CC: 0..127 split evenly among the instrument's beaters, per channel
-    pub cc_beater: u8,
-    /// snares CC (Snare Drum): 0..63 off, 64..127 on, per channel
-    pub cc_snares: u8,
-    /// damp CC, as physical-timpani's: 0..63 a hand on the instruments, 64..127 off them, per channel
-    pub cc_damp: u8,
     pub tempo_bpm: f64,
     pub humanize: f64,
     /// linear
@@ -52,7 +56,7 @@ pub struct RackSettings {
     pub snare_scatter: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, cc_snares: 22, cc_damp: 64, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
+    fn default() -> Self { RackSettings { tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
 }
 
 pub struct Rack {
@@ -108,27 +112,27 @@ impl Rack {
         match e.msg {
             Msg::Cc { cc, value } => {
                 let v = value.clamp(0.0, 1.0) as f64;
-                if cc == rs.cc_roll_dyn { self.chans[ci].roll_dyn = Some(v); }
-                if cc == rs.cc_roll_speed {
+                if cc == CC_ROLL_DYN { self.chans[ci].roll_dyn = Some(v); }
+                if cc == CC_ROLL_SPEED {
                     let n = (v * 127.0).round();
                     self.chans[ci].roll_speed = if n < 0.5 { None } else { Some((n - 1.0) / 126.0) };
                 }
-                if cc == rs.cc_position {
+                if cc == CC_POSITION {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_position(v); } }
                     }
                 }
-                if cc == rs.cc_beater {
+                if cc == CC_BEATER {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_beater_cc(v); } }
                     }
                 }
-                if cc == rs.cc_snares {
+                if cc == CC_SNARES {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_snares(v >= 0.5); } }
                     }
                 }
-                if cc == rs.cc_damp {
+                if cc == CC_DAMP {
                     let hand = v < 0.5;
                     if hand && !self.chans[ci].hand {
                         for (m, s) in self.slots.iter_mut().zip(ss) {

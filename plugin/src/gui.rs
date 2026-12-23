@@ -1,16 +1,15 @@
 //! Editor (egui), in physical-timpani's colours and knobs. Laid out after the owner's mock-up (2026-12-20): the banner, the slots in use
 //! down the left (+ Add instrument), the selected slot on the right (Duplicate / Remove, instrument / size / channel / keys,
-//! tabs Playing / Spatial / Keys / CC). Knobs: drag up /
+//! tabs Playing / Spatial / Keys). Knobs: drag up /
 //! down (Shift = fine), double-click = default. The GUI only reads and sets parameters.
 use crate::{KindP, PercussionParams, SlotParams, KIND_P};
 use egui::{self, Color32, Pos2, RichText, Sense, Stroke, Vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
-use nice_plug_egui::widgets::ParamSlider;
 use nice_plug_egui::NiceEguiApp;
 use percussion_core::keymap::note_name;
 use percussion_core::kind::MAX_BEATERS;
-use percussion_core::rack::MAX_SLOTS;
+use percussion_core::rack::{CC_BEATER, CC_DAMP, CC_POSITION, CC_ROLL_DYN, CC_ROLL_SPEED, CC_SNARES, MAX_SLOTS};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -62,19 +61,21 @@ const ACCENT: Color32 = Color32::from_rgb(214, 170, 92);
 /// A round knob in the look of the owner's reference (grey body, dark pointer dot), with its name above and value below.
 /// `snap` maps a normalized value to an allowed one (the pedal: whole semitones). The arc starts at the default
 /// (centre for a pan).
-fn knob<P: Param>(ui: &mut egui::Ui, label: &str, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>) {
+fn knob<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>) {
     knob_t(ui, label, p, setter, d, snap, None)
 }
 
 /// `text` replaces the value shown under the knob (with a warning colour when it says the value is limited).
-fn knob_t<P: Param>(ui: &mut egui::Ui, label: &str, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>, text: Option<(String, bool)>) {
+fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>, text: Option<(String, bool)>) {
+    let label = label.into();
+    let unnamed = label.is_empty();
     let w = (d + 30.0).max(68.0).max(KNOB_CELL.with(|c| c.get()));
-    ui.allocate_ui_with_layout(Vec2::new(w, d + if label.is_empty() { 30.0 } else { 56.0 }), egui::Layout::top_down(egui::Align::Center), |ui| {
+    ui.allocate_ui_with_layout(Vec2::new(w, d + if unnamed { 30.0 } else { 56.0 }), egui::Layout::top_down(egui::Align::Center), |ui| {
         ui.set_width(w);
-        if !label.is_empty() { ui.label(RichText::new(label).size(11.5)); }
-        ui.add_space(if label.is_empty() { 5.0 } else { 7.0 }); // the arc sits outside the knob: keep it clear of the name above and the value below
+        if !unnamed { ui.label(label); }
+        ui.add_space(if unnamed { 5.0 } else { 7.0 }); // the arc sits outside the knob: keep it clear of the name above and the value below
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click_and_drag());
-        ui.add_space(if label.is_empty() { 2.0 } else { 5.0 });
+        ui.add_space(if unnamed { 2.0 } else { 5.0 });
         let id = resp.id.with("drag");
         if resp.drag_started() {
             setter.begin_set_parameter(p);
@@ -212,30 +213,65 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
 
 fn keys_text(base: i32) -> String { format!("{} – {}", note_name(base.clamp(0, 116) as u8), note_name((base + 11).clamp(11, 127) as u8)) }
 
-/// The slot's octave drawn as a keyboard: what each white key strikes, which black keys roll; free keys are dark.
-fn keyboard(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 84.0), Sense::hover());
+/// The slot's key switches: its octave as an upright keyboard at the left, as in a piano roll (B at the top), and on each
+/// key's row the note, the stroke's name and a few words on it. Free keys are dim.
+fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
+    const ROW: f32 = 27.0;
+    const KEY_W: f32 = 110.0;
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0 * ROW), Sense::hover());
     let painter = ui.painter_at(r);
-    let w = r.width() / 7.0;
-    let (ink, faint) = (Color32::from_rgb(30, 25, 20), Color32::from_rgb(120, 110, 100));
-    let extra = kind.extra_names();
-    // the white keys C D E F G A B, their offsets and strokes
-    for (i, off) in [0, 2, 4, 5, 7, 9, 11].into_iter().enumerate() {
-        let name = match i { 0 => "Hit", 1 | 2 => "", _ => if kind.extra_has_single(i as u8 - 3) { extra[i - 3] } else { "" } };
+    let font = egui::FontId::proportional;
+    // height above the bottom of the keyboard, in rows, to y
+    let y = |rows: f32| r.bottom() - rows * ROW;
+    // name and description of each key ("" = free)
+    let (hit, roll) = kind.hit_about();
+    let row = |off: usize| -> (String, String) {
+        match off {
+            0 => ("Hit".into(), hit.into()),
+            1 if kind.has_roll() => ("Roll".into(), roll.into()),
+            5 | 7 | 9 | 11 => { let i = (off as u8 - 5) / 2; if kind.extra_has_single(i) { (kind.extra_names()[i as usize].into(), kind.extra_about(i).into()) } else { Default::default() } }
+            6 | 8 | 10 => {
+                let i = (off as u8 - 6) / 2;
+                let name = kind.extra_names()[i as usize];
+                if !kind.extra_has_roll(i) { Default::default() }
+                else if kind.extra_has_single(i) { (format!("{name}: roll"), "hold the key".into()) } // the roll of the key below
+                else { (name.into(), kind.extra_about(i).into()) }
+            }
+            _ => Default::default(),
+        }
+    };
+    let (dim, line) = (Color32::from_rgb(98, 89, 80), Stroke::new(1.0, Color32::from_rgb(40, 34, 29)));
+    // the white keys, C at the bottom: they meet halfway behind the black keys
+    for (off, from, to) in [(0, 0.0, 1.5), (2, 1.5, 3.5), (4, 3.5, 5.0), (5, 5.0, 6.5), (7, 6.5, 8.5), (9, 8.5, 10.5), (11, 10.5, 12.0)] {
+        let used = !row(off).0.is_empty();
+        let key = egui::Rect::from_min_max(Pos2::new(r.left(), y(to)), Pos2::new(r.left() + KEY_W, y(from)));
+        painter.rect(key, 2.0, if used { Color32::from_rgb(222, 214, 202) } else { Color32::from_rgb(84, 77, 70) }, Stroke::new(1.0, Color32::from_rgb(24, 20, 17)), egui::StrokeKind::Inside);
+    }
+    for off in [1, 3, 6, 8, 10] {
+        let used = !row(off).0.is_empty();
+        let key = egui::Rect::from_min_max(Pos2::new(r.left(), y(off as f32 + 1.0) + 1.0), Pos2::new(r.left() + KEY_W * 0.62, y(off as f32) - 1.0));
+        painter.rect(key, 2.0, if used { Color32::from_rgb(20, 17, 15) } else { Color32::from_rgb(58, 52, 47) }, Stroke::new(1.0, if used { ACCENT } else { Color32::from_rgb(24, 20, 17) }), egui::StrokeKind::Inside);
+    }
+    for off in 0..12 {
+        let (name, about) = row(off);
         let used = !name.is_empty();
-        let key = egui::Rect::from_min_size(r.min + Vec2::new(w * i as f32 + 1.0, 0.0), Vec2::new(w - 2.0, r.height()));
-        painter.rect(key, 3.0, if used { Color32::from_rgb(222, 214, 202) } else { Color32::from_rgb(44, 38, 33) }, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-        let text = if used { name } else { "free" };
-        let g = painter.layout(text.to_string(), egui::FontId::proportional(11.0), if used { ink } else { faint }, w - 10.0);
-        painter.galley(Pos2::new(key.left() + 6.0, key.bottom() - 18.0 - g.size().y), g, ink);
-        painter.text(key.left_bottom() + Vec2::new(6.0, -4.0), egui::Align2::LEFT_BOTTOM, note_name((base + off).clamp(0, 127) as u8), egui::FontId::proportional(10.0), if used { Color32::from_rgb(110, 95, 78) } else { faint });
+        let mid = y(off as f32 + 0.5);
+        let x = r.left() + KEY_W + 16.0;
+        if off > 0 { painter.hline(x..=r.right(), y(off as f32), line); }
+        let put = |x: f32, text: &str, size: f32, col: Color32| { painter.text(Pos2::new(x, mid), egui::Align2::LEFT_CENTER, text, font(size), col); };
+        put(x, &note_name((base + off as i32).clamp(0, 127) as u8), 11.5, if used { ACCENT } else { dim });
+        put(x + 46.0, if used { &name } else { "free" }, if used { 14.0 } else { 11.5 }, if used { Color32::from_rgb(238, 232, 224) } else { dim });
+        put(x + 220.0, &about, 12.0, Color32::from_rgb(170, 160, 148));
     }
-    // the black keys: the roll of the white key on their left
-    for (i, roll) in [(0, kind.has_roll()), (1, false), (3, kind.extra_has_roll(0)), (4, kind.extra_has_roll(1)), (5, kind.extra_has_roll(2))] {
-        let key = egui::Rect::from_center_size(Pos2::new(r.left() + w * (i as f32 + 1.0), r.top() + 14.0), Vec2::new(w * 0.5, 28.0));
-        painter.rect(key, 3.0, if roll { Color32::from_rgb(20, 17, 15) } else { Color32::from_rgb(58, 51, 45) }, Stroke::new(1.0, if roll { ACCENT } else { LINE }), egui::StrokeKind::Inside);
-        painter.text(key.center(), egui::Align2::CENTER_CENTER, if roll { "Roll" } else { "free" }, egui::FontId::proportional(10.5), if roll { ACCENT } else { faint });
-    }
+}
+
+/// A control's name with the number of the CC that moves it, small and grey, after it.
+fn with_cc(name: &str, size: f32, strong: bool, cc: Option<u8>) -> egui::text::LayoutJob {
+    let mut j = egui::text::LayoutJob::default();
+    let col = if strong { Color32::from_rgb(242, 236, 226) } else { Color32::from_rgb(225, 220, 212) };
+    j.append(name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(size), col));
+    if let Some(cc) = cc { j.append(&format!("CC{cc}"), 6.0, egui::TextFormat::simple(egui::FontId::proportional(9.5), Color32::from_rgb(140, 128, 114))); }
+    j
 }
 
 /// Tabs of the selected slot's panel.
@@ -262,7 +298,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
     let tab_id = ui.scope_id().with("tab");
     let mut sel: usize = ui.data(|m| m.get_temp(sel_id)).unwrap_or(0).min(MAX_SLOTS - 1);
     let first_tab = match std::env::var("GUI_TAB").ok().filter(|_| cfg!(test)).as_deref() { Some("spatial") => Tab::Spatial, Some("keys") => Tab::Keys, _ => Tab::Playing };
-    let mut tab: Tab = ui.data(|m| m.get_temp(tab_id)).or_else(|| if cfg!(test) { ui.data(|m| m.get_temp(egui::Id::new("first_tab"))) } else { None }).unwrap_or(first_tab);
+    let mut tab: Tab = ui.data(|m| m.get_temp(tab_id)).or_else(|| if cfg!(test) { ui.data(|m| m.get_temp(egui::Id::unique("first_tab"))) } else { None }).unwrap_or(first_tab);
     let active: Vec<usize> = (0..MAX_SLOTS).filter(|&k| p.slots[k].kind.value() != KindP::Off).collect();
     if !active.contains(&sel) { if let Some(&k) = active.first() { sel = k; } }
 
@@ -383,7 +419,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
             // tabs
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 30.0;
-                for (t, name) in [(Tab::Playing, "Playing"), (Tab::Spatial, "Spatial"), (Tab::Keys, "Keys / CC")] {
+                for (t, name) in [(Tab::Playing, "Playing"), (Tab::Spatial, "Spatial"), (Tab::Keys, "Keys")] {
                     let on = tab == t;
                     let r = ui.add(egui::Label::new(RichText::new(name).size(15.0).color(if on { ACCENT } else { Color32::from_rgb(170, 160, 148) })).sense(Sense::click()));
                     if on { ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 5.0, Stroke::new(2.0, ACCENT)); }
@@ -395,7 +431,8 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
 
             match tab {
                 Tab::Playing => {
-                    ui.label(RichText::new("Beater").size(13.5).strong());
+                    let choice = kind.beaters().iter().filter(|b| !b.is_reserved()).count() > 1; // CC21 has something to choose
+                    ui.label(with_cc("Beater", 13.5, true, choice.then_some(CC_BEATER)));
                     ui.horizontal(|ui| {
                         let cur = sl.beater.value();
                         let nb = kind.beaters().len() as i32;
@@ -422,19 +459,25 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         if kind == percussion_core::kind::Kind::Snare {
                             ui.add_space(24.0);
                             let mut b = sl.snares.value();
-                            if ui.checkbox(&mut b, "Snares on").on_hover_text(format!("Also by CC{}: 64–127 on, 0–63 off", p.cc_snares.value())).changed() { set(setter, &sl.snares, b); }
+                            if ui.checkbox(&mut b, with_cc("Snares on", 12.5, false, Some(CC_SNARES))).on_hover_text("CC22: 64–127 on, 0–63 off").changed() { set(setter, &sl.snares, b); }
                         }
                     });
                     if sl.beater.value() >= MAX_BEATERS as i32 {
                         ui.horizontal_top(|ui| {
                             ui.add_space(4.0);
-                            knob(ui, "Hardness", &sl.custom_hardness, setter, 34.0, None);
-                            knob(ui, "Mass", &sl.custom_mass, setter, 34.0, None);
-                            knob(ui, "Radius", &sl.custom_radius, setter, 34.0, None);
+                            knob(ui, RichText::new("Hardness").size(11.5), &sl.custom_hardness, setter, 34.0, None);
+                            knob(ui, RichText::new("Mass").size(11.5), &sl.custom_mass, setter, 34.0, None);
+                            knob(ui, RichText::new("Radius").size(11.5), &sl.custom_radius, setter, 34.0, None);
                         });
                     }
                     divider(ui);
-                    ui.label(RichText::new("Roll speed").size(13.5).strong());
+                    ui.horizontal(|ui| {
+                        ui.label(with_cc("Roll speed", 13.5, true, Some(CC_ROLL_SPEED)));
+                        if kind.has_roll() {
+                            ui.add_space(14.0);
+                            ui.label(with_cc("Roll strength", 11.5, false, Some(CC_ROLL_DYN)));
+                        }
+                    });
                     ui.horizontal(|ui| {
                         let tips = ["Strokes per second (the knob)", "Strokes per beat of the host tempo", "The knob's speed at middle dynamics, faster when louder"];
                         let cur = sl.roll_mode.value();
@@ -458,21 +501,21 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         KNOB_CELL.with(|c| c.set(84.0));
                         // the snare's position at its top is Auto (the spot follows the dynamics, docs/SPEC.md §4b)
                         if kind == percussion_core::kind::Kind::Snare && sl.position.value() as f64 >= percussion_core::snare::POSITION_AUTO {
-                            knob_t(ui, "Position", &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)));
+                            knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)));
                         } else {
-                            knob(ui, "Position", &sl.position, setter, 44.0, None);
+                            knob(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None);
                         }
                         if sl.roll_mode.value() == crate::RollModeP::Sync {
                             let t = format!("{} (sync)", DIV_NAMES[sl.roll_div.value() as usize]);
-                            knob_t(ui, "Roll speed", &sl.roll_rate, setter, 44.0, None, Some((t, false)));
+                            knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, Some((t, false)));
                         } else {
-                            knob(ui, "Roll speed", &sl.roll_rate, setter, 44.0, None);
+                            knob(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None);
                         }
-                        knob(ui, "Level", &sl.gain, setter, 44.0, None);
+                        knob(ui, RichText::new("Level").size(11.5), &sl.gain, setter, 44.0, None);
                         { let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 100.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, LINE)); }
                         // the rack's: the same for every slot
-                        knob(ui, "Humanize", &p.humanize, setter, 44.0, None);
-                        knob(ui, "Output", &p.gain, setter, 44.0, None);
+                        knob(ui, RichText::new("Humanize").size(11.5), &p.humanize, setter, 44.0, None);
+                        knob(ui, RichText::new("Output").size(11.5), &p.gain, setter, 44.0, None);
                         KNOB_CELL.with(|c| c.set(0.0));
                         ui.add_space(8.0);
                         // where the slot stands, with a way to its tab
@@ -485,14 +528,15 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             if ui.add(egui::Label::new(RichText::new("Open tab »").size(12.0).color(ACCENT)).sense(Sense::click())).clicked() { tab = Tab::Spatial; }
                         }); });
                     });
-                    ui.label(RichText::new("Humanize and Output are for all slots.").size(10.5).color(Color32::GRAY));
+                    ui.label(RichText::new(format!("CC{CC_DAMP}, a hand on the instrument: 0–63 stops the sound{}, 64–127 lets it ring.  ·  Humanize and Output are for all slots.",
+                        if kind.has_muted() { " and mutes the strokes" } else { "" })).size(10.5).color(Color32::GRAY));
                 }
                 Tab::Spatial => {
                     ui.horizontal_top(|ui| {
                         KNOB_CELL.with(|c| c.set(96.0));
-                        knob(ui, "Pan", &sl.pan, setter, 48.0, None);
+                        knob(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None);
                         ui.vertical(|ui| {
-                            knob(ui, "Distance", &sl.distance, setter, 48.0, None);
+                            knob(ui, RichText::new("Distance").size(11.5), &sl.distance, setter, 48.0, None);
                             let mut b = p.distance_level.value();
                             if ui.checkbox(&mut b, RichText::new("lowers level").size(11.0)).on_hover_text("Distance also lowers the level (1/d), for every slot").changed() {
                                 set(setter, &p.distance_level, b);
@@ -506,26 +550,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         .size(11.0).color(Color32::GRAY));
                 }
                 Tab::Keys => {
-                    ui.label(RichText::new("Keys").size(13.5).strong());
-                    keyboard(ui, kind, sl.base.value());
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("MIDI CC (numbers for all slots, values per MIDI channel)").size(13.5).strong());
-                    egui::Grid::new("more").num_columns(3).spacing([14.0, 6.0]).show(ui, |ui| {
-                        for (name, cc, what) in [
-                            ("Roll dynamics", &p.cc_roll_dyn, "strength of a held roll"),
-                            ("Roll speed", &p.cc_roll_speed, "0: the slot's setting, 1–127: slow to fast"),
-                            ("Strike position", &p.cc_position, "0 centre, 64 usual spot, 127 edge (snare: Auto)"),
-                            ("Beater", &p.cc_beater, "the instrument's beaters in order, evenly split"),
-                            ("Snares", &p.cc_snares, "Snare Drum: 0–63 off, 64–127 on"),
-                            ("Damp / mute", &p.cc_damp, "0–63 hand on: stops the sound, strokes are muted. 64–127 hand off"),
-                        ] {
-                            ui.label(name);
-                            ui.add(ParamSlider::for_param(cc, setter).with_width(110.0));
-                            ui.label(RichText::new(what).size(11.0).color(Color32::GRAY));
-                            ui.end_row();
-                        }
-                    });
-                    ui.label(RichText::new("Until a CC arrives, the slot's settings hold and the hand is off.").size(11.0).color(Color32::GRAY));
+                    key_list(ui, kind, sl.base.value());
                 }
             }
         });
@@ -557,7 +582,7 @@ mod tests {
         for (custom, tab) in [(false, Tab::Playing), (true, Tab::Playing), (true, Tab::Spatial), (true, Tab::Keys)] {
             if custom { set(&setter, &p.slots[0].beater, MAX_BEATERS as i32); }
             let ctx = egui::Context::default();
-            ctx.data_mut(|m| m.insert_temp(egui::Id::new("first_tab"), tab));
+            ctx.data_mut(|m| m.insert_temp(egui::Id::unique("first_tab"), tab));
             let mut right = 0f32; let mut bottom = 0f32;
             for _ in 0..3 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(WINDOW.0, WINDOW.1))), ..Default::default() };
@@ -645,6 +670,7 @@ mod tests {
         let fake = Fake; let setter = ParamSetter::new(&fake);
         if std::env::var("GUI_CUSTOM").is_ok() { set(&setter, &p.slots[0].beater, MAX_BEATERS as i32); }
         if std::env::var("GUI_SNARE").is_ok() { set_kind(&p.slots[0], &setter, crate::KindP::Snare); }
+        if let Some(k) = std::env::var("GUI_KIND").ok().and_then(|k| k.parse::<usize>().ok()) { set_kind(&p.slots[0], &setter, KIND_P[k]); }
         let ctx = egui::Context::default();
         style(&ctx);
         let banner = load_banner(&ctx);

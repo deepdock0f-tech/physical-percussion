@@ -198,26 +198,10 @@ impl SlotParams {
     }
 }
 
-fn cc_param(name: &str, default: i32) -> IntParam {
-    IntParam::new(name, default, IntRange::Linear { min: 0, max: 127 }).non_automatable()
-}
-
 #[derive(Params)]
 pub struct PercussionParams {
     #[nested(array, group = "Slot")]
     pub slots: [SlotParams; MAX_SLOTS],
-    #[id = "ccdyn"]
-    pub cc_roll_dyn: IntParam,
-    #[id = "ccspd"]
-    pub cc_roll_speed: IntParam,
-    #[id = "ccpos"]
-    pub cc_position: IntParam,
-    #[id = "ccbeat"]
-    pub cc_beater: IntParam,
-    #[id = "ccsnr"]
-    pub cc_snares: IntParam,
-    #[id = "ccdamp"]
-    pub cc_damp: IntParam,
     #[id = "human"]
     pub humanize: FloatParam,
     #[id = "gain"]
@@ -232,12 +216,6 @@ impl Default for PercussionParams {
         let cfg = rack::default_config();
         Self {
             slots: std::array::from_fn(|k| SlotParams::new(k, cfg[k])),
-            cc_roll_dyn: cc_param("CC roll dynamics", 11),
-            cc_roll_speed: cc_param("CC roll speed (0 = slot setting)", 19),
-            cc_position: cc_param("CC strike position", 20),
-            cc_beater: cc_param("CC beater", 21),
-            cc_snares: cc_param("CC snares", 22),
-            cc_damp: cc_param("CC damp", 64),
             humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
             gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
             distance_level: BoolParam::new("Distance lowers level", false),
@@ -342,12 +320,6 @@ impl Plugin for PhysPercussion {
 
         let p = &self.params;
         let rs = RackSettings {
-            cc_roll_dyn: p.cc_roll_dyn.value() as u8,
-            cc_roll_speed: p.cc_roll_speed.value() as u8,
-            cc_position: p.cc_position.value() as u8,
-            cc_beater: p.cc_beater.value() as u8,
-            cc_snares: p.cc_snares.value() as u8,
-            cc_damp: p.cc_damp.value() as u8,
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
             humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
@@ -404,7 +376,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 17 + 9);
+        assert_eq!(ids.len(), MAX_SLOTS * 17 + 3);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal
