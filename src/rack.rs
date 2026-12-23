@@ -374,6 +374,65 @@ mod tests {
         }
     }
 
+    /// The Piatti with the hand on (CC64): what a key plays is the usual sound until the key is released, then the plates go to the chest.
+    #[test]
+    fn piatti_hand_waits_for_the_key() {
+        const CH: u8 = 5;
+        let rms = |x: &[f32]| (x.iter().map(|v| (v * v) as f64).sum::<f64>() / x.len() as f64).sqrt();
+        let off = |r: &mut Rack, t: u32, key: u8| r.push_event(Event { t, ch: CH, msg: Msg::NoteOff { key } });
+        for key in [24u8, 25, 31] {
+            let free = take(CH, 72000, &|r, _| { note(r, 0, CH, key); off(r, 28800, key) });
+            let hand = take(CH, 72000, &|r, _| { cc(r, CH, 64, 0); note(r, 0, CH, key); off(r, 28800, key) });
+            assert_eq!(free[..28800], hand[..28800], "key {key}: held");
+            let (a, b) = (rms(&free[52800..]), rms(&hand[52800..]));
+            assert!(a > 1e-5 && b < 0.03 * a, "key {key}: half a second after its release {a} {b}");
+        }
+        // a very short note is still a whole crash, and then stops
+        let short = take(CH, 48000, &|r, _| { cc(r, CH, 64, 0); note(r, 0, CH, 24); off(r, 480, 24) });
+        let free = take(CH, 48000, &|r, _| note(r, 0, CH, 24));
+        assert_eq!(short[..4800], free[..4800]);
+        assert!(rms(&short[33600..]) < 0.03 * rms(&free[33600..]));
+        // the hand comes while a key is held: it waits; with no key down: it stops the ring at once
+        let late = take(CH, 72000, &|r, _| { note(r, 0, CH, 24); r.push_event(Event { t: 14400, ch: CH, msg: Msg::Cc { cc: 64, value: 0.0 } }); off(r, 28800, 24) });
+        let free = take(CH, 72000, &|r, _| { note(r, 0, CH, 24); off(r, 4800, 24) });
+        let now = take(CH, 72000, &|r, _| { note(r, 0, CH, 24); off(r, 4800, 24); r.push_event(Event { t: 14400, ch: CH, msg: Msg::Cc { cc: 64, value: 0.0 } }) });
+        assert_eq!(late[..28800], free[..28800]);
+        assert!(rms(&late[52800..]) < 0.03 * rms(&free[52800..]) && rms(&now[38400..52800]) < 0.03 * rms(&free[38400..52800]));
+        // one of two keys released: the other still holds the sound
+        let two = take(CH, 48000, &|r, _| { cc(r, CH, 64, 0); note(r, 0, CH, 24); note(r, 24000, CH, 31); off(r, 26400, 24) });
+        assert!(rms(&two[43200..]) > 0.3 * rms(&take(CH, 48000, &|r, _| { note(r, 0, CH, 24); note(r, 24000, CH, 31) })[43200..]));
+    }
+    /// The Piatti's roll (C#) is one held sound: it follows CC11, a crash in between is followed by the roll again, and it ends with its key.
+    #[test]
+    fn piatti_roll_is_held() {
+        let (mut rack, rs, ss) = setup();
+        note(&mut rack, 0, 5, 25);
+        run(&mut rack, &rs, &ss, 96000); let on = run(&mut rack, &rs, &ss, 48000);
+        assert!(on > 1e-4 && !rack.slots[5].as_ref().unwrap().is_rolling());
+        cc(&mut rack, 5, 11, 10); run(&mut rack, &rs, &ss, 144000); let soft = run(&mut rack, &rs, &ss, 48000);
+        assert!(soft < 0.7 * on, "CC11: {on} -> {soft}");
+        cc(&mut rack, 5, 11, 100); note(&mut rack, 0, 5, 24); cc(&mut rack, 5, 11, 101);
+        let crash = run(&mut rack, &rs, &ss, 24000); assert!(crash > 3.0 * on, "a crash inside the roll: {crash} {on}");
+        run(&mut rack, &rs, &ss, 48000 * 7); let again = run(&mut rack, &rs, &ss, 48000);
+        assert!(again > 0.4 * on, "the roll after the crash: {on} -> {again}");
+        rack.push_event(Event { t: 0, ch: 5, msg: Msg::NoteOff { key: 25 } });
+        run(&mut rack, &rs, &ss, 48000 * 6); assert!(run(&mut rack, &rs, &ss, 9600) < 0.1 * again);
+        // and everything comes to rest
+        for _ in 0..60 { run(&mut rack, &rs, &ss, 48000); if rack.is_idle() { break; } }
+        assert!(rack.is_idle());
+    }
+    /// Strong crashes in quick succession add up to a steady level (at 20 a second about four times the peak of one) and no further.
+    #[test]
+    fn piatti_quick_crashes_do_not_run_away() {
+        let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+        let hit = |r: &mut Rack, t: u32| r.push_event(Event { t, ch: 5, msg: Msg::NoteOn { key: 24, vel: 1.0 } });
+        let one = peak(&take(5, 24000, &|r, _| hit(r, 0)));
+        for every in [480u32, 2400, 4800, 7200] {
+            let many = peak(&take(5, 96000, &|r, _| for i in 0..(90000 / every).min(40) { hit(r, i * every) }));
+            assert!(many < 6.0 * one && many < 1.0, "every {every}: {one} -> {many}");
+        }
+    }
+
     /// The scratch (G) sounds for as long as its key is held, up to the end of its way.
     #[test]
     fn scratch_ends_with_its_key() {

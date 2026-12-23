@@ -106,6 +106,7 @@ fn playing() {
         (Kind::GranCassa, "stroke", 24, false, 0, true), (Kind::GranCassa, "roll", 25, true, 0, true), (Kind::GranCassa, "rute roll", 25, true, 3, true), (Kind::GranCassa, "hoop, rute", 29, false, 3, true),
         (Kind::Tomtom, "stroke", 24, false, 0, true), (Kind::Tomtom, "roll", 25, true, 0, true), (Kind::Tomtom, "rimshot", 29, false, 0, true),
         (Kind::SuspCymbal, "stroke, yarn mallet", 24, false, 0, true), (Kind::SuspCymbal, "roll, yarn mallet", 25, true, 0, true), (Kind::SuspCymbal, "stroke, stick", 24, false, 1, true), (Kind::SuspCymbal, "roll, timpani mallet", 25, true, 4, true), (Kind::SuspCymbal, "edge", 26, false, 0, true), (Kind::SuspCymbal, "scratch", 31, false, 0, true), (Kind::SuspCymbal, "superball", 32, true, 0, true), (Kind::SuspCymbal, "bow", 34, true, 0, true),
+        (Kind::Piatti, "crash", 24, false, 0, true), (Kind::Piatti, "roll", 25, true, 0, true), (Kind::Piatti, "slide", 31, false, 0, true),
     ] {
         let label = format!("{} {name}", kind.name());
         if !label.contains(&only) { continue; }

@@ -1,4 +1,4 @@
-//! Piatti: two plates that meet. A trial (docs/PIATTI.md); the plugin still plays the stand-in sound.
+//! Piatti: two plates that meet (docs/PIATTI.md).
 //!
 //! - Each plate is a `cymbal::Cymbal` (thicker, from `piatti_table`), the second a little higher.
 //! - Each also moves as a whole (forward and back, tilting about two axes), led by a hand that holds it by a loose strap.
@@ -11,7 +11,9 @@
 //! `new` allocates; everything else does not.
 
 use crate::cymbal::{Cymbal, Params as Plate};
+use crate::keymap::Art;
 use crate::modal::{contact_force, dot32};
+use crate::model::{Hold, Model, Stroke};
 use crate::piatti_table::{P18, P20};
 
 /// places watched around each rim (about half of them lie over the other plate)
@@ -89,6 +91,8 @@ pub struct Piatti {
     damp_at: f64, near: bool, clock: u32, fast: f64,
     /// the roll: strength (< 0: none), its smoothed value, direction of the lean, unsteadiness, random numbers
     roll: f64, level: f64, lean: f64, sway: f64, slow: f64, rng: u64,
+    /// the strength of the roll the key asks for: it (re)starts once a crash or a slide is over
+    want: Option<f64>,
     /// the brush: time left and whole time (s; 0: none), strength
     brush: f64, brush_all: f64, strength: f64,
     /// for measurements: samples with a contact, number of separate touches, the largest force (N), largest number of places at once, last touch (s)
@@ -128,7 +132,7 @@ impl Piatti {
         for (i, q) in places.iter_mut().enumerate() { q.s = i as f64 * 0.0137; }
         let i = 0.25 * mass * a * a; // a disc about its diameter
         let whole = [Whole { m: [mass, i, i], ..Default::default() }; 2];
-        Piatti { p, dt, a, plates, whole, places, cross, moved, push, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
+        Piatti { p, dt, a, plates, whole, places, cross, moved, push, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, want: None, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
     }
 
     /// vel 0..1; `secco`: the plates go to the chest this long after the first touch (s)
@@ -144,6 +148,7 @@ impl Piatti {
         for w in &mut self.whole {
             w.x = [0.5 * open, 0.5 * twist, -0.5 * tilt]; w.v = [-0.5 * v * kiss, 0.0, 0.0];
         }
+        self.goal += self.clear();
         for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
         self.roll = -1.0; self.brush = 0.0; self.near = true; for c in &mut self.plates { c.meet(true); }
     }
@@ -154,6 +159,7 @@ impl Piatti {
             self.brush = 0.0; self.level = 0.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0;
             // brought near from outside, about a millimetre open
             for w in &mut self.whole { w.x = [0.0005 + 0.5 * self.p.roll_lean * self.a, 0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()]; w.v = [0.0; 3]; }
+            self.clear();
             for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
             if !self.near { self.near = true; for c in &mut self.plates { c.meet(true); } }
         }
@@ -167,8 +173,18 @@ impl Piatti {
         let tilt = p.brush_lean;
         let near = self.places.iter().map(|q| q.rest - tilt * q.pos[0].1.midpoint(q.pos[1].1)).fold(f64::MAX, f64::min);
         for w in &mut self.whole { w.x = [0.5 * (5e-5 - near), 0.0, -0.5 * tilt]; w.v = [0.0; 3]; }
+        self.clear();
         for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; }
         self.clock = 0; self.near = true; for c in &mut self.plates { c.meet(true); }
+    }
+    /// Plates that still ring are set further apart if their vibration would otherwise begin inside each other (nothing changes
+    /// for plates at rest); returns how far each was moved (m).
+    fn clear(&mut self) -> f64 {
+        for i in 0..2 { self.plates[i].moved(&mut self.moved[i]); }
+        let whole = &self.whole; let moved = &self.moved;
+        let least = self.places.iter().map(|q| q.rest + (0..2).map(|i| { let (w, r) = (&whole[i].x, q.pos[i]); w[0] + w[1] * r.0 + w[2] * r.1 + dot32(&q.phi[i], &moved[i]) }).sum::<f64>()).fold(f64::MAX, f64::min);
+        let by = 0.5 * (-least).max(0.0); if by > 0.0 { for w in &mut self.whole { w.x[0] += by; } }
+        by
     }
     fn lead_brush(&mut self) {
         let (p, dt) = (self.p, self.dt); self.brush -= dt;
@@ -231,13 +247,16 @@ impl Piatti {
     }
 
     pub fn tick(&mut self) -> f64 {
-        use crate::model::Model;
         // both plates are heard alike: after the stroke they are turned toward the audience
         let mut sum = self.plates[0].tick() + self.plates[1].tick();
         self.t += self.dt;
         // to the chest
         if self.touch >= 0.0 && self.roll < 0.0 && self.t - self.touch > self.damp_at { self.damp_at = f64::MAX; self.near = false; for c in &mut self.plates { c.meet(false); c.damp(); } }
-        if !self.near { return sum; }
+        if !self.near {
+            // the roll's key is down: the roll goes on once the crash is over (in the recording about 0.45 s after it)
+            if self.want.is_some() && self.t > 0.4 { self.roll(self.want); }
+            return sum;
+        }
         let (p, dt) = (self.p, self.dt);
         let rolling = self.roll >= 0.0; let brushing = self.brush > 0.0;
         let (rough, groove) = if rolling { (p.roll_rough, p.groove) } else if brushing { (p.brush_rough, p.brush_groove) } else { (p.rough, p.groove) };
@@ -290,6 +309,33 @@ impl Piatti {
         if since > self.dwell && self.t - self.stat.last > 0.03 { self.near = false; for c in &mut self.plates { c.meet(false); } }
         sum
     }
+}
+
+impl Model for Piatti {
+    fn strike(&mut self, s: Stroke) {
+        match s.art {
+            Art::Hit | Art::Muted => self.crash(s.vel, None),
+            Art::Extra(1) => self.brush(s.vel),
+            Art::Extra(_) => {}
+        }
+    }
+    fn hold(&mut self, h: Option<Hold>) {
+        self.want = h.map(|h| h.level);
+        // not into a crash or a slide that is still going on
+        if self.want.is_none() || self.roll >= 0.0 || !self.near { self.roll(self.want); }
+    }
+    /// to the chest, but no sooner than the stroke itself is over (the hands press on and part)
+    fn damp(&mut self) {
+        self.want = None; self.roll(None);
+        if self.brush > 0.0 { self.brush = 0.0; self.apart(); }
+        self.damp_at = self.dwell + 0.04;
+    }
+    fn silence(&mut self) {
+        for c in &mut self.plates { c.meet(false); c.silence(); }
+        self.near = false; self.want = None; self.roll = -1.0; self.brush = 0.0; self.damp_at = f64::MAX; self.touch = -1.0;
+    }
+    fn is_silent(&self) -> bool { !self.near && self.want.is_none() && self.plates.iter().all(|c| c.is_silent()) }
+    fn tick(&mut self) -> f64 { Piatti::tick(self) }
 }
 
 #[cfg(test)]

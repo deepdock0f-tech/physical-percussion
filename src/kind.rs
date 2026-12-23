@@ -84,7 +84,8 @@ impl Kind {
             Kind::Tomtom => ["Rimshot", "Shell", "", "", ""],
             Kind::Triangle => ["", "", "", "", ""],
             Kind::SuspCymbal => ["Bell", "Scratch", "", "", "Edge"],
-            Kind::Piatti => ["Soft clash", "Sizzle (zischend)", "Stick on plate", "", ""],
+            // soft clashes are soft strokes on C; one plate struck with a stick is a Suspended Cymbal slot (owner 2026-12-23)
+            Kind::Piatti => ["", "Slide (zischend)", "", "", ""],
             Kind::Tamtam => ["Scrape", "", "", "", ""],
             Kind::Slapstick => ["Soft", "", "", "", ""],
             // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
@@ -108,6 +109,13 @@ impl Kind {
     /// A white key whose one stroke is drawn over the instrument and takes its time: it ends at the end of the way,
     /// or earlier when the key is released (owner 2026-12-23: a scratch cannot go on like a roll).
     pub fn extra_drawn(self, i: u8) -> bool { self == Kind::SuspCymbal && i == 1 }
+
+    /// The roll (C#) is one sound that lasts as long as the key is held, not a series of strokes: the Piatti's plates rubbed together.
+    pub fn roll_held(self) -> bool { self == Kind::Piatti }
+
+    /// The hand (CC64) waits for the key: what is played rings as usual while its key is held and is stopped when the key is
+    /// released (owner 2026-12-23: the plates go to the chest; quick passages are then written with the note lengths alone).
+    pub fn hand_waits(self) -> bool { self == Kind::Piatti }
 
     /// One line on what the plain stroke (C) is, and its roll (C#), for the plugin's Keys tab.
     pub fn hit_about(self) -> (&'static str, &'static str) {
@@ -137,9 +145,7 @@ impl Kind {
             (Kind::SuspCymbal, 1) => "a metal stick drawn quickly outward over the grooves",
             (Kind::SuspCymbal, 4) => "the shoulder of a stick on the very edge",
             (Kind::Tamtam, 0) => "drawn across the metal",
-            (Kind::Piatti, 0) => "the two plates, lightly",
-            (Kind::Piatti, 1) => "the edges brought together to sizzle",
-            (Kind::Piatti, 2) => "one plate alone, with a stick",
+            (Kind::Piatti, 1) => "one edge drawn once across the other plate",
             (Kind::Slapstick, 0) => "a light slap",
             (Kind::Woodblocks, 0) => "the lower of the two blocks",
             (Kind::Tambourine, 0) => "the thumb rubbed along the head",
@@ -166,6 +172,8 @@ impl Kind {
             (k, i) if k.extra_held(i).is_some() => false,
             // a rimshot strikes the hoop and the head together: no roll (owner 2026-12-23); the snare rolls on C# only
             (Kind::Snare, _) | (Kind::Tomtom, 0) => false,
+            // the slide is one movement across the plate
+            (Kind::Piatti, 1) => false,
             (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
         }
     }
@@ -266,6 +274,6 @@ impl Kind {
 
     /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti)
     }
 }

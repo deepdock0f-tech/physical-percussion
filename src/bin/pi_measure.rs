@@ -1,4 +1,4 @@
-//! Piatti trial: one crash to a WAV and its numbers. Not part of the plugin.
+//! Piatti: one crash to a WAV and its numbers. Not part of the plugin.
 //!
 //!     cargo run --release --bin pi_measure -- out.wav size=0 vel=100 secs=3 [secco=0.3] [roll=start,length,strength] [field=value ...]
 use percussion_core::piatti::{Params, Piatti};
