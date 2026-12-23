@@ -17,6 +17,10 @@ use crate::piatti_table::{P18, P20};
 /// places watched around each rim (about half of them lie over the other plate)
 pub const POINTS: usize = 24;
 
+/// A place whose gap is open is looked at again only when it could have closed: no two points of the plates come together
+/// faster than this many times the speed at which their mean motion goes (sqrt(2 E / m)) and the plates themselves move.
+const REACH: f64 = 12.0;
+
 /// Values (class: docs/PIATTI.md §5).
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
@@ -58,7 +62,8 @@ impl Default for Params {
 }
 
 /// One place: the shape of each plate there, its position from the first / second centre (m), the rest gap (m)
-struct Place { phi: [Vec<f32>; 2], pos: [(f64, f64); 2], rest: f64, c: f64, d_prev: f64, f: f64, s: f64 }
+/// `wait`: samples during which it cannot close (see `REACH`)
+struct Place { wait: u32, phi: [Vec<f32>; 2], pos: [(f64, f64); 2], rest: f64, c: f64, d_prev: f64, f: f64, s: f64 }
 
 /// a plate as a whole: outward position (m), tilts (rad), and their speeds
 #[derive(Clone, Copy, Default)]
@@ -69,7 +74,7 @@ pub struct Piatti {
     plates: [Cymbal; 2], whole: [Whole; 2], places: Vec<Place>,
     /// the hands: time since the start (s; < 0: at rest), first touch, closing speed, goal of each plate, sliding speed
     t: f64, touch: f64, speed: f64, goal: f64, slide: f64, grooves: Vec<f32>,
-    damp_at: f64, near: bool,
+    damp_at: f64, near: bool, clock: u32, fast: f64,
     /// the roll: strength (< 0: none), its smoothed value, direction of the lean, unsteadiness, random numbers
     roll: f64, level: f64, lean: f64, sway: f64, slow: f64, rng: u64,
     /// for measurements: samples with a contact, number of separate touches, the largest force (N), largest number of places at once, last touch (s)
@@ -97,7 +102,7 @@ impl Piatti {
                 phi[rim] = plates[rim].place(1.0, ang, p.rc);
                 phi[face] = plates[face].place(r, pos[face].1.atan2(pos[face].0), p.rc);
                 let c = plates[0].give(&phi[0]) + plates[1].give(&phi[1]) + dt * dt * pos.iter().map(|q| (1.0 + 4.0 * (q.0 * q.0 + q.1 * q.1) / (a * a)) / mass).sum::<f64>();
-                places.push(Place { phi, pos, rest: p.bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
+                places.push(Place { wait: 0, phi, pos, rest: p.bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
             }
         }
         // unevenness of the grooves: numbers of standard deviation 1, read with straight lines between them
@@ -106,7 +111,7 @@ impl Piatti {
         for (i, q) in places.iter_mut().enumerate() { q.s = i as f64 * 0.0137; }
         let i = 0.25 * mass * a * a; // a disc about its diameter
         let whole = [Whole { m: [mass, i, i], ..Default::default() }; 2];
-        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
+        Piatti { p, dt, a, plates, whole, places, t: -1.0, touch: -1.0, speed: 0.0, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
     }
 
     /// vel 0..1; `secco`: the plates go to the chest this long after the first touch (s)
@@ -122,7 +127,7 @@ impl Piatti {
         for w in &mut self.whole {
             w.x = [0.5 * open, 0.5 * twist, -0.5 * tilt]; w.v = [-0.5 * v * p.kiss, 0.0, 0.0];
         }
-        for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; }
+        for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
         self.roll = -1.0; self.near = true; for c in &mut self.plates { c.meet(true); }
     }
     /// the roll: strength 0..1, None: the plates part and ring on
@@ -132,7 +137,7 @@ impl Piatti {
             self.level = 0.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0;
             // brought near from outside, about a millimetre open
             for w in &mut self.whole { w.x = [0.0005 + 0.5 * self.p.roll_lean * self.a, 0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()]; w.v = [0.0; 3]; }
-            for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; }
+            for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
             if !self.near { self.near = true; for c in &mut self.plates { c.meet(true); } }
         }
         self.roll = l.clamp(0.0, 1.0);
@@ -193,9 +198,18 @@ impl Piatti {
         let rolling = self.roll >= 0.0; let rough = if rolling { p.roll_rough } else { p.rough };
         if rolling { self.lead_roll(); } else { self.lead(); }
         let since = if self.touch < 0.0 { -1.0 } else { self.t - self.touch };
+        if self.clock == 0 {
+            // the fastest approach (m/s) for the next samples
+            self.clock = 64; let (e, _) = self.energy();
+            self.fast = 0.3 + REACH * (2.0 * e / self.whole[0].m[0]).sqrt();
+            for q in &mut self.places { q.wait = q.wait.min(1); }
+        }
+        self.clock -= 1;
+        let moving: f64 = self.whole.iter().map(|w| w.v[0].abs() + (w.v[1].abs() + w.v[2].abs()) * self.a).sum();
         let mut now = 0; let ds = self.slide * dt;
         for q in &mut self.places {
             q.s += ds;
+            if q.wait > 0 { q.wait -= 1; continue; }
             let open: f64 = q.rest + (0..2).map(|i| { let (w, r) = (&self.whole[i].x, q.pos[i]); w[0] + w[1] * r.0 + w[2] * r.1 }).sum::<f64>();
             if open > 0.012 { q.d_prev = -1e-3; q.f = 0.0; continue; } // out of reach of any vibration
             let g = q.s / p.groove; let (i, f) = (g as usize, g.fract()); let (g0, g1) = (self.grooves[i & 4095] as f64, self.grooves[(i + 1) & 4095] as f64);
@@ -203,6 +217,7 @@ impl Piatti {
             let free = bump - open - self.plates[0].at(&q.phi[0]) - self.plates[1].at(&q.phi[1]);
             let f = contact_force(free, q.c, p.k, 1.5, p.lambda, q.d_prev, dt, q.f);
             q.d_prev = free - q.c * f;
+            if free < 0.0 { q.wait = ((-free / ((self.fast + moving) * dt)) as u32).saturating_sub(1).min(64); }
             if f > 0.0 {
                 now += 1; if q.f == 0.0 { self.stat.touches += 1; }
                 self.stat.force = self.stat.force.max(f); self.stat.impulse += f * dt;
