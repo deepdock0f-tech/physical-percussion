@@ -64,7 +64,7 @@ impl Default for Params {
     fn default() -> Self {
         Params { plate: Plate { flow: 1.43e5, flow_max: 0.115, loss: 0.974, loss_exp: 0.519, g_max: 2.36, mix: 0.666, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 1.04, rc: 1.0e-3, v0: 0.05, v1: 3.44, tilt: 0.140, twist: 0.011, kiss: 0.423, kiss_v: 0.232, dwell_v: 0.0, tilt_v: 0.814, knuckle: 45.0, strap: 1.64,
             hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0724, part: 0.34, slide: 1.10, groove: 5.8e-4, rough: 2.28e-5,
-            roll_lean: 0.03, roll_turn: 1.0, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.3, roll_rough: 2.5e-5, roll_hold: 60.0,
+            roll_lean: 0.03, roll_turn: 1.0, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.3, roll_rough: 2.5e-5, roll_hold: 100.0,
             brush_t0: 0.40, brush_t1: 0.23, brush_way: 0.14, brush_press: 22.5, brush_hold: 32.0, brush_lean: 0.062, brush_groove: 5.5e-4, brush_rough: 3.1e-5 }
     }
 }
