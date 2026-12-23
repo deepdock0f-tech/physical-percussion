@@ -6,9 +6,9 @@
 //! only in where along the stick the two points lie, where the hand holds it and how it moves:
 //! - rimshot: the tip on the head and the shaft on the hoop in the same moment, the stick turning about the hand;
 //! - hoop alone: the shoulder of the stick on the hoop, no contact with the head;
-//! - closed rimshot (`Art::Extra(3)`; "cross stick" in English): the tip rests on the head under the hand, the stick
+//! - closed rimshot (`Art::Extra(1)`; "cross stick" in English): the tip rests on the head under the hand, the stick
 //!   turns about it and its butt half meets the hoop;
-//! - stick on stick (`Art::Extra(4)`; also "stick shot"): one stick rests with its tip on the head and its shaft on
+//! - stick on stick (`Art::Extra(2)`; also "stick shot"): one stick rests with its tip on the head and its shaft on
 //!   the hoop, the other strikes it. No hand on the head.
 //!
 //! The hoop belongs to the drum's body: both hoops, the tension rods, the lugs and the maple shell vibrate as one structure
@@ -38,8 +38,6 @@ const NM: usize = NB_ROD + 2;
 pub struct RimParams {
     /// false = these strokes sound as a plain stroke (as before)
     pub on: bool,
-    /// false = these strokes with the snares off (for measurements against drums without them)
-    pub wires: bool,
     // the stick (A: hickory, 5B size)
     pub len: f64, pub d: f64, pub e: f64, pub rho: f64,
     /// F: the wood's loss factor; the hand's damping (N s/m) where it holds the stick, for a held stick and for the
@@ -55,7 +53,7 @@ pub struct RimParams {
     pub r_shot: f64, pub shot_gap: f64, pub v_shot: f64,
     /// closed rimshot: the tip's r/a (beyond the centre), the contact and the palm (m from the tip), how
     /// long the stick is followed on the hoop (s), speed at the hoop × the plain stroke's; the palm lies on the head: this
-    /// share of the D key's hand and the E key's together. The palm's steady weight makes no sound and is left out
+    /// share of the muting hand and of the damping one together (CC64). The palm's steady weight makes no sound and is left out
     pub r_cross: f64, pub x_cross: f64, pub x_palm: f64, pub t_palm: f64, pub v_cross: f64, pub palm: f64,
     /// stick on stick: the resting stick's tip (r/a), where the other strikes it and where its hand holds it (m from its tip),
     /// the contact on the striking stick (m from its tip), speed × the plain stroke's, the resting hand's damping (N s/m)
@@ -88,7 +86,7 @@ pub struct RimParams {
 impl Default for RimParams {
     fn default() -> Self {
         RimParams {
-            on: true, wires: true,
+            on: true,
             len: 0.406, d: 0.015, e: 15.6e9, rho: 750.0,
             eta: 0.012, hand_c: 20.0, hand_c_cross: 30.0,
             k_hoop: 3.0e8, lambda_hoop: 0.12,
@@ -311,7 +309,7 @@ impl Rim {
 
     /// r/a of the tip on the head for this stroke, and the angle (the stick lies along a diameter through the player's side)
     pub fn tip(&self, art: Art, r_shot: f64) -> (f64, f64) {
-        if art == Art::Extra(3) { (self.p.r_cross, PI) } else if art == Art::Extra(4) { (self.p.r_two, 0.0) } else { (r_shot, 0.0) }
+        if art == Art::Extra(1) { (self.p.r_cross, PI) } else if art == Art::Extra(2) { (self.p.r_two, 0.0) } else { (r_shot, 0.0) }
     }
 
     /// Starts a stroke. `fill(w)` writes the head's shape at the tip and returns (compliance, displacement inwards) there.
@@ -319,7 +317,7 @@ impl Rim {
     pub fn strike(&mut self, art: Art, v: f64, r_tip: f64, radius: f64, k: f64, alpha: f64, lambda: f64, u: f64, fill: &mut dyn FnMut(&mut [f64]) -> (f64, f64)) {
         let p = self.p;
         let slot = self.rods.iter().position(|r| !r.on).unwrap_or_else(|| (0..RODS).max_by_key(|&i| self.rods[i].age).unwrap());
-        let (cross, shot, two) = (art == Art::Extra(3), art == Art::Extra(0), art == Art::Extra(4));
+        let (cross, shot, two) = (art == Art::Extra(1), art == Art::Extra(0), art == Art::Extra(2));
         let x_tip = 0.004;
         let (x_hoop, x_hand, hc) = if cross { (p.x_cross, p.x_palm, p.hand_c_cross) }
             else if two { (x_tip + (self.r_hoop - r_tip * radius).max(0.03), p.x_hold, p.hand_c_two) }
@@ -344,7 +342,7 @@ impl Rim {
         }
         r.rad = self.s_rad;
         // the hoop alone is tapped with the bead of the stick: its taper makes the tip light
-        let bead = art == Art::Extra(1);
+        let bead = art == Art::Extra(3);
         r.body = bead as usize;
         let (mut xc, mut rg) = ( 0.5 * p.len, p.len / 12f64.sqrt());
         if bead {

@@ -1,24 +1,24 @@
-//! Key layout inside one slot's octave (agreed 2026-12-18, docs/SPEC.md §2). The octave starts at the slot's base
-//! note; white keys are single strokes, black keys are rolls of the white key below.
+//! Key layout inside one slot's octave (agreed 2026-12-18, simplified 2026-12-23: docs/SPEC.md §2). The octave starts at the slot's base
+//! note; white keys are single strokes, black keys are rolls of the white key below. The keys say what is
+//! struck and how; the state of the instrument and of the player's hand (snares, damping, muting) is set by CCs.
 //!
 //! | offset | key | action |
 //! |---|---|---|
 //! | 0 | C  | hit |
 //! | 1 | C# | roll |
-//! | 2 | D  | muted hit |
-//! | 3 | D# | muted roll |
-//! | 4 | E  | damp (stop the ringing) |
+//! | 2, 3, 4 | D, D#, E | free (silent) |
 //! | 5 | F  | articulation 1 |
 //! | 6 | F# | articulation 1 roll |
 //! | 7 | G  | articulation 2 |
 //! | 8 | G# | articulation 2 roll |
 //! | 9 | A  | articulation 3 |
 //! | 10 | A# | articulation 3 roll |
-//! | 11 | B  | articulation 4, single strokes only (spare: used only by instruments that name one) |
+//! | 11 | B  | articulation 4, single strokes only (used only by instruments that name one) |
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Art {
     Hit,
+    /// the plain stroke with a hand on the instrument (the channel's CC64)
     Muted,
     /// instrument-specific articulation 0..=3 (keys F, G, A, B)
     Extra(u8),
@@ -27,7 +27,7 @@ pub enum Art {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAction {
     Play { art: Art, roll: bool },
-    Damp,
+    /// a free key: silent
     None,
 }
 
@@ -42,9 +42,6 @@ pub fn key_action(offset: u8) -> KeyAction {
     match offset {
         0 => KeyAction::Play { art: Art::Hit, roll: false },
         1 => KeyAction::Play { art: Art::Hit, roll: true },
-        2 => KeyAction::Play { art: Art::Muted, roll: false },
-        3 => KeyAction::Play { art: Art::Muted, roll: true },
-        4 => KeyAction::Damp,
         5 => KeyAction::Play { art: Art::Extra(0), roll: false },
         6 => KeyAction::Play { art: Art::Extra(0), roll: true },
         7 => KeyAction::Play { art: Art::Extra(1), roll: false },
@@ -82,8 +79,7 @@ mod tests {
             let black = matches!(off, 1 | 3 | 6 | 8 | 10);
             match key_action(off) {
                 KeyAction::Play { roll, .. } => assert_eq!(roll, black, "offset {off}"),
-                KeyAction::Damp => assert_eq!(off, 4),
-                KeyAction::None => panic!("offset {off}"),
+                KeyAction::None => assert!((2..=4).contains(&off), "offset {off}"),
             }
         }
     }

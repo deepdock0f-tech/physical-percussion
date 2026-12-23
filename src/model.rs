@@ -22,12 +22,17 @@ pub struct Stroke {
     pub beater: crate::kind::Beater,
     /// a muffle (cloth) lies on the head: the slot's switch (docs/SPEC.md §4f); instruments without one ignore it
     pub muffle: bool,
+    /// a hand lies on the instrument during one of its own strokes (`Art::Extra`; the channel's CC64, docs/SPEC.md §4h).
+    /// The plain stroke with the hand is `Art::Muted`.
+    pub hand: bool,
 }
 
 pub trait Model: Send {
     fn strike(&mut self, s: Stroke);
-    /// a hand or cloth stops the instrument (key E)
+    /// a hand or cloth stops the instrument (the channel's CC64)
     fn damp(&mut self);
+    /// the snares (Snare Drum) are laid on (true, as built) or thrown off, at once, also while the drum sounds; no allocation
+    fn set_snares(&mut self, _on: bool) {}
     /// host reset: silence at once
     fn silence(&mut self);
     /// one mono sample (the slot pans it)

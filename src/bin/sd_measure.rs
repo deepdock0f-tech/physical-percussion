@@ -26,7 +26,7 @@ fn write_wav(path: &str, x: &[f64]) {
 }
 
 fn stroke(vel: f64, art: Art) -> Stroke {
-    Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: std::env::var("SD_POSITION").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5), beater: Kind::Snare.beaters()[0], muffle: false }
+    Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: std::env::var("SD_POSITION").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5), beater: Kind::Snare.beaters()[0], muffle: false, hand: false }
 }
 
 /// Params from the environment for trials: SD_<NAME>=value for a few fields
@@ -80,7 +80,7 @@ fn main() {
         println!("  lowest: {}", low.iter().take(8).map(|(m, f, t)| format!("m{m} {f:.0} Hz T60 {t:.2}s")).collect::<Vec<_>>().join(", "));
         let roll_only = std::env::var("SD_ROLL_ONLY").is_ok();
         // the strokes with the hoop (docs/SNARE.md §10)
-        if !roll_only { for (tag, art) in [("rimshot", Art::Extra(0)), ("hoop", Art::Extra(1)), ("closed", Art::Extra(3)), ("stick_on_stick", Art::Extra(4))] {
+        if !roll_only { for (tag, art) in [("rimshot", Art::Extra(0)), ("closed", Art::Extra(1)), ("stick_on_stick", Art::Extra(2)), ("hoop", Art::Extra(3))] {
             let mut sd = Snare::with_params(s as u8, sr(), params());
             sd.strike(stroke(vel, art));
             let mut f = 0.0f64;
@@ -88,10 +88,12 @@ fn main() {
             println!("  {tag}: peak {:.1} dBFS, force on the head {f:.0} N", 20.0 * x.iter().fold(0.0f64, |a, v| a.max(v.abs())).log10());
             if let Some(d) = &dir { std::fs::create_dir_all(d).unwrap(); write_wav(&format!("{d}/sd_{name}_{tag}.wav"), &x); }
         } }
-        for (tag, art) in [("off", Art::Extra(2)), ("on", Art::Hit)] {
+        for (tag, snares) in [("off", false), ("on", true)] {
+            let art = Art::Hit;
             // SD_ROLL_ONLY: only the roll with the snares on (for fitting the roll)
             if roll_only && tag == (if std::env::var("SD_ROLL_OFF").is_ok() { "on" } else { "off" }) { continue; }
             let mut sd = Snare::with_params(s as u8, sr(), params());
+            sd.set_snares(snares);
             // SD_PRESS=seconds: the stroke is a buzz-roll stroke whose next stroke is this far away (the hand presses for
             // buzz_frac of it): the head with the stick held on it
             let press = std::env::var("SD_PRESS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
@@ -114,6 +116,7 @@ fn main() {
             if std::env::var("SD_STICKE").is_ok() {
                 // one stroke's energy: the stick's before, the stick's after it leaves, the head's (scheme energy) after
                 let mut sd2 = Snare::with_params(s as u8, sr(), params());
+                sd2.set_snares(snares);
                 sd2.strike(stroke(vel, art));
                 let e_in = sd2.stick_ke().0;
                 let (mut e_out, mut seen) = (0.0, false);

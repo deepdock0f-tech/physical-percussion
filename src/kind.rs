@@ -78,8 +78,9 @@ impl Kind {
             // centre / edge with the strike position (2026-12-18)
             // F / F#: on the hoop (rim) with the slot's beater, owner 2026-12-18
             Kind::GranCassa => ["Rim", "", "", ""],
-            // rim only = sul cerchio (stick on the hoop alone), owner 2026-12-18
-            Kind::Snare => ["Rimshot", "Rim only (sul cerchio)", "Snares off", "Closed rimshot"],
+            // rim only = sul cerchio (stick on the hoop alone), owner 2026-12-18; the snares are switched by the slot's
+            // parameter and CC22, not by a key (owner 2026-12-23)
+            Kind::Snare => ["Open rimshot", "Closed rimshot", "Stick on stick", "Rim only (sul cerchio)"],
             Kind::Tomtom => ["Rimshot", "Shell", "", ""],
             Kind::Triangle => ["", "", "", ""],
             Kind::SuspCymbal => ["Bell", "Scrape", "", ""],
@@ -108,9 +109,17 @@ impl Kind {
     pub fn extra_has_roll(self, i: u8) -> bool {
         match (self, i) {
             (_, 3) => false,
-            (Kind::Snare, 1) => false, // rim only: single strokes (owner 2026-12-18)
+            // a rimshot strikes the hoop and the head together: no roll (owner 2026-12-23); the snare rolls on C# only
+            (Kind::Snare, _) | (Kind::Tomtom, 0) => false,
             (k, i) => !k.extra_names()[i as usize % 4].is_empty(),
         }
+    }
+
+    /// Whether a hand on the instrument (CC64, docs/SPEC.md §4h) changes articulation `i`. Not where the player's hands
+    /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
+    /// where the hand would stop what is played (scrapes).
+    pub fn extra_takes_hand(self, i: u8) -> bool {
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -188,12 +197,12 @@ impl Kind {
     /// Metal plates and bars: pitch goes as thickness / size², not 1 / size as for membranes.
     pub fn is_plate(self) -> bool { matches!(self, Kind::Triangle | Kind::SuspCymbal | Kind::Piatti | Kind::Tamtam) }
 
-    /// Whether the plain and muted strokes have rolls (C#, D#). If not, those black keys are silent.
+    /// Whether the plain stroke has a roll (C#). If not, that black key is silent.
     pub fn has_roll(self) -> bool {
         !matches!(self, Kind::Hammer) // a hammer blow is single (proposal 2026-12-20)
     }
 
-    /// Whether the D key (muted hit) means something for this instrument. If not, D plays the plain hit.
+    /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
         !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer)
     }

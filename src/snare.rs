@@ -1346,7 +1346,7 @@ impl Snare {
         self.sb_prev = sb; self.sc_prev = sc;
     }
 
-    fn set_snares(&mut self, on: bool) {
+    fn switch_snares(&mut self, on: bool) {
         if on != self.snares_on {
             self.snares_on = on;
             self.runs.wake();
@@ -1381,18 +1381,16 @@ impl Snare {
 
 impl Model for Snare {
     fn strike(&mut self, s: Stroke) {
-        let on_hoop = self.rim.is_some() && matches!(s.art, Art::Extra(0) | Art::Extra(1) | Art::Extra(3) | Art::Extra(4));
-        let mute = s.art == Art::Muted;
+        let on_hoop = self.rim.is_some() && matches!(s.art, Art::Extra(_));
+        let mute = s.art == Art::Muted || s.hand;
         // the palm of a closed rimshot lies on the head
-        let palm = if on_hoop && s.art == Art::Extra(3) { self.p.rim.palm } else { 0.0 };
+        let palm = if on_hoop && s.art == Art::Extra(1) { self.p.rim.palm } else { 0.0 };
         // the other strokes with the hoop are heard, and lose their sound to the air, in their own way (§10.4)
-        let view = (on_hoop && s.art != Art::Extra(3)) as usize;
+        let view = (on_hoop && s.art != Art::Extra(1)) as usize;
         if mute != self.mute || self.damped || palm != self.palm || view != self.view {
             self.set_view(view);
             self.mute = mute; self.damped = false; self.palm = palm; self.update_coeffs(true);
         }
-        // A (Extra 2): snares off; every other key plays with the snares on
-        self.set_snares(s.art != Art::Extra(2) && (self.p.rim.wires || !on_hoop));
         self.hand = !self.hand;
         let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
         let buzz_roll = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && self.p.roll_r > 0.0;
@@ -1410,7 +1408,7 @@ impl Model for Snare {
         let v = vel_to_speed(s.vel);
         let v = if v > 4.39 && self.p.max_speed < 9.45 { 4.39 * (v / 4.39).powf((self.p.max_speed / 4.39).ln() / (9.45f64 / 4.39).ln()) } else { v };
         let v = if s.in_roll { (v * self.p.roll_speed_scale).min(self.p.roll_max_speed) } else { v };
-        let buzz = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted | Art::Extra(2));
+        let buzz = s.roll_interval > 0.0 && self.p.buzz_force > 0.0 && matches!(s.art, Art::Hit | Art::Muted);
         let v = if buzz && s.in_roll { v * self.p.buzz_speed_scale } else if buzz { v * self.p.buzz_first_scale } else { v };
         let mut c = Contact::from_beater(&s.beater);
         c.mass *= self.p.beater_mass_scale;
@@ -1433,6 +1431,8 @@ impl Model for Snare {
         }
         if self.p.stick_gain > 0.0 && s.beater.name == "Stick" { self.set_stick(slot); }
     }
+
+    fn set_snares(&mut self, on: bool) { self.switch_snares(on); }
 
     fn damp(&mut self) {
         if !self.damped { self.damped = true; self.update_coeffs(true); }
@@ -1723,8 +1723,10 @@ mod tests {
     use crate::kind::Kind;
     const SR: f64 = 48000.0;
     fn stroke(vel: f64, art: Art, in_roll: bool) -> Stroke {
-        Stroke { art, vel, in_roll, roll_interval: if in_roll { 1.0 / 20.0 } else { 0.0 }, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false }
+        Stroke { art, vel, in_roll, roll_interval: if in_roll { 1.0 / 20.0 } else { 0.0 }, position: 0.5, beater: Kind::Snare.beaters()[0], muffle: false, hand: false }
     }
+    /// a snare drum with the snares thrown off
+    fn new_off(size: u8) -> Snare { let mut sd = Snare::new(size, SR); sd.set_snares(false); sd }
     fn run(sd: &mut Snare, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| sd.tick()).collect() }
     fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }
     /// energy above 4 kHz relative to all (first difference as a crude high-pass)
@@ -1749,7 +1751,7 @@ mod tests {
     #[test]
     fn snares_add_high_frequencies_and_shorten_the_ring() {
         let mut on = Snare::new(0, SR); on.strike(stroke(0.7, Art::Hit, false));
-        let mut off = Snare::new(0, SR); off.strike(stroke(0.7, Art::Extra(2), false));
+        let mut off = new_off(0); off.strike(stroke(0.7, Art::Hit, false));
         let (x, y) = (run(&mut on, 1.0), run(&mut off, 1.0));
         assert!(hf(&x[..4800]) > 2.0 * hf(&y[..4800]), "on {} off {}", hf(&x[..4800]), hf(&y[..4800]));
         let tail = |z: &[f64]| rms(&z[19200..28800]) / rms(&z[..4800]);
@@ -1768,7 +1770,7 @@ mod tests {
         for size in 0..2u8 {
             let mut sd = Snare::new(size, SR);
             let mut low = vec![];
-            for art in [Art::Extra(0), Art::Extra(1), Art::Extra(3), Art::Extra(4)] {
+            for art in [Art::Extra(0), Art::Extra(3), Art::Extra(1), Art::Extra(2)] {
                 let mut last = 0.0;
                 for v in [0.3, 0.6, 1.0] {
                     sd.silence();
@@ -1786,8 +1788,10 @@ mod tests {
             assert!(low[2].1 / low[2].0 > 2.0 * low[0].1 / low[0].0, "closed rimshot: the stick's second mode over the head, more than in an open one");
             assert!(low[3].0 > low[1].0, "stick on stick: the head sounds more than with the hoop alone");
             // every kind of stroke right after another, and a stop
-            for (i, art) in [Art::Extra(3), Art::Hit, Art::Extra(0), Art::Extra(2), Art::Extra(1), Art::Extra(4), Art::Extra(3), Art::Muted, Art::Extra(4), Art::Extra(1)].into_iter().cycle().take(40).enumerate() {
-                sd.strike(stroke(1.0, art, false));
+            for (i, art) in [Art::Extra(1), Art::Hit, Art::Extra(0), Art::Hit, Art::Extra(3), Art::Extra(2), Art::Extra(1), Art::Muted, Art::Extra(2), Art::Extra(3)].into_iter().cycle().take(40).enumerate() {
+                // the snares go off and on in between, the hand lies on every third stroke
+                sd.set_snares(i % 5 != 3);
+                sd.strike(Stroke { hand: i % 3 == 0, ..stroke(1.0, art, false) });
                 assert!(run(&mut sd, 0.004 + 0.003 * (i % 7) as f64).iter().all(|v| v.abs() < 2.0), "stroke {i} {art:?}");
             }
             let mut n = 0;
@@ -1796,22 +1800,43 @@ mod tests {
         }
     }
 
-    /// laying the snares back on after a stroke without them (A, then any other key) makes no sound of its own
+    /// throwing the snares off and laying them back on, with the drum at rest or ringing after any stroke, makes no blow
+    /// of its own: a drum at rest stays silent; under a ringing one the output does not jump at the switch, and what follows
+    /// stays near the stroke's own level. (Wires laid on the head within 20 ms of a stroke, while it swings widest, rattle
+    /// harder than wires that lay there all along: up to 1.27 times the stroke's peak, 2 to 14 ms after the switch.)
     #[test]
-    fn snares_come_back_without_a_blow() {
-        for size in 0..2u8 { for after in [0.05, 1.0] {
+    fn switching_the_snares_makes_no_blow() {
+        let peak = |x: Vec<f64>| x.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        for size in 0..2u8 {
             let mut sd = Snare::new(size, SR);
-            sd.strike(stroke(0.9, Art::Extra(2), false)); run(&mut sd, after);
-            sd.strike(stroke(0.4, Art::Hit, false));
-            let pk = run(&mut sd, 0.3).iter().fold(0.0f64, |a, v| a.max(v.abs()));
-            assert!(pk < 0.35, "size {size}, {after} s after: peak {pk}");
-        } }
+            for on in [false, true, false, true] { sd.set_snares(on); assert!(sd.is_silent()); assert_eq!(peak(run(&mut sd, 0.05)), 0.0); }
+            for art in [Art::Hit, Art::Muted, Art::Extra(0), Art::Extra(1), Art::Extra(2), Art::Extra(3)] {
+                let whole = |on: bool| { let mut sd = Snare::new(size, SR); sd.set_snares(on); sd.strike(stroke(0.9, art, false)); peak(run(&mut sd, 0.2)) };
+                let hit = whole(true).max(whole(false));
+                let jump = |x: &[f64]| x.windows(2).fold(0.0f64, |m, w| m.max((w[1] - w[0]).abs()));
+                for first in [true, false] { for after in [0.003, 0.02, 0.05, 0.4] {
+                let mut sd = Snare::new(size, SR); sd.set_snares(first);
+                sd.strike(stroke(0.9, art, false));
+                let mut x = run(&mut sd, after);
+                let n = x.len();
+                sd.set_snares(!first);
+                x.extend(run(&mut sd, 0.2));
+                let (at, own) = (jump(&x[n - 1..n + 3]), jump(&x[..n]));
+                assert!(at <= own, "size {size} {art:?} on {first}, switched after {after} s: a step of {at}, the stroke's own {own}");
+                let sw = peak(x.split_off(n));
+                assert!(sw <= 1.35 * hit, "size {size} {art:?} on {first}, switched after {after} s: {sw} after a stroke of {hit}");
+                sd.set_snares(first);
+                sd.strike(stroke(0.4, Art::Hit, false));
+                let next = peak(run(&mut sd, 0.3));
+                assert!(next < 0.35, "size {size} {art:?} on {first}, {after} s: the next stroke {next}");
+            } } }
+        }
     }
 
     #[test]
     fn damp_shortens_the_sound_and_silence_returns_to_rest() {
-        let mut a = Snare::new(1, SR); a.strike(stroke(0.8, Art::Extra(2), false));
-        let mut b = Snare::new(1, SR); b.strike(stroke(0.8, Art::Extra(2), false));
+        let mut a = new_off(1); a.strike(stroke(0.8, Art::Hit, false));
+        let mut b = new_off(1); b.strike(stroke(0.8, Art::Hit, false));
         run(&mut a, 0.05); run(&mut b, 0.05);
         b.damp();
         assert!(rms(&run(&mut b, 0.3)) < 0.5 * rms(&run(&mut a, 0.3)));
@@ -1837,9 +1862,11 @@ mod tests {
         let lossless = |bed: f64| Params { gamma_int: 0.0, gamma_int_f: 0.0, gamma_rad_cap: 0.0, wire_gamma: 0.0, wire_hi_gamma: 0.0,
             shell_mobility: 0.0, wire_cons: true, bed_depth: bed, wire_preload: if bed > 0.0 { 0.0 } else { 1.5e-4 }, ..Params::default() };
         let total = |sd: &Snare| { let (a, b, c) = sd.energies_scheme(320.0); a + b + c };
-        for (name, bed, art, roll) in [("off", 0.0, Art::Extra(2), false), ("on", 0.0, Art::Hit, false), ("beds", 1.0e-3, Art::Hit, false), ("roll", 0.0, Art::Hit, true)] {
+        for (name, bed, snares, roll) in [("off", 0.0, false, false), ("on", 0.0, true, false), ("beds", 1.0e-3, true, false), ("roll", 0.0, true, true)] {
+            let art = Art::Hit;
             for size in 0..3u8 {
                 let mut sd = Snare::with_params(size, SR, lossless(bed));
+                sd.set_snares(snares);
                 if roll {
                     for k in 0..8 { sd.strike(stroke(0.6, art, k > 0)); run(&mut sd, 1.0 / 20.0); }
                 } else { sd.strike(stroke(0.7, art, false)); }
@@ -1855,7 +1882,7 @@ mod tests {
 
     #[test]
     fn position_top_is_auto_and_below_it_is_the_edge() {
-        let hit = |size: u8, vel: f64, pos: f64| { let mut sd = Snare::new(size, SR); sd.strike(Stroke { position: pos, ..stroke(vel, Art::Extra(2), false) }); run(&mut sd, 0.1) };
+        let hit = |size: u8, vel: f64, pos: f64| { let mut sd = new_off(size); sd.strike(Stroke { position: pos, ..stroke(vel, Art::Hit, false) }); run(&mut sd, 0.1) };
         // 6.5": the default already follows the dynamics, so Auto is the same sound
         for vel in [0.35, 0.6, 0.85] { assert_eq!(hit(1, vel, 0.5), hit(1, vel, 1.0)); }
         // 5": Auto moves the spot (a soft stroke goes to the rim side), and just below Auto is the hand-set edge

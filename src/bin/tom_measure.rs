@@ -181,7 +181,7 @@ fn main() {
     let mut beaters: Vec<percussion_core::kind::Beater> = Kind::Tomtom.beaters().to_vec();
     if let Ok(v) = std::env::var("STICK_H") { beaters[0].hardness = v.parse().unwrap(); }
     if let Ok(v) = std::env::var("STICK_R") { beaters[0].radius_mm = v.parse().unwrap(); }
-    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: beaters[b], muffle: false };
+    let st = |vel: f64, b: usize, pos: f64, art: Art| Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: beaters[b], muffle: false, hand: false };
     let names = ["6in", "8in", "10in", "12in", "14in", "16in"];
 
     println!("== modes ==");
