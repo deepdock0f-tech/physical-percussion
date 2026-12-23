@@ -498,16 +498,16 @@ mod tests {
     #[test]
     fn beater_param_cc_and_custom() {
         let (mut rack, rs, mut ss) = setup();
-        // slot 4 = suspended cymbal (yarn, stick, brush, triangle beater, timpani mallet) on channel 5
+        // slot 4 = suspended cymbal (yarn, stick, brush, triangle beater, timpani mallet, hard yarn) on channel 5
         let name = |r: &Rack, ss: &[SlotSettings; MAX_SLOTS]| r.slots[4].as_ref().unwrap().beater(&ss[4]).name;
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(name(&rack, &ss), "Yarn mallet");
-        rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 40.0 / 127.0 } }); // 2nd fifth
+        rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 40.0 / 127.0 } }); // 2nd sixth
         run(&mut rack, &rs, &ss, 64);
         assert_eq!(name(&rack, &ss), "Stick");
         rack.push_event(Event { t: 0, ch: 4, msg: Msg::Cc { cc: 21, value: 1.0 } });
         run(&mut rack, &rs, &ss, 64);
-        assert_eq!(name(&rack, &ss), "Timpani mallet");
+        assert_eq!(name(&rack, &ss), "Hard yarn mallet");
         ss[4].beater = crate::kind::MAX_BEATERS as u8; ss[4].custom_hardness = 0.7;
         run(&mut rack, &rs, &ss, 64);
         let b = rack.slots[4].as_ref().unwrap().beater(&ss[4]);

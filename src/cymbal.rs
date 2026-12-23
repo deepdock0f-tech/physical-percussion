@@ -54,7 +54,7 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 3.0, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4 }
+        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 4.5, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4 }
     }
 }
 
