@@ -37,6 +37,8 @@ pub struct Params {
     pub hand_k: f64, pub hand_d: f64, pub hand_t: f64,
     /// speed of the first touch as a share of the closing speed the hands reach while the plates roll together
     pub kiss: f64,
+    /// the knuckles against the cup, where the strap is gripped: loss (kg/s)
+    pub knuckle: f64,
     /// how long the hands press on (s) after the first touch, and the speed at which they part (share of the closing speed)
     pub dwell: f64, pub part: f64,
     /// sliding speed (share of the closing speed), distance of the grooves' unevenness (m), its height (m)
@@ -47,9 +49,9 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { plate: Plate { flow: 1.3e5, loss: 2.0, loss_exp: 0.27, g_max: 1.6, hand: 12.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 0.63, rc: 1.0e-3, v0: 0.05, v1: 3.16, tilt: 0.158, twist: 0.011, kiss: 0.52,
-            hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.061, part: 0.34, slide: 0.135, groove: 5.8e-4, rough: 3.5e-5,
-            roll_lean: 0.03, roll_turn: 1.0, roll_press: 11.0, roll_slide: 0.25, roll_sway: 1.0, roll_rough: 3.5e-5 }
+        Params { plate: Plate { flow: 6.9e4, flow_max: 0.134, loss: 1.01, loss_exp: 0.253, g_max: 5.0, mix: 0.795, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 0.97, rc: 1.0e-3, v0: 0.05, v1: 3.9, tilt: 0.143, twist: 0.011, kiss: 0.475, knuckle: 77.0,
+            hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0627, part: 0.34, slide: 0.98, groove: 5.8e-4, rough: 1.63e-5,
+            roll_lean: 0.03, roll_turn: 1.0, roll_press: 8.5, roll_slide: 0.25, roll_sway: 1.3, roll_rough: 2.5e-5 }
     }
 }
 
@@ -78,7 +80,8 @@ impl Piatti {
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
         let tab = if size == 0 { P18 } else { P20 };
         let (mass, a) = (tab.0 as f64, tab.1 as f64);
-        let plates = [Cymbal::plate(tab, 1, 1.0, sr, p.plate), Cymbal::plate(tab, 2, p.tune, sr, p.plate)];
+        let mut plates = [Cymbal::plate(tab, 1, 1.0, sr, p.plate), Cymbal::plate(tab, 2, p.tune, sr, p.plate)];
+        for c in &mut plates { c.rest_hand(0.2, p.knuckle); }
         let dt = 1.0 / sr; let mut places = vec![];
         // centres: the first at 0, the second below it
         let centre = [(0.0, 0.0), (0.0, -p.offset)];
@@ -125,8 +128,8 @@ impl Piatti {
         let Some(l) = level else { if self.roll >= 0.0 { self.roll = -1.0; self.speed = 0.5; self.touch = self.t - self.p.dwell; self.goal = 0.5 * (self.whole[0].x[0] + self.whole[1].x[0]); } return; };
         if self.roll < 0.0 {
             self.level = 0.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0;
-            // brought near from outside, a few millimetres open
-            for w in &mut self.whole { w.x = [0.004 + 0.5 * self.p.roll_lean * self.a, 0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()]; w.v = [0.0; 3]; }
+            // brought near from outside, about a millimetre open
+            for w in &mut self.whole { w.x = [0.0005 + 0.5 * self.p.roll_lean * self.a, 0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()]; w.v = [0.0; 3]; }
             for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; }
             if !self.near { self.near = true; for c in &mut self.plates { c.meet(true); } }
         }
@@ -137,7 +140,7 @@ impl Piatti {
         let (p, dt) = (self.p, self.dt);
         self.rng = self.rng.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F); let z = (self.rng >> 32) as f64 / 2f64.powi(31) - 1.0;
         let b = dt / 0.15; self.sway += -b * self.sway + (2.0 * b).sqrt() * 1.73 * z;
-        self.level += ((0.15 + 0.85 * self.roll) - self.level) * dt / 0.12;
+        self.level += ((0.15 + 0.85 * self.roll) - self.level) * dt / 0.35;
         self.lean += std::f64::consts::TAU * p.roll_turn * (1.0 + 0.3 * self.sway).max(0.0) * dt;
         let press = p.roll_press * self.level * (1.0 + p.roll_sway * self.sway).max(0.05);
         self.slide = p.roll_slide * self.level.sqrt();

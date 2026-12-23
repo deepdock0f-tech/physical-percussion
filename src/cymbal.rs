@@ -554,6 +554,14 @@ impl Cymbal {
     // ---- for a pair of plates (`piatti`) ----
     /// the shape at a place, without the motions of the whole plate (the hands' business)
     pub(crate) fn place(&self, r: f64, ang: f64, rc: f64) -> Vec<f32> { let mut v = vec![0.0; self.n]; self.shape(r, ang, rc, &mut v); v[..CH].fill(0.0); v }
+    /// a hand held against the metal all the time (loss kg/s) at r / a: it takes most from the modes that move there
+    pub(crate) fn rest_hand(&mut self, r: f64, loss: f64) {
+        for m in CH..self.n { let e = self.src[m]; if e == u32::MAX { continue; }
+            let md = &self.md[e as usize]; let i = RADII.partition_point(|&x| (x as f64) <= r).clamp(1, RADII.len() - 1);
+            let t = ((r - RADII[i - 1] as f64) / (RADII[i] - RADII[i - 1]) as f64).clamp(0.0, 1.0); let w = md.w[i - 1] as f64 * (1.0 - t) + md.w[i] as f64 * t;
+            self.rate[m] += (0.5 * loss * w * w * if md.n == 0 { 1.0 } else { 0.5 } * self.dt) as f32; }
+        self.turns();
+    }
     /// how far a push of 1 N during one sample moves the metal there (m)
     pub(crate) fn give(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.s).zip(&self.iw).map(|((p, s), w)| (p * p * s * w) as f64).sum::<f64>() * self.dt }
     /// where the metal is (m)
