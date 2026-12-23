@@ -34,6 +34,8 @@ pub struct Params {
     pub split: f64,
     /// D: share of the radiation that a mode takes from its neighbours in frequency
     pub mix: f64,
+    /// D: how far the neighbours reach (ratio of frequencies)
+    pub wide: f64,
     /// D (fitted to the decay above 8 kHz): most radiation loss of one mode (1/s). A flat smooth disc 1.4 mm thick would radiate
     /// its waves away within 0.1 s above 12 kHz (coincidence); the recordings ring there for a second
     pub g_max: f64,
@@ -52,7 +54,7 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loss: 0.70, loss_exp: 0.58, split: 0.002, mix: 0.6, g_max: 0.70, flow: 3.1e5, flow_f: -0.51, flow_max: 0.6, hand: 3.0, top_hz: 12800.0, gain: 0.021, hands_apart: 2.4 }
+        Params { loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow_max: 0.72, hand: 3.0, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4 }
     }
 }
 
@@ -116,10 +118,10 @@ impl Cymbal {
         // a mode's loss to the air and its sound, both within the limit
         let rad = |e: u32| { let m = &md[e as usize]; let (g, o) = (m.g as f64, (m.p as f64).powi(2)); let k = (p.g_max / g.max(1e-9)).min(1.0); (g * k, o * k) };
         let edge = |e: u32| { let m = &md[e as usize]; let w = m.w[RADII.len() - 1] as f64; w * w * if m.n == 0 { 1.0 } else { 0.5 } };
-        // radiation (and the motion of the edge) averaged over the neighbours (a third of an octave each way)
+        // radiation (and the motion of the edge) averaged over the neighbours
         let (mut p2, mut g2, mut w2) = (vec![0.0; l.len()], vec![0.0; l.len()], vec![0.0; l.len()]);
         for i in 0..l.len() {
-            let (lo, hi) = (l.partition_point(|m| m.1 < l[i].1 / 1.26), l.partition_point(|m| m.1 < l[i].1 * 1.26));
+            let (lo, hi) = (l.partition_point(|m| m.1 < l[i].1 / p.wide), l.partition_point(|m| m.1 < l[i].1 * p.wide));
             let k = (hi - lo) as f64;
             p2[i] = l[lo..hi].iter().map(|m| rad(m.0).1).sum::<f64>() / k;
             w2[i] = l[lo..hi].iter().map(|m| edge(m.0)).sum::<f64>() / k;
@@ -461,6 +463,17 @@ mod tests {
         for _ in 0..9600 { c.tick(); } let a = energy(&c); c.damp(); for _ in 0..24000 { c.tick(); }
         assert!(energy(&c) < 1e-3 * a, "{} {}", a, energy(&c));
         for _ in 0..48000 * 8 { c.tick(); } assert!(c.is_silent());
+    }
+    #[test]
+    fn no_hum_is_left_when_the_ring_dies_away() {
+        // after a swell on the 16" (timpani mallets) the owner heard a low hum: the high frequencies had died too fast and a few
+        // modes near 400 and 480 Hz stood alone. Level of 300-520 Hz against 1.5-6 kHz 4 s after the last stroke: then +2.6 dB
+        let mut c = Cymbal::new(0, 48000.0);
+        for i in 0..96000 { if i % 3692 == 0 { c.strike(st(Art::Hit, 0.04 + 0.85 * (i as f64 / 96000.0).powi(2), 4, 1.0 / 13.0)); } c.tick(); }
+        for _ in 0..192000 { c.tick(); }
+        let heard = |a: f64, b: f64| { let t = std::f64::consts::TAU; (0..c.n).filter(|&k| c.w[k] > a * t && c.w[k] < b * t).map(|k| ((c.y[k] * c.y[k] + c.v[k] * c.v[k]) * c.out[k] * c.out[k]) as f64).sum::<f64>() };
+        let d = 10.0 * (heard(300.0, 520.0) / heard(1500.0, 6000.0)).log10();
+        assert!(d < 0.0, "{d:.1} dB");
     }
     #[test]
     fn rings_out_to_silence() {

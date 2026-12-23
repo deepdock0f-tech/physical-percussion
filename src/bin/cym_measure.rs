@@ -21,7 +21,7 @@ fn main() {
             "h" | "m" | "rc" => { let b = custom.get_or_insert(Kind::SuspCymbal.beaters()[beater]); match k { "h" => b.hardness = x[0], "m" => b.mass_g = x[0], _ => b.radius_mm = x[0] } }
             "hit" => ev.push((x[0], x[1] / 127.0, 0.0)), "damp" => ev.push((x[0], -1.0, 0.0)),
             "roll" => { let n = (x[1] * x[4]) as usize; for i in 0..n { let u = (i as f64 / n as f64).powf(x.get(5).copied().unwrap_or(1.0)); let j = 0.06 * 0.3 * ((i * 7919 % 101) as f64 / 50.0 - 1.0); ev.push((x[0] + (i as f64 + j.max(0.0)) / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, 1.0 / x[4])); } }
-            "loss" => p.loss = x[0], "loss_exp" => p.loss_exp = x[0], "split" => p.split = x[0], "mix" => p.mix = x[0], "flow" => p.flow = x[0],
+            "loss" => p.loss = x[0], "loss_exp" => p.loss_exp = x[0], "split" => p.split = x[0], "mix" => p.mix = x[0], "wide" => p.wide = x[0], "flow" => p.flow = x[0],
             "flow_f" => p.flow_f = x[0], "hand" => p.hand = x[0], "flow_max" => p.flow_max = x[0], "top_hz" => p.top_hz = x[0], "g_max" => p.g_max = x[0], "gain" => p.gain = x[0], "apart" => p.hands_apart = x[0],
             _ => panic!("{k}?"),
         }
