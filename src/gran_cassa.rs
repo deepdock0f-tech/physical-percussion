@@ -1130,7 +1130,7 @@ impl Model for GranCassa {
     fn set_distance(&mut self, d: f64) { self.set_listener_distance(d); }
     fn strike(&mut self, s: Stroke) {
         // articulation: the hand on the head stays for muted strokes, leaves for the others; a strike ends a damp
-        let mute = s.art == Art::Muted;
+        let mute = s.art == Art::Muted || s.hand;
         if mute != self.mute || s.muffle != self.p.muffle || self.damped {
             self.mute = mute; self.p.muffle = s.muffle; self.damped = false; self.update_coeffs(true);
         }
@@ -1455,7 +1455,7 @@ mod tests {
 
     const SR: f64 = 48000.0;
     fn stroke(vel: f64, b: usize, pos: f64, art: Art) -> Stroke {
-        Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: Kind::GranCassa.beaters()[b], muffle: false }
+        Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: Kind::GranCassa.beaters()[b], muffle: false, hand: false }
     }
     fn run(gc: &mut GranCassa, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| gc.tick()).collect() }
     fn rms(x: &[f64]) -> f64 { (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt() }

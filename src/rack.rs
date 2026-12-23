@@ -36,6 +36,10 @@ pub struct RackSettings {
     pub cc_position: u8,
     /// beater CC: 0..127 split evenly among the instrument's beaters, per channel
     pub cc_beater: u8,
+    /// snares CC (Snare Drum): 0..63 off, 64..127 on, per channel
+    pub cc_snares: u8,
+    /// damp CC, as physical-timpani's: 0..63 a hand on the instruments, 64..127 off them, per channel
+    pub cc_damp: u8,
     pub tempo_bpm: f64,
     pub humanize: f64,
     /// linear
@@ -48,7 +52,7 @@ pub struct RackSettings {
     pub snare_scatter: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
+    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, cc_snares: 22, cc_damp: 64, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
 }
 
 pub struct Rack {
@@ -118,6 +122,20 @@ impl Rack {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_beater_cc(v); } }
                     }
+                }
+                if cc == rs.cc_snares {
+                    for (m, s) in self.slots.iter_mut().zip(ss) {
+                        if let Some(m) = m { if s.channel as usize == ci { m.set_snares(v >= 0.5); } }
+                    }
+                }
+                if cc == rs.cc_damp {
+                    let hand = v < 0.5;
+                    if hand && !self.chans[ci].hand {
+                        for (m, s) in self.slots.iter_mut().zip(ss) {
+                            if let Some(m) = m { if s.channel as usize == ci { m.hand_down(); } }
+                        }
+                    }
+                    self.chans[ci].hand = hand;
                 }
             }
             Msg::NoteOn { key, vel } => {
@@ -237,10 +255,13 @@ mod tests {
     const SR: f64 = 48000.0;
 
     fn setup() -> (Rack, RackSettings, [SlotSettings; MAX_SLOTS]) {
-        let rack = Rack::new(&default_config(), SR);
+        let (rs, ss) = settings();
+        (Rack::new(&default_config(), SR), rs, ss)
+    }
+    fn settings() -> (RackSettings, [SlotSettings; MAX_SLOTS]) {
         let mut ss = [SlotSettings::default(); MAX_SLOTS];
         for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; }
-        (rack, RackSettings { humanize: 0.0, ..Default::default() }, ss)
+        (RackSettings { humanize: 0.0, ..Default::default() }, ss)
     }
     fn run(rack: &mut Rack, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], n: usize) -> f64 {
         let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
@@ -296,21 +317,136 @@ mod tests {
         let (mut rack, rs, ss) = setup();
         rack.push_event(Event { t: 0, ch: 6, msg: Msg::NoteOn { key: 24, vel: 1.0 } }); // tamtam
         let p0 = run(&mut rack, &rs, &ss, 4800);
-        rack.push_event(Event { t: 0, ch: 6, msg: Msg::NoteOn { key: 28, vel: 1.0 } }); // E1 = damp
+        rack.push_event(Event { t: 0, ch: 6, msg: Msg::Cc { cc: 64, value: 0.0 } }); // a hand on it
         run(&mut rack, &rs, &ss, (SR * 0.5) as usize);
         let p1 = run(&mut rack, &rs, &ss, 4800);
         assert!(p1 < p0 * 1e-3, "damped {p1} vs {p0}");
     }
 
+    /// F, G, A and B each strike once, without rolls (the snare rolls on C# only)
     #[test]
-    fn snare_rim_only_has_no_roll() {
+    fn snare_keys() {
+        for (key, n, rolls) in [(25u8, 1, true), (29, 1, false), (30, 0, false), (31, 1, false), (32, 0, false), (33, 1, false), (34, 0, false), (35, 1, false)] {
+            let (mut rack, rs, ss) = setup();
+            rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key, vel: 0.8 } });
+            let p = run(&mut rack, &rs, &ss, 1200);
+            assert_eq!((p > 0.0, strokes(&rack, 1), rack.slots[1].as_ref().unwrap().is_rolling()), (n > 0, n, rolls), "key {key}");
+        }
+        // the Tomtom's rimshot has none either; its shell keeps its own
+        for (key, rolls) in [(30u8, false), (32, true)] {
+            let (mut rack, rs, ss) = setup();
+            note(&mut rack, 0, 2, key);
+            assert_eq!((run(&mut rack, &rs, &ss, 1200) > 0.0, rack.slots[2].as_ref().unwrap().is_rolling()), (rolls, rolls), "tomtom key {key}");
+        }
+    }
+
+    /// D, D# and E are free in every instrument
+    #[test]
+    fn free_keys_are_silent() {
         let (mut rack, rs, ss) = setup();
-        rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 32, vel: 0.8 } }); // G#1: rim only has no roll
-        assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
-        assert!(!rack.slots[1].as_ref().unwrap().is_rolling());
-        rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 35, vel: 0.8 } }); // B1: closed rimshot
+        for i in 0..crate::kind::ALL.len() { for key in [26u8, 27, 28] {
+            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key, vel: 1.0 } });
+            assert_eq!(run(&mut rack, &rs, &ss, 2400), 0.0, "slot {i} key {key}");
+            assert!(!rack.slots[i].as_ref().unwrap().is_rolling());
+        } }
+    }
+
+    /// The output of `n` samples (left) of the default instrument on channel `ch` after `f` has set the rack up.
+    fn take(ch: u8, n: usize, f: &dyn Fn(&mut Rack, &mut [SlotSettings; MAX_SLOTS])) -> Vec<f32> {
+        let mut cfg = [None; MAX_SLOTS]; cfg[ch as usize] = default_config()[ch as usize];
+        let mut rack = Rack::new(&cfg, SR);
+        let (rs, mut ss) = settings();
+        f(&mut rack, &mut ss);
+        let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+        rack.process(&rs, &ss, &mut l, &mut r);
+        l
+    }
+    fn cc(rack: &mut Rack, ch: u8, cc: u8, value: u8) { rack.push_event(Event { t: 0, ch, msg: Msg::Cc { cc, value: value as f32 / 127.0 } }); }
+    fn note(rack: &mut Rack, t: u32, ch: u8, key: u8) { rack.push_event(Event { t, ch, msg: Msg::NoteOn { key, vel: 0.8 } }); }
+
+    /// The snares go off and on by the slot's parameter and CC22, for every key; the last one moved wins.
+    #[test]
+    fn snares_by_parameter_and_cc() {
+        for key in [24u8, 25, 29, 31, 33, 35] {
+            let on = take(1, 9600, &|r, _| note(r, 0, 1, key));
+            let off = take(1, 9600, &|r, ss| { ss[1].snares = false; note(r, 0, 1, key) });
+            assert_ne!(on, off, "key {key}");
+            assert_eq!(off, take(1, 9600, &|r, _| { cc(r, 1, 22, 63); note(r, 0, 1, key) }), "key {key}: CC22 63 = off");
+            assert_eq!(on, take(1, 9600, &|r, _| { cc(r, 1, 22, 64); note(r, 0, 1, key) }), "key {key}: CC22 64 = on");
+            assert_eq!(on, take(1, 9600, &|r, _| { cc(r, 2, 22, 0); note(r, 0, 1, key) }), "key {key}: another channel's CC22");
+        }
+        // the parameter moved after the CC takes over
+        let (mut rack, rs, mut ss) = setup();
+        cc(&mut rack, 1, 22, 127);
         run(&mut rack, &rs, &ss, 64);
-        assert_eq!(strokes(&rack, 1), 1);
+        ss[1].snares = false;
+        run(&mut rack, &rs, &ss, 64);
+        note(&mut rack, 0, 1, 24);
+        let (mut l, mut r) = (vec![0f32; 4800], vec![0f32; 4800]);
+        rack.process(&rs, &ss, &mut l, &mut r);
+        assert_eq!(l, take(1, 4800, &|r, ss| { ss[1].snares = false; note(r, 0, 1, 24) }));
+    }
+
+    /// CC64 as physical-timpani: 0..63 = a hand on the instrument, 64..127 or nothing yet = off it.
+    #[test]
+    fn hand_by_cc64() {
+        let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+        // strokes with the hand are muted where muting means something, and only there
+        for (i, k) in crate::kind::ALL.iter().enumerate() {
+            let ch = i as u8;
+            let free = take(ch, 9600, &|r, _| note(r, 0, ch, 24));
+            let hand = take(ch, 9600, &|r, _| { cc(r, ch, 64, 63); note(r, 0, ch, 24) });
+            assert_eq!(free, take(ch, 9600, &|r, _| { cc(r, ch, 64, 64); note(r, 0, ch, 24) }), "{}: 64 = hand off", k.name());
+            assert_eq!(free != hand, k.has_muted(), "{}", k.name());
+            for e in 0..4u8 {
+                if !k.extra_has_single(e) { continue; }
+                let key = [29, 31, 33, 35][e as usize];
+                let free = take(ch, 9600, &|r, _| note(r, 0, ch, key));
+                let hand = take(ch, 9600, &|r, _| { cc(r, ch, 64, 0); note(r, 0, ch, key) });
+                assert_eq!(free != hand, k.extra_takes_hand(e), "{} {}", k.name(), k.extra_names()[e as usize]);
+            }
+        }
+        // a hand laid on a held roll: the roll goes on, muted; off again: it rings again
+        let (mut rack, rs, ss) = setup();
+        note(&mut rack, 0, 2, 25);
+        let open = run(&mut rack, &rs, &ss, 48000);
+        cc(&mut rack, 2, 64, 0);
+        run(&mut rack, &rs, &ss, 24000);
+        let n = strokes(&rack, 2);
+        let muted = run(&mut rack, &rs, &ss, 48000);
+        assert!(rack.slots[2].as_ref().unwrap().is_rolling() && strokes(&rack, 2) > n + 5);
+        assert!(muted > 0.0 && muted < 0.9 * open, "roll {open}, with the hand {muted}");
+        cc(&mut rack, 2, 64, 127);
+        run(&mut rack, &rs, &ss, 24000);
+        assert!(run(&mut rack, &rs, &ss, 48000) > 1.05 * muted);
+        // the value moving below 64 with the hand already on does not stop the next stroke again
+        let a = take(0, 4800, &|r, _| { cc(r, 0, 64, 10); note(r, 0, 0, 24) });
+        let (mut rack, rs, ss) = setup();
+        cc(&mut rack, 0, 64, 10);
+        note(&mut rack, 0, 0, 24);
+        rack.push_event(Event { t: 100, ch: 0, msg: Msg::Cc { cc: 64, value: 0.0 } });
+        let (mut l, mut r) = (vec![0f32; 4800], vec![0f32; 4800]);
+        rack.process(&rs, &ss, &mut l, &mut r);
+        assert_eq!(a, l);
+        assert!(peak(&a) > 0.0);
+    }
+
+    /// Snares and hand moving all the time under strokes on every key at 127, close up: below full scale.
+    #[test]
+    fn snare_switched_while_playing_does_not_clip() {
+        for size in 0..2u8 {
+            let mut cfg = [None; MAX_SLOTS]; cfg[1] = Some((Kind::Snare, size));
+            let (_, rs, mut ss) = setup();
+            ss[1].distance = 0.0;
+            let mut rack = Rack::new(&cfg, SR);
+            for i in 0..120u32 {
+                rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: [24, 29, 31, 33, 35][i as usize % 5], vel: 1.0 } });
+                cc(&mut rack, 1, 22, if i % 2 == 0 { 0 } else { 127 });
+                if i % 3 == 0 { cc(&mut rack, 1, 64, if i % 2 == 0 { 0 } else { 127 }); }
+                let pk = run(&mut rack, &rs, &ss, 1500 + 700 * (i as usize % 7));
+                assert!(pk < 1.0, "size {size} stroke {i}: peak {:.1} dBFS", 20.0 * pk.log10());
+            }
+        }
     }
 
     #[test]
@@ -390,10 +526,10 @@ mod tests {
         assert!(rack.slots[9].as_ref().unwrap().is_rolling());
     }
 
-    /// The hammer (slot 11, channel 11): C and D (= C) sound, C# and D# (rolls) and F–B are silent; no clipping at 127.
+    /// The hammer (slot 11, channel 11): C sounds, every other key is silent; no clipping at 127.
     #[test]
     fn hammer_single_blows_only() {
-        for (key, sounds) in [(24u8, true), (25, false), (26, true), (27, false), (29, false), (30, false), (35, false)] {
+        for (key, sounds) in [(24u8, true), (25, false), (26, false), (27, false), (29, false), (30, false), (35, false)] {
             let (mut rack, rs, mut ss) = setup();
             ss[10].distance = 0.0;
             for b in 0..2u8 {
@@ -418,12 +554,13 @@ mod tests {
             rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key: 24, vel: 0.8 } });
             assert!(run(&mut rack, &rs, &ss, 4800) > 1e-4, "slot {i}");
             assert!(!rack.is_idle());
-            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key: 28, vel: 0.8 } }); // damp
+            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::Cc { cc: 64, value: 0.0 } }); // damp
             let mut last = 0.0;
             for _ in 0..3000 { if rack.is_idle() { break; } last = run(&mut rack, &rs, &ss, 4800); }
             assert!(rack.is_idle(), "slot {i} never sleeps");
             assert!(last < 1e-9, "slot {i}: cut off at {last}");
             assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
+            rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::Cc { cc: 64, value: 1.0 } });
             // the reflections come back with the next stroke, and nothing of the old sound with them
             ss[i].distance = 3.0;
             assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
@@ -474,13 +611,14 @@ mod tests {
     /// The Tomtom (slot 2, 12"): every key at 127, close up, with the stick, stays under 0 dBFS (docs/TOMTOM.md §9).
     #[test]
     fn tomtom_keys_do_not_clip() {
-        for key in [0u8, 1, 2, 5, 7] {
+        for (key, hand) in [(0u8, false), (1, false), (0, true), (1, true), (5, false), (5, true), (7, false), (7, true)] {
             let (mut rack, rs, mut ss) = setup();
             ss[2].distance = 0.0;
             rack.push_event(Event { t: 0, ch: 2, msg: Msg::Cc { cc: 11, value: 1.0 } });
+            if hand { cc(&mut rack, 2, 64, 0); }
             rack.push_event(Event { t: 0, ch: 2, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } });
             let pk = run(&mut rack, &rs, &ss, SR as usize);
-            assert!(pk > 0.01 && pk < 1.0, "key {key}: peak {:.1} dBFS", 20.0 * pk.log10());
+            assert!(pk > 0.01 && pk < 1.0, "key {key} hand {hand}: peak {:.1} dBFS", 20.0 * pk.log10());
         }
     }
 }

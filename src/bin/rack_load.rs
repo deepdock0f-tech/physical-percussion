@@ -98,18 +98,20 @@ fn playing() {
     let rs = RackSettings::default();
     println!("one instrument playing for 2 s (% of one core): {:>14} {:>14}", "8 m", "close mic");
     let only = std::env::var("ONLY").unwrap_or_default();
-    for (kind, name, key, roll, beater) in [
-        (Kind::Snare, "stroke", 24u8, false, 0u8), (Kind::Snare, "roll", 25, true, 0), (Kind::Snare, "snares off", 33, false, 0),
-        (Kind::Snare, "rimshot", 29, false, 0), (Kind::Snare, "hoop alone", 31, false, 0), (Kind::Snare, "closed rimshot", 35, false, 0),
-        (Kind::GranCassa, "stroke", 24, false, 0), (Kind::GranCassa, "roll", 25, true, 0), (Kind::GranCassa, "rute roll", 25, true, 3), (Kind::GranCassa, "hoop, rute", 29, false, 3),
-        (Kind::Tomtom, "stroke", 24, false, 0), (Kind::Tomtom, "roll", 25, true, 0), (Kind::Tomtom, "rimshot", 29, false, 0),
+    for (kind, name, key, roll, beater, snares) in [
+        (Kind::Snare, "stroke", 24u8, false, 0u8, true), (Kind::Snare, "roll", 25, true, 0, true), (Kind::Snare, "open rimshot", 29, false, 0, true),
+        (Kind::Snare, "closed rimshot", 31, false, 0, true), (Kind::Snare, "stick on stick", 33, false, 0, true), (Kind::Snare, "rim only", 35, false, 0, true),
+        (Kind::Snare, "stroke, snares off", 24, false, 0, false), (Kind::Snare, "roll, snares off", 25, true, 0, false), (Kind::Snare, "open rimshot, snares off", 29, false, 0, false),
+        (Kind::Snare, "closed rimshot, snares off", 31, false, 0, false), (Kind::Snare, "stick on stick, snares off", 33, false, 0, false), (Kind::Snare, "rim only, snares off", 35, false, 0, false),
+        (Kind::GranCassa, "stroke", 24, false, 0, true), (Kind::GranCassa, "roll", 25, true, 0, true), (Kind::GranCassa, "rute roll", 25, true, 3, true), (Kind::GranCassa, "hoop, rute", 29, false, 3, true),
+        (Kind::Tomtom, "stroke", 24, false, 0, true), (Kind::Tomtom, "roll", 25, true, 0, true), (Kind::Tomtom, "rimshot", 29, false, 0, true),
     ] {
         let label = format!("{} {name}", kind.name());
         if !label.contains(&only) { continue; }
         let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((kind, kind.default_size()));
         let ev: Vec<_> = if roll { vec![on(0.0, 0, key, 0.7)] } else { (0..4).map(|j| on(0.5 * j as f64, 0, key, 0.7)).collect() };
         let load = |d: f64| {
-            let mut s = settings(&cfg, d); s[0].beater = beater;
+            let mut s = settings(&cfg, d); s[0].beater = beater; s[0].snares = snares;
             (0..3).map(|_| play(&mut Rack::new(&cfg, SR), &rs, &|_| s, &ev, 2.0).1.iter().sum::<f64>() / 2.0).fold(f64::MAX, f64::min) * 100.0
         };
         println!("  {label:44} {:14.2} {:14.2}", load(8.0), load(0.0));
@@ -127,18 +129,21 @@ fn dump(dir: &str) {
     std::thread::scope(|sc| for (i, kind) in ALL.iter().enumerate().filter(|(_, k)| k.name().contains(&only)) { let (rs, save) = (&rs, &save); sc.spawn(move || {
         flush_denormals();
         let ch = i as u8;
-        // strokes on every white key, a fast run, both rolls with CC11 moving, a damp, silence, and strokes after it
+        // strokes on every key in use, a fast run, rolls (the second with the hand on) with CC11 moving, a damp, silence, and
+        // strokes after it
         let mut ev = vec![];
-        for (j, key) in [24u8, 26, 29, 31, 33, 35].iter().enumerate() { ev.push(on(0.6 * j as f64, ch, *key, 0.3 + 0.12 * j as f32)); }
+        for (j, key) in [24u8, 29, 31, 33, 35].iter().enumerate() { ev.push(on(0.6 * j as f64, ch, *key, 0.3 + 0.12 * j as f32)); }
         for j in 0..16 { ev.push(on(4.0 + 0.07 * j as f64, ch, 24, 0.4 + 0.035 * j as f32)); }
-        for (j, key) in [25u8, 27, 30].iter().enumerate() {
+        ev.push((6.9, ch, Msg::Cc { cc: 64, value: 0.0 })); ev.push((8.4, ch, Msg::Cc { cc: 64, value: 1.0 }));
+        for (j, key) in [25u8, 25, 32].iter().enumerate() {
             let t = 5.5 + 1.5 * j as f64;
             ev.push(on(t, ch, *key, 0.6));
             for c in 0..10 { ev.push((t + 0.1 * c as f64, ch, Msg::Cc { cc: 11, value: 0.3 + 0.06 * c as f32 })); }
             ev.push((t + 1.2, ch, Msg::NoteOff { key: *key }));
         }
-        ev.push(on(10.0, ch, 24, 0.9)); ev.push(on(10.5, ch, 28, 1.0)); // damp
+        ev.push(on(10.0, ch, 24, 0.9)); ev.push((10.5, ch, Msg::Cc { cc: 64, value: 0.0 })); ev.push((20.0, ch, Msg::Cc { cc: 64, value: 1.0 })); // damp
         for (j, t) in [28.0, 28.2, 32.0, 32.5].iter().enumerate() { ev.push(on(*t, ch, 24, 0.4 + 0.15 * j as f32)); }
+        ev.sort_by(|a, b| a.0.total_cmp(&b.0));
         for size in 0..kind.sizes().len() as u8 {
             for dist in [0.0, 1.0, 8.0] {
                 if dist != 8.0 && size != kind.default_size() { continue; }

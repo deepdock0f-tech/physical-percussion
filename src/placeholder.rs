@@ -98,6 +98,7 @@ impl Model for Placeholder {
                 _ => (1.0, [1.15, 1.3, 0.9, 1.6][i as usize % 4], [1.5, 0.5, 1.2, 0.3][i as usize % 4]),
             },
         };
+        let t_scale = if s.hand { 0.12 * t_scale } else { t_scale };
         self.set_decay(t_scale, f_scale);
         // position: only a crude tilt (centre = more of the lowest mode, edge = more of the upper ones)
         let p = s.position.clamp(0.0, 1.0);

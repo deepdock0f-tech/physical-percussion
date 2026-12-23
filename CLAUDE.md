@@ -25,18 +25,20 @@
 - `src/gran_cassa.rs` — Gran Cassa の物理モデル。`src/gran_cassa_table.rs` は `analysis/gc_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/GRAN_CASSA.md**
 - `src/tomtom.rs` — Tomtom。Gran Cassa の計算（`gran_cassa::Spec`）に、`src/tomtom_table.rs`（`analysis/tom_modes.py` が生成）と値を渡すだけ。説明は **docs/TOMTOM.md**。測定は `src/bin/tom_measure.rs`
 - `src/bin/gc_measure.rs` — Gran Cassa の測定と WAV（`cargo run --release --bin gc_measure -- --wav DIR`）
-- `src/snare.rs` — Snare Drum の物理モデル。`src/snare_table.rs` は `analysis/sd_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/SNARE.md**。測定は `src/bin/sd_measure.rs`。フープを使う奏法（F・G・B）は `src/snare_rim.rs`、フープと胴の揺れ方は `src/snare_rim_table.rs`（`analysis/sd_rim.py` が生成、手で書き換えない）（docs/SNARE.md §10）
+- `src/snare.rs` — Snare Drum の物理モデル。`src/snare_table.rs` は `analysis/sd_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/SNARE.md**。測定は `src/bin/sd_measure.rs`。フープを使う奏法（F・G・A・B）は `src/snare_rim.rs`、フープと胴の揺れ方は `src/snare_rim_table.rs`（`analysis/sd_rim.py` が生成、手で書き換えない）（docs/SNARE.md §10）
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
 - `src/bin/rack_load.rs` — 全スロットの負荷（無音時・1音のあと）と、変更前後の音を比べるための書き出し
-- `plugin/` — nice-plug 0.4.2 による薄い VST3 の包装。`plugin/src/gui.rs` は画面（egui、左に楽器の一覧・右に選んだスロット。`GUI_SNAPSHOT=x.png [GUI_TAB=spatial|advanced] cargo test -p phys_percussion snapshot` で画像に）。`plugin/assets/banner.png` は持ち主のバナー。`xtask/` — バンドラ
+- `plugin/` — nice-plug 0.4.2 による薄い VST3 の包装。`plugin/src/gui.rs` は画面（egui、左に楽器の一覧・右に選んだスロット。`GUI_SNAPSHOT=x.png [GUI_TAB=spatial|keys] cargo test -p phys_percussion snapshot` で画像に）。`plugin/assets/banner.png` は持ち主のバナー。`xtask/` — バンドラ
 
 ## コマンド
 - ビルドとインストール（macOS）: `./build_and_install.command`
 - テスト: `cargo test --release --workspace`
 
 ## 持ち主が決めた操作仕様（変えるときは必ず聞く。詳細は docs/SPEC.md）
-- 白鍵 = 単打、黒鍵 = ロール。1オクターブ: C 単打、C# ロール、D ミュート単打、D# ミュートロール、E ダンプ、F/G/A 楽器固有の奏法とそのロール（ロールはすべて黒鍵。ロールのない奏法は黒鍵が、ロールだけの奏法は白鍵が鳴らない）、B 予備（楽器固有の単打に使う楽器もある）
+- 鍵 = 何で、どこをどう打つか。CC = 楽器や手の状態。同じ操作を両方に置かない
+- 白鍵 = 単打、黒鍵 = ロール。1オクターブ: C 単打、C# ロール、D・D#・E 空き（鳴らない）、F/G/A 楽器固有の奏法とそのロール、B 楽器固有の単打（ロールはすべて黒鍵。ロールのない奏法は黒鍵が、ロールだけの奏法は白鍵が鳴らない）。Snare Drum は F オープンリムショット、G クローズドリムショット、A スティックオンスティック、B 枠打ちで、ロールは C# だけ
+- ダンプとミュートは CC64（ティンパニと同じ。63 以下で手を置く、64 以上か未受信で離す）、スナッピーのオン/オフはスロットのパラメータと CC22（docs/SPEC.md §4h）
 - スロットごとに MIDI チャンネルと基準ノート。チャンネル分けでも、1チャンネルで基準ノートをずらしても使える
 - ロールの強さ・速さは楽器ごとに: MIDI チャンネルを分けて CC（CC11 強さ、CC19 速さ）。最初の一打はベロシティ。速さはスロットごとのパラメータ（Free / Tempo sync / Linked）
 - 打点はスロットごとのパラメータとチャンネルの CC20（0 中心、64 普通、127 縁）
