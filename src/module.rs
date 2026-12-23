@@ -48,10 +48,17 @@ pub struct SlotSettings {
     pub muffle: bool,
     /// the snares are on (Snare Drum). Last writer wins against the snares CC.
     pub snares: bool,
+    /// a hand on the instrument, as CC64's value: 0..63 on it, 64..127 off it. Last writer wins against the CC.
+    pub mute: u8,
+    /// spread of a roll's stroke times and strengths, 0..1
+    pub humanize: f64,
+    /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
+    /// and the loudness stays (as physical-timpani's "lowers level" switch)
+    pub distance_level: bool,
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, mute: 127, humanize: 0.3, distance_level: false }
     }
 }
 
@@ -62,9 +69,6 @@ pub struct ChannelState {
     pub roll_dyn: Option<f64>,
     /// roll speed CC: None = use the slot's own speed setting (CC value 0 or never sent); Some(0..1) = 6..24 strokes/s
     pub roll_speed: Option<f64>,
-    /// damp CC (CC64) at 63 or below: a hand lies on the instruments of this channel (docs/SPEC.md §4h). false until
-    /// the first one arrives.
-    pub hand: bool,
 }
 
 pub const ROLL_MIN_RATE: f64 = 2.0;
@@ -102,6 +106,9 @@ pub struct Module {
     pub beater_sel: u8,
     last_beater_param: Option<u8>,
     last_snares_param: Option<bool>,
+    /// a hand lies on the instrument (from the parameter or the channel's CC64, whichever moved last; docs/SPEC.md §4h)
+    pub hand: bool,
+    last_mute_param: Option<u8>,
     /// strokes played (tests)
     pub strokes: u64,
     /// velocity of the last stroke (tests)
@@ -111,7 +118,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
-        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -132,13 +139,12 @@ impl Module {
         }
     }
 
-    /// `hand`: a hand lies on the instrument (CC64)
-    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, roll_interval: f64, ss: &SlotSettings, hand: bool) {
+    fn stroke(&mut self, art: Art, vel: f64, in_roll: bool, roll_interval: f64, ss: &SlotSettings) {
         // an articulation this instrument does not have is silent (keymap: "" names)
         if let Art::Extra(i) = art { if self.kind.extra_names()[i as usize % 4].is_empty() { return; } }
         // with the hand on it C and C# are muted
-        let art = if art == Art::Hit && hand { Art::Muted } else { art };
-        let hand = hand && matches!(art, Art::Extra(i) if self.kind.extra_takes_hand(i));
+        let art = if art == Art::Hit && self.hand { Art::Muted } else { art };
+        let hand = self.hand && matches!(art, Art::Extra(i) if self.kind.extra_takes_hand(i));
         let art = if art == Art::Muted && !self.kind.has_muted() { Art::Hit } else { art };
         let beater = self.beater(ss);
         self.model.strike(Stroke { art, vel, in_roll, roll_interval, position: self.position, beater, muffle: ss.muffle, hand });
@@ -146,25 +152,25 @@ impl Module {
         self.last_vel = vel;
     }
 
-    fn interval(&mut self, ss: &SlotSettings, tempo: f64, level: f64, ch: &ChannelState, humanize: f64) -> f64 {
+    fn interval(&mut self, ss: &SlotSettings, tempo: f64, level: f64, ch: &ChannelState) -> f64 {
         let rate = roll_rate(ss, tempo, level, ch.roll_speed);
-        self.sr / rate * (1.0 + 0.06 * humanize.clamp(0.0, 1.0) * self.rand())
+        self.sr / rate * (1.0 + 0.06 * ss.humanize.clamp(0.0, 1.0) * self.rand())
     }
 
     /// `offset` = key − base (0..12). `vel` 0..1.
-    pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) {
+    pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64) {
         match keymap::key_action(offset) {
             // a white key whose articulation is a roll only (tambourine thumb roll) is silent
             KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
-            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, 0.0, ss, ch.hand),
+            KeyAction::Play { art, roll: false } => self.stroke(art, vel, false, 0.0, ss),
             // a black key whose articulation has no roll (e.g. snare rim only) is silent
             KeyAction::Play { art: Art::Extra(i), roll: true } if !self.kind.extra_has_roll(i) => {}
             // an instrument without rolls (the hammer) leaves C# silent
             KeyAction::Play { art: Art::Hit, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art, roll: true } => {
                 self.roll = Some(Roll { key, art, note_vel: vel });
-                self.to_next = self.interval(ss, tempo, vel, ch, humanize);
-                self.stroke(art, vel, false, self.to_next / self.sr, ss, ch.hand);
+                self.to_next = self.interval(ss, tempo, vel, ch);
+                self.stroke(art, vel, false, self.to_next / self.sr, ss);
             }
             KeyAction::None => {}
         }
@@ -174,8 +180,13 @@ impl Module {
         if self.roll.map_or(false, |r| r.key == key) { self.roll = None; }
     }
 
-    /// A hand comes to lie on the instrument (CC64 falls to 63 or below): what sounds is stopped. A roll goes on, muted.
-    pub fn hand_down(&mut self) { if !self.model.is_silent() { self.model.damp(); } }
+    /// The mute parameter or the channel's CC64 arrived (0..127). A hand coming to lie on the instrument (63 or below)
+    /// stops what sounds; a roll goes on, muted.
+    pub fn set_mute(&mut self, v: u8) {
+        let hand = v < 64;
+        if hand && !self.hand && !self.model.is_silent() { self.model.damp(); }
+        self.hand = hand;
+    }
 
     /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
     pub fn apply_settings(&mut self, ss: &SlotSettings) {
@@ -186,6 +197,7 @@ impl Module {
             self.last_beater_param = Some(ss.beater);
         }
         if self.last_snares_param != Some(ss.snares) { self.set_snares(ss.snares); self.last_snares_param = Some(ss.snares); }
+        if self.last_mute_param != Some(ss.mute) { self.set_mute(ss.mute); self.last_mute_param = Some(ss.mute); }
         if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
     }
     /// The channel's beater CC arrived (0..1): the range is split evenly among the instrument's beaters (not Custom).
@@ -211,15 +223,15 @@ impl Module {
     pub fn is_silent(&self) -> bool { self.roll.is_none() && self.model.is_silent() }
 
     /// One sample (mono, before gain and pan).
-    pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) -> f64 {
+    pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64) -> f64 {
         if let Some(r) = self.roll {
             self.to_next -= 1.0;
             if self.to_next <= 0.0 {
                 // 2nd stroke onwards: the channel's roll dynamics CC as the stroke velocity, or the note velocity if none
                 let v = ch.roll_dyn.unwrap_or(r.note_vel);
-                let v = (v * (1.0 + 0.04 * humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
-                let next = self.interval(ss, tempo, v, ch, humanize);
-                self.stroke(r.art, v, true, next / self.sr, ss, ch.hand);
+                let v = (v * (1.0 + 0.04 * ss.humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
+                let next = self.interval(ss, tempo, v, ch);
+                self.stroke(r.art, v, true, next / self.sr, ss);
                 self.to_next += next;
             }
         }

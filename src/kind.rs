@@ -95,6 +95,44 @@ impl Kind {
         }
     }
 
+    /// One line on what the plain stroke (C) is, and its roll (C#), for the plugin's Keys tab.
+    pub fn hit_about(self) -> (&'static str, &'static str) {
+        match self {
+            Kind::GranCassa | Kind::Tomtom | Kind::Triangle | Kind::Tamtam => ("the slot's beater", "strokes in quick alternation"),
+            Kind::SuspCymbal => ("the slot's beater", "strokes in quick alternation"),
+            Kind::Snare => ("the stick on the head", "buzz roll: the sticks bounce"),
+            Kind::Piatti => ("the two plates struck together", "the two plates rubbed together"),
+            Kind::Slapstick => ("a full slap", "slaps in quick succession"),
+            Kind::Woodblocks => ("the higher of the two blocks", "roll on the higher block"),
+            Kind::Tambourine => ("on the head", "shaken"),
+            Kind::Hammer => ("on the wooden box", ""),
+        }
+    }
+
+    /// One line on how articulation `i` is played, for the plugin's Keys tab ("" = not used).
+    pub fn extra_about(self, i: u8) -> &'static str {
+        match (self, i) {
+            (Kind::GranCassa, 0) => "the beater on the wooden hoop",
+            (Kind::Snare, 0) => "one stick on head and rim at once",
+            (Kind::Snare, 1) => "tip held on the head by the hand, shaft on the rim",
+            (Kind::Snare, 2) => "one stick lies on head and rim, the other strikes it",
+            (Kind::Snare, 3) => "the stick's tip on the metal rim, not on the head",
+            (Kind::Tomtom, 0) => "one stick on head and rim at once",
+            (Kind::Tomtom, 1) => "the stick on the side of the drum",
+            (Kind::SuspCymbal, 0) => "on the raised centre",
+            (Kind::SuspCymbal, 1) | (Kind::Tamtam, 0) => "drawn across the metal",
+            (Kind::Piatti, 0) => "the two plates, lightly",
+            (Kind::Piatti, 1) => "the edges brought together to sizzle",
+            (Kind::Piatti, 2) => "one plate alone, with a stick",
+            (Kind::Slapstick, 0) => "a light slap",
+            (Kind::Woodblocks, 0) => "the lower of the two blocks",
+            (Kind::Tambourine, 0) => "the thumb rubbed along the head",
+            (Kind::Tambourine, 1) => "on the knee or with the fist",
+            (Kind::Tambourine, 2) => "the jingles without the head",
+            _ => "",
+        }
+    }
+
     /// Whether articulation `i` has a single stroke on its white key. Every roll is on a black key (owner 2026-12-18),
     /// so an articulation that is itself a roll (the tambourine's thumb roll) leaves its white key silent.
     pub fn extra_has_single(self, i: u8) -> bool {

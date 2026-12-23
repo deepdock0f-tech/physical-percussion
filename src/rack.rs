@@ -27,32 +27,32 @@ impl Event {
     fn prio(&self) -> u8 { match self.msg { Msg::Cc { .. } => 0, Msg::NoteOff { .. } => 1, Msg::NoteOn { .. } => 2 } }
 }
 
+// The CC numbers are fixed (owner 2026-12-23). Values are kept per MIDI channel (docs/SPEC.md §4–§4h).
+/// strength of a held roll's strokes
+pub const CC_ROLL_DYN: u8 = 11;
+/// roll speed: 0 = the slot's setting, 1..127 slow to fast
+pub const CC_ROLL_SPEED: u8 = 19;
+/// strike position: 0 = centre, 64 = usual spot, 127 = edge (Snare Drum: Auto)
+pub const CC_POSITION: u8 = 20;
+/// beater: 0..127 split evenly among the instrument's beaters
+pub const CC_BEATER: u8 = 21;
+/// snares (Snare Drum): 0..63 off, 64..127 on
+pub const CC_SNARES: u8 = 22;
+/// as physical-timpani's: 0..63 a hand on the instrument, 64..127 off it
+pub const CC_DAMP: u8 = 64;
+
 /// Values for the whole rack, read once per block.
 #[derive(Clone, Copy, Debug)]
 pub struct RackSettings {
-    pub cc_roll_dyn: u8,
-    pub cc_roll_speed: u8,
-    /// strike position CC (0 = centre, 64 = usual spot, 127 = edge), per channel
-    pub cc_position: u8,
-    /// beater CC: 0..127 split evenly among the instrument's beaters, per channel
-    pub cc_beater: u8,
-    /// snares CC (Snare Drum): 0..63 off, 64..127 on, per channel
-    pub cc_snares: u8,
-    /// damp CC, as physical-timpani's: 0..63 a hand on the instruments, 64..127 off them, per channel
-    pub cc_damp: u8,
     pub tempo_bpm: f64,
-    pub humanize: f64,
-    /// linear
+    /// the master level (linear)
     pub out_gain: f64,
-    /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
-    /// and the loudness stays (as physical-timpani's "lowers level" switch)
-    pub distance_level: bool,
     /// The Snare Drum's reflections also carry the part the surfaces scatter (src/early.rs; owner 2026-12-22: a little
     /// more distance). Other instruments keep the mirror part only.
     pub snare_scatter: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { cc_roll_dyn: 11, cc_roll_speed: 19, cc_position: 20, cc_beater: 21, cc_snares: 22, cc_damp: 64, tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
+    fn default() -> Self { RackSettings { tempo_bpm: 120.0, out_gain: 1.0, snare_scatter: true } }
 }
 
 pub struct Rack {
@@ -108,34 +108,30 @@ impl Rack {
         match e.msg {
             Msg::Cc { cc, value } => {
                 let v = value.clamp(0.0, 1.0) as f64;
-                if cc == rs.cc_roll_dyn { self.chans[ci].roll_dyn = Some(v); }
-                if cc == rs.cc_roll_speed {
+                if cc == CC_ROLL_DYN { self.chans[ci].roll_dyn = Some(v); }
+                if cc == CC_ROLL_SPEED {
                     let n = (v * 127.0).round();
                     self.chans[ci].roll_speed = if n < 0.5 { None } else { Some((n - 1.0) / 126.0) };
                 }
-                if cc == rs.cc_position {
+                if cc == CC_POSITION {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_position(v); } }
                     }
                 }
-                if cc == rs.cc_beater {
+                if cc == CC_BEATER {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_beater_cc(v); } }
                     }
                 }
-                if cc == rs.cc_snares {
+                if cc == CC_SNARES {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_snares(v >= 0.5); } }
                     }
                 }
-                if cc == rs.cc_damp {
-                    let hand = v < 0.5;
-                    if hand && !self.chans[ci].hand {
-                        for (m, s) in self.slots.iter_mut().zip(ss) {
-                            if let Some(m) = m { if s.channel as usize == ci { m.hand_down(); } }
-                        }
+                if cc == CC_DAMP {
+                    for (m, s) in self.slots.iter_mut().zip(ss) {
+                        if let Some(m) = m { if s.channel as usize == ci { m.set_mute((v * 127.0).round() as u8); } }
                     }
-                    self.chans[ci].hand = hand;
                 }
             }
             Msg::NoteOn { key, vel } => {
@@ -143,7 +139,7 @@ impl Rack {
                 for (m, s) in self.slots.iter_mut().zip(ss) {
                     let Some(m) = m else { continue };
                     if s.channel as usize != ci { continue; }
-                    if let Some(off) = keymap::offset(key, s.base) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm, rs.humanize); }
+                    if let Some(off) = keymap::offset(key, s.base) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm); }
                 }
             }
             Msg::NoteOff { key } => {
@@ -184,7 +180,7 @@ impl Rack {
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
             // average over frequency), as physical-timpani
             let e = r * self.early.energy(j);
-            let (norm, lvl) = if rs.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
+            let (norm, lvl) = if s.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
             let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
             self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
             let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
@@ -214,7 +210,7 @@ impl Rack {
                         // the close microphone does not feed the lines: whatever an earlier distance left there goes now
                         if self.tail[j] == 0 && refl[j] == 0.0 { self.early.clear(j); }
                     }
-                    let y0 = m.tick(s, ch, rs.tempo_bpm, rs.humanize);
+                    let y0 = m.tick(s, ch, rs.tempo_bpm);
                     // air absorption over the distance (the direct sound and the reflections alike)
                     let ap = &mut self.air[j];
                     let v = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
@@ -260,8 +256,8 @@ mod tests {
     }
     fn settings() -> (RackSettings, [SlotSettings; MAX_SLOTS]) {
         let mut ss = [SlotSettings::default(); MAX_SLOTS];
-        for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; }
-        (RackSettings { humanize: 0.0, ..Default::default() }, ss)
+        for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; s.humanize = 0.0; }
+        (RackSettings::default(), ss)
     }
     fn run(rack: &mut Rack, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], n: usize) -> f64 {
         let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
@@ -431,6 +427,41 @@ mod tests {
         assert!(peak(&a) > 0.0);
     }
 
+    /// Humanize and "distance lowers level" belong to the slot: one slot's leave the others as they were.
+    #[test]
+    fn humanize_and_distance_level_are_the_slots_own() {
+        let base = take(2, 24000, &|r, _| note(r, 0, 2, 25));
+        assert_ne!(base, take(2, 24000, &|r, ss| { ss[2].humanize = 1.0; note(r, 0, 2, 25) }));
+        assert_eq!(base, take(2, 24000, &|r, ss| { ss[1].humanize = 1.0; ss[1].distance_level = true; note(r, 0, 2, 25) }));
+        let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+        assert!(peak(&take(2, 24000, &|r, ss| { ss[2].distance_level = true; note(r, 0, 2, 25) })) < 0.5 * peak(&base));
+    }
+
+    /// The slot's mute parameter does what CC64 does, stopping what sounds included; the one moved last holds.
+    #[test]
+    fn mute_parameter_and_cc64() {
+        let by_cc = take(1, 9600, &|r, _| { cc(r, 1, 64, 63); note(r, 0, 1, 24) });
+        assert_eq!(by_cc, take(1, 9600, &|r, ss| { ss[1].mute = 63; note(r, 0, 1, 24) }));
+        let open = take(1, 9600, &|r, _| note(r, 0, 1, 24));
+        assert_eq!(open, take(1, 9600, &|r, ss| { ss[1].mute = 64; note(r, 0, 1, 24) }));
+        assert_eq!(open, take(1, 9600, &|r, ss| { ss[1].mute = 0; cc(r, 1, 64, 127); note(r, 0, 1, 24) }), "the CC moved last");
+        // both stop a ringing drum alike; without them it rings on
+        let tail = |how: u8| {
+            let (mut rack, rs, mut ss) = setup();
+            note(&mut rack, 0, 0, 24);
+            run(&mut rack, &rs, &ss, 9600);
+            match how { 1 => cc(&mut rack, 0, 64, 0), 2 => ss[0].mute = 0, _ => {} }
+            run(&mut rack, &rs, &ss, 24000);
+            let p = run(&mut rack, &rs, &ss, 4800);
+            // the parameter moved after the CC takes over
+            if how == 1 { ss[0].mute = 100; run(&mut rack, &rs, &ss, 64); assert!(!rack.slots[0].as_ref().unwrap().hand); }
+            p
+        };
+        let (rings, cc64, knob) = (tail(0), tail(1), tail(2));
+        assert_eq!(cc64, knob);
+        assert!(knob < 0.2 * rings, "{knob} after the knob, {rings} without");
+    }
+
     /// Snares and hand moving all the time under strokes on every key at 127, close up: below full scale.
     #[test]
     fn snare_switched_while_playing_does_not_clip() {
@@ -508,7 +539,7 @@ mod tests {
         cfg[0] = Some((Kind::SuspCymbal, 2)); cfg[1] = Some((Kind::SuspCymbal, 0));
         let mut rack = Rack::new(&cfg, SR);
         assert_eq!(rack.config()[0], Some((Kind::SuspCymbal, 2)));
-        let rs = RackSettings { humanize: 0.0, ..Default::default() };
+        let rs = RackSettings::default();
         let mut ss = [SlotSettings::default(); MAX_SLOTS];
         ss[1].channel = 1;
         rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 24, vel: 0.8 } });

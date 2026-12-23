@@ -133,6 +133,15 @@ pub struct SlotParams {
     /// the snares on or thrown off (Snare Drum)
     #[id = "snares"]
     pub snares: BoolParam,
+    /// a hand on the instrument, as CC64's value: 0..63 on it (muted), 64..127 off it
+    #[id = "mute"]
+    pub mute: IntParam,
+    /// spread of a roll's stroke times and strengths
+    #[id = "human"]
+    pub humanize: FloatParam,
+    /// the distance also lowers the level (1/d)
+    #[id = "dlev"]
+    pub distance_level: BoolParam,
 }
 impl SlotParams {
     fn new(k: usize, cfg: SlotConfig) -> Self {
@@ -162,6 +171,11 @@ impl SlotParams {
             custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
             muffle: BoolParam::new(format!("Slot {n} muffle"), false),
             snares: BoolParam::new(format!("Slot {n} snares"), true),
+            mute: IntParam::new(format!("Slot {n} mute"), 127, IntRange::Linear { min: 0, max: 127 })
+                .with_value_to_string(Arc::new(|v| if v < 64 { "On".into() } else { "Off".into() }))
+                .with_string_to_value(Arc::new(|s| match s.trim().to_ascii_lowercase().as_str() { "on" => Some(0), "off" => Some(127), s => s.parse().ok() })),
+            humanize: FloatParam::new(format!("Slot {n} humanize"), 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01),
+            distance_level: BoolParam::new(format!("Slot {n} distance lowers level"), false),
             channel: IntParam::new(format!("Slot {n} MIDI channel"), (n as i32).min(16), IntRange::Linear { min: 1, max: 16 }).non_automatable(),
             // the octave base .. base + 11 must stay inside 0..127
             base: IntParam::new(format!("Slot {n} base note"), 24, IntRange::Linear { min: 0, max: 116 }).non_automatable()
@@ -194,37 +208,19 @@ impl SlotParams {
             custom_radius_mm: self.custom_radius.value() as f64,
             muffle: self.muffle.value(),
             snares: self.snares.value(),
+            mute: self.mute.value().clamp(0, 127) as u8,
+            humanize: self.humanize.value() as f64,
+            distance_level: self.distance_level.value(),
         }
     }
-}
-
-fn cc_param(name: &str, default: i32) -> IntParam {
-    IntParam::new(name, default, IntRange::Linear { min: 0, max: 127 }).non_automatable()
 }
 
 #[derive(Params)]
 pub struct PercussionParams {
     #[nested(array, group = "Slot")]
     pub slots: [SlotParams; MAX_SLOTS],
-    #[id = "ccdyn"]
-    pub cc_roll_dyn: IntParam,
-    #[id = "ccspd"]
-    pub cc_roll_speed: IntParam,
-    #[id = "ccpos"]
-    pub cc_position: IntParam,
-    #[id = "ccbeat"]
-    pub cc_beater: IntParam,
-    #[id = "ccsnr"]
-    pub cc_snares: IntParam,
-    #[id = "ccdamp"]
-    pub cc_damp: IntParam,
-    #[id = "human"]
-    pub humanize: FloatParam,
     #[id = "gain"]
     pub gain: FloatParam,
-    /// the distance also lowers the level (1/d), as physical-timpani's "lowers level"
-    #[id = "dist_lvl"]
-    pub distance_level: BoolParam,
 }
 
 impl Default for PercussionParams {
@@ -232,15 +228,7 @@ impl Default for PercussionParams {
         let cfg = rack::default_config();
         Self {
             slots: std::array::from_fn(|k| SlotParams::new(k, cfg[k])),
-            cc_roll_dyn: cc_param("CC roll dynamics", 11),
-            cc_roll_speed: cc_param("CC roll speed (0 = slot setting)", 19),
-            cc_position: cc_param("CC strike position", 20),
-            cc_beater: cc_param("CC beater", 21),
-            cc_snares: cc_param("CC snares", 22),
-            cc_damp: cc_param("CC damp", 64),
-            humanize: FloatParam::new("Humanize", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }),
-            gain: FloatParam::new("Output", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
-            distance_level: BoolParam::new("Distance lowers level", false),
+            gain: FloatParam::new("Master", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
         }
     }
 }
@@ -342,16 +330,8 @@ impl Plugin for PhysPercussion {
 
         let p = &self.params;
         let rs = RackSettings {
-            cc_roll_dyn: p.cc_roll_dyn.value() as u8,
-            cc_roll_speed: p.cc_roll_speed.value() as u8,
-            cc_position: p.cc_position.value() as u8,
-            cc_beater: p.cc_beater.value() as u8,
-            cc_snares: p.cc_snares.value() as u8,
-            cc_damp: p.cc_damp.value() as u8,
             tempo_bpm: context.transport().tempo.unwrap_or(120.0),
-            humanize: p.humanize.value() as f64,
             out_gain: 10f64.powf(p.gain.value() as f64 / 20.0),
-            distance_level: p.distance_level.value(),
             snare_scatter: true,
         };
         let ss: [SlotSettings; MAX_SLOTS] = std::array::from_fn(|k| p.slots[k].settings());
@@ -404,7 +384,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 17 + 9);
+        assert_eq!(ids.len(), MAX_SLOTS * 20 + 1);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

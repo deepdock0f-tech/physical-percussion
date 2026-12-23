@@ -62,10 +62,11 @@ fn main() {
     let mut cfg = default_config();
     for c in cfg.iter_mut() { if let Some((Kind::Snare, s)) = c { *s = env("RR_SIZE", *s); } }
     let mut rack = Rack::new(&cfg, sr);
-    let rs = RackSettings { humanize: env("RR_HUMANIZE", 0.3), snare_scatter: std::env::var("RR_NO_SCATTER").is_err(), ..Default::default() };
+    let rs = RackSettings { snare_scatter: std::env::var("RR_NO_SCATTER").is_err(), ..Default::default() };
     let mut ss = [SlotSettings::default(); MAX_SLOTS];
     for (i, s) in ss.iter_mut().enumerate() {
         s.channel = i as u8;
+        s.humanize = env("RR_HUMANIZE", 0.3);
         s.distance = env("RR_DIST", percussion_core::early::DEFAULT_DISTANCE);
         if let Some((k, _)) = cfg[i] { s.position = k.default_position(); s.pan = k.default_pan(); s.roll_rate = env("RR_RATE", k.default_roll_rate()); }
     }
