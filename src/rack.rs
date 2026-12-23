@@ -45,18 +45,14 @@ pub const CC_DAMP: u8 = 64;
 #[derive(Clone, Copy, Debug)]
 pub struct RackSettings {
     pub tempo_bpm: f64,
-    pub humanize: f64,
-    /// linear
+    /// the master level (linear)
     pub out_gain: f64,
-    /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
-    /// and the loudness stays (as physical-timpani's "lowers level" switch)
-    pub distance_level: bool,
     /// The Snare Drum's reflections also carry the part the surfaces scatter (src/early.rs; owner 2026-12-22: a little
     /// more distance). Other instruments keep the mirror part only.
     pub snare_scatter: bool,
 }
 impl Default for RackSettings {
-    fn default() -> Self { RackSettings { tempo_bpm: 120.0, humanize: 0.3, out_gain: 1.0, distance_level: false, snare_scatter: true } }
+    fn default() -> Self { RackSettings { tempo_bpm: 120.0, out_gain: 1.0, snare_scatter: true } }
 }
 
 pub struct Rack {
@@ -143,7 +139,7 @@ impl Rack {
                 for (m, s) in self.slots.iter_mut().zip(ss) {
                     let Some(m) = m else { continue };
                     if s.channel as usize != ci { continue; }
-                    if let Some(off) = keymap::offset(key, s.base) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm, rs.humanize); }
+                    if let Some(off) = keymap::offset(key, s.base) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm); }
                 }
             }
             Msg::NoteOff { key } => {
@@ -184,7 +180,7 @@ impl Rack {
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
             // average over frequency), as physical-timpani
             let e = r * self.early.energy(j);
-            let (norm, lvl) = if rs.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
+            let (norm, lvl) = if s.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
             let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
             self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
             let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
@@ -214,7 +210,7 @@ impl Rack {
                         // the close microphone does not feed the lines: whatever an earlier distance left there goes now
                         if self.tail[j] == 0 && refl[j] == 0.0 { self.early.clear(j); }
                     }
-                    let y0 = m.tick(s, ch, rs.tempo_bpm, rs.humanize);
+                    let y0 = m.tick(s, ch, rs.tempo_bpm);
                     // air absorption over the distance (the direct sound and the reflections alike)
                     let ap = &mut self.air[j];
                     let v = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
@@ -260,8 +256,8 @@ mod tests {
     }
     fn settings() -> (RackSettings, [SlotSettings; MAX_SLOTS]) {
         let mut ss = [SlotSettings::default(); MAX_SLOTS];
-        for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; }
-        (RackSettings { humanize: 0.0, ..Default::default() }, ss)
+        for (i, s) in ss.iter_mut().enumerate() { s.channel = i as u8; s.base = 24; s.humanize = 0.0; }
+        (RackSettings::default(), ss)
     }
     fn run(rack: &mut Rack, rs: &RackSettings, ss: &[SlotSettings; MAX_SLOTS], n: usize) -> f64 {
         let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
@@ -431,6 +427,16 @@ mod tests {
         assert!(peak(&a) > 0.0);
     }
 
+    /// Humanize and "distance lowers level" belong to the slot: one slot's leave the others as they were.
+    #[test]
+    fn humanize_and_distance_level_are_the_slots_own() {
+        let base = take(2, 24000, &|r, _| note(r, 0, 2, 25));
+        assert_ne!(base, take(2, 24000, &|r, ss| { ss[2].humanize = 1.0; note(r, 0, 2, 25) }));
+        assert_eq!(base, take(2, 24000, &|r, ss| { ss[1].humanize = 1.0; ss[1].distance_level = true; note(r, 0, 2, 25) }));
+        let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+        assert!(peak(&take(2, 24000, &|r, ss| { ss[2].distance_level = true; note(r, 0, 2, 25) })) < 0.5 * peak(&base));
+    }
+
     /// The slot's mute parameter does what CC64 does, stopping what sounds included; the one moved last holds.
     #[test]
     fn mute_parameter_and_cc64() {
@@ -533,7 +539,7 @@ mod tests {
         cfg[0] = Some((Kind::SuspCymbal, 2)); cfg[1] = Some((Kind::SuspCymbal, 0));
         let mut rack = Rack::new(&cfg, SR);
         assert_eq!(rack.config()[0], Some((Kind::SuspCymbal, 2)));
-        let rs = RackSettings { humanize: 0.0, ..Default::default() };
+        let rs = RackSettings::default();
         let mut ss = [SlotSettings::default(); MAX_SLOTS];
         ss[1].channel = 1;
         rack.push_event(Event { t: 0, ch: 1, msg: Msg::NoteOn { key: 24, vel: 0.8 } });

@@ -132,6 +132,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.roll_rate, kind.default_roll_rate() as f32);
         set(setter, &sl.snares, true);
         set(setter, &sl.mute, 127);
+        set(setter, &sl.humanize, 0.3);
     }
 }
 
@@ -202,12 +203,13 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
     let (a, b) = (&p.slots[from], &p.slots[to]);
     set(setter, &b.kind, a.kind.value());
     for (x, y) in [(&a.size, &b.size), (&a.base, &b.base), (&a.beater, &b.beater), (&a.mute, &b.mute)] { set(setter, y, x.value()); }
-    for (x, y) in [(&a.gain, &b.gain), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position),
+    for (x, y) in [(&a.gain, &b.gain), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position), (&a.humanize, &b.humanize),
         (&a.custom_hardness, &b.custom_hardness), (&a.custom_mass, &b.custom_mass), (&a.custom_radius, &b.custom_radius)] { set(setter, y, x.value()); }
     set(setter, &b.roll_mode, a.roll_mode.value());
     set(setter, &b.roll_div, a.roll_div.value());
     set(setter, &b.muffle, a.muffle.value());
     set(setter, &b.snares, a.snares.value());
+    set(setter, &b.distance_level, a.distance_level.value());
     set(setter, &b.channel, free_channel(p, to).unwrap_or(a.channel.value()));
     Some(to)
 }
@@ -268,15 +270,10 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
 
 /// A control's name with the number of the CC that moves it after it.
 fn with_cc(name: &str, size: f32, strong: bool, cc: Option<u8>) -> egui::text::LayoutJob {
-    tagged(name, size, strong, cc.map(|c| format!("CC{c}")).as_deref())
-}
-
-/// A control's name with a small grey tag after it.
-fn tagged(name: &str, size: f32, strong: bool, tag: Option<&str>) -> egui::text::LayoutJob {
     let mut j = egui::text::LayoutJob::default();
     let col = if strong { Color32::from_rgb(242, 236, 226) } else { Color32::from_rgb(225, 220, 212) };
     j.append(name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(size), col));
-    if let Some(tag) = tag { j.append(tag, 6.0, egui::TextFormat::simple(egui::FontId::proportional(9.5), Color32::from_rgb(140, 128, 114))); }
+    if let Some(cc) = cc { j.append(&format!("CC{cc}"), 6.0, egui::TextFormat::simple(egui::FontId::proportional(9.5), Color32::from_rgb(140, 128, 114))); }
     j
 }
 
@@ -285,6 +282,8 @@ fn tagged(name: &str, size: f32, strong: bool, tag: Option<&str>) -> egui::text:
 enum Tab { Playing, Spatial, Keys }
 
 const LIST_W: f32 = 236.0;
+/// height of the strip above the instrument list with the master level
+const MASTER_H: f32 = 76.0;
 const LINE: Color32 = Color32::from_rgb(58, 48, 40);
 const DIV_NAMES: [&str; 7] = ["1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64"];
 
@@ -323,7 +322,13 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
     ui.painter().vline(left.right(), left.y_range(), Stroke::new(1.0, LINE));
     ui.painter().text(left.left_bottom() + Vec2::new(14.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("v{}", env!("CARGO_PKG_VERSION")),
         egui::FontId::proportional(10.5), Color32::from_rgb(120, 108, 92));
-    let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(left.min + Vec2::new(14.0, 12.0), left.max - Vec2::new(14.0, 26.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    // at the top, above the list and apart from any slot: the level of the whole plugin
+    let strip = egui::Rect::from_min_max(left.min, Pos2::new(left.right(), left.top() + MASTER_H));
+    ui.painter().hline(strip.x_range(), strip.bottom(), Stroke::new(1.0, LINE));
+    ui.painter().text(strip.left_center() + Vec2::new(14.0, 0.0), egui::Align2::LEFT_CENTER, "Master", egui::FontId::proportional(18.0), ACCENT);
+    let mut mui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(Pos2::new(strip.right() - 86.0, strip.top() + 5.0), strip.max)).layout(egui::Layout::top_down(egui::Align::Min)));
+    knob(&mut mui, "", &p.gain, setter, 38.0, None).on_hover_text("The level of all instruments together");
+    let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(left.min + Vec2::new(14.0, MASTER_H + 10.0), left.max - Vec2::new(14.0, 26.0))).layout(egui::Layout::top_down(egui::Align::Min)));
     {
         let ui = &mut lui;
         ui.label(RichText::new("Instruments").size(18.0).color(ACCENT));
@@ -510,10 +515,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             knob(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None);
                         }
                         knob(ui, RichText::new("Level").size(11.5), &sl.gain, setter, 44.0, None);
-                        { let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 100.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, LINE)); }
-                        // the rack's: the same for every slot
-                        knob(ui, tagged("Humanize", 11.5, false, Some("all")), &p.humanize, setter, 44.0, None).on_hover_text("For all slots");
-                        knob(ui, tagged("Output", 11.5, false, Some("all")), &p.gain, setter, 44.0, None).on_hover_text("For all slots");
+                        knob(ui, RichText::new("Humanize").size(11.5), &sl.humanize, setter, 44.0, None);
                         KNOB_CELL.with(|c| c.set(0.0));
                         ui.add_space(8.0);
                         // where the slot stands, with a way to its tab
@@ -549,16 +551,16 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         knob(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None);
                         ui.vertical(|ui| {
                             knob(ui, RichText::new("Distance").size(11.5), &sl.distance, setter, 48.0, None);
-                            let mut b = p.distance_level.value();
-                            if ui.checkbox(&mut b, RichText::new("lowers level").size(11.0)).on_hover_text("Distance also lowers the level (1/d), for every slot").changed() {
-                                set(setter, &p.distance_level, b);
+                            let mut b = sl.distance_level.value();
+                            if ui.checkbox(&mut b, RichText::new("lowers level").size(11.0)).on_hover_text("Distance also lowers the level (1/d)").changed() {
+                                set(setter, &sl.distance_level, b);
                             }
                         });
                         KNOB_CELL.with(|c| c.set(0.0));
                     });
                     ui.add_space(6.0);
                     ui.label(RichText::new("Pan: where the instrument stands on the stage (±100 % = ±3 m, seen from the audience). \
-                        Distance: from the instrument to the listener; below 0.2 m a close microphone. \"lowers level\" is for every slot.")
+                        Distance: from the instrument to the listener; below 0.2 m a close microphone. \"lowers level\": farther is also quieter.")
                         .size(11.0).color(Color32::GRAY));
                 }
                 Tab::Keys => {

@@ -50,10 +50,15 @@ pub struct SlotSettings {
     pub snares: bool,
     /// a hand on the instrument, as CC64's value: 0..63 on it, 64..127 off it. Last writer wins against the CC.
     pub mute: u8,
+    /// spread of a roll's stroke times and strengths, 0..1
+    pub humanize: f64,
+    /// the listener's distance also lowers the level (1/d from `early::REF_DIST`); off = only the sound changes
+    /// and the loudness stays (as physical-timpani's "lowers level" switch)
+    pub distance_level: bool,
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, mute: 127 }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, mute: 127, humanize: 0.3, distance_level: false }
     }
 }
 
@@ -147,13 +152,13 @@ impl Module {
         self.last_vel = vel;
     }
 
-    fn interval(&mut self, ss: &SlotSettings, tempo: f64, level: f64, ch: &ChannelState, humanize: f64) -> f64 {
+    fn interval(&mut self, ss: &SlotSettings, tempo: f64, level: f64, ch: &ChannelState) -> f64 {
         let rate = roll_rate(ss, tempo, level, ch.roll_speed);
-        self.sr / rate * (1.0 + 0.06 * humanize.clamp(0.0, 1.0) * self.rand())
+        self.sr / rate * (1.0 + 0.06 * ss.humanize.clamp(0.0, 1.0) * self.rand())
     }
 
     /// `offset` = key − base (0..12). `vel` 0..1.
-    pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) {
+    pub fn note_on(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64) {
         match keymap::key_action(offset) {
             // a white key whose articulation is a roll only (tambourine thumb roll) is silent
             KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}
@@ -164,7 +169,7 @@ impl Module {
             KeyAction::Play { art: Art::Hit, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art, roll: true } => {
                 self.roll = Some(Roll { key, art, note_vel: vel });
-                self.to_next = self.interval(ss, tempo, vel, ch, humanize);
+                self.to_next = self.interval(ss, tempo, vel, ch);
                 self.stroke(art, vel, false, self.to_next / self.sr, ss);
             }
             KeyAction::None => {}
@@ -218,14 +223,14 @@ impl Module {
     pub fn is_silent(&self) -> bool { self.roll.is_none() && self.model.is_silent() }
 
     /// One sample (mono, before gain and pan).
-    pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64, humanize: f64) -> f64 {
+    pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64) -> f64 {
         if let Some(r) = self.roll {
             self.to_next -= 1.0;
             if self.to_next <= 0.0 {
                 // 2nd stroke onwards: the channel's roll dynamics CC as the stroke velocity, or the note velocity if none
                 let v = ch.roll_dyn.unwrap_or(r.note_vel);
-                let v = (v * (1.0 + 0.04 * humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
-                let next = self.interval(ss, tempo, v, ch, humanize);
+                let v = (v * (1.0 + 0.04 * ss.humanize.clamp(0.0, 1.0) * self.rand())).clamp(0.0, 1.0);
+                let next = self.interval(ss, tempo, v, ch);
                 self.stroke(r.art, v, true, next / self.sr, ss);
                 self.to_next += next;
             }

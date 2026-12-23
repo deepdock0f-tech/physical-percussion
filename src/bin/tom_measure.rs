@@ -158,9 +158,9 @@ fn rack_mode(a: &[String]) {
     let mut rack = Rack::new(&cfg, SR);
     if let Ok(v) = std::env::var("TOM_SET") { let _ = v; } // (Params overrides apply to tom_measure's own models, not the rack)
     let mut ss = [SlotSettings::default(); MAX_SLOTS];
-    ss[0].distance = dist; ss[0].pan = kind.default_pan();
+    ss[0].distance = dist; ss[0].humanize = 0.0; ss[0].pan = kind.default_pan();
     if let Ok(b) = std::env::var("BEATER") { ss[0].beater = b.parse().unwrap(); }
-    let rs = RackSettings { humanize: 0.0, ..Default::default() };
+    let rs = RackSettings::default();
     if let Some(cc) = a.get(5).and_then(|v| v.parse::<f32>().ok()) { rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: 11, value: cc / 127.0 } }); }
     rack.push_event(Event { t: 480, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: vel / 127.0 } });
     let n = (3.0 * SR) as usize;
