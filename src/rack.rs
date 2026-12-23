@@ -365,6 +365,12 @@ mod tests {
             rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOff { key } });
             run(&mut rack, &rs, &ss, 48000 * 6);
             assert!(run(&mut rack, &rs, &ss, 9600) < 0.3 * soft, "key {key} goes on");
+            // a hand on it ends the sound, and CC11 does not bring it back while the key is still down
+            rack.push_event(Event { t: 0, ch: 4, msg: Msg::NoteOn { key, vel: 0.6 } });
+            run(&mut rack, &rs, &ss, 48000);
+            cc(&mut rack, 4, 64, 0); cc(&mut rack, 4, 11, 100);
+            run(&mut rack, &rs, &ss, 48000 * 3);
+            assert!(run(&mut rack, &rs, &ss, 9600) < 1e-4, "key {key} under the hand");
         }
     }
 

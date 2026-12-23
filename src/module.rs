@@ -193,7 +193,11 @@ impl Module {
     /// stops what sounds; a roll goes on, muted.
     pub fn set_mute(&mut self, v: u8) {
         let hand = v < 64;
-        if hand && !self.hand && !self.model.is_silent() { self.model.damp(); }
+        if hand && !self.hand {
+            // a held sound (bow, ball) ends: the next change of CC11 must not start it again
+            if self.held.take().is_some() { self.model.hold(None); }
+            if !self.model.is_silent() { self.model.damp(); }
+        }
         self.hand = hand;
     }
 
