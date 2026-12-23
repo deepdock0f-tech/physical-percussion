@@ -20,6 +20,7 @@
 - `src/kind.rs` — 楽器と、楽器固有の奏法の名前
 - `src/keymap.rs` — 1オクターブの鍵の割り当て（白鍵 = 単打、黒鍵 = ロール）
 - `src/model.rs` — 楽器モデルの共通の形（`Model`: strike / damp / silence / tick）と `build`
+- `src/modal.rs` — 太鼓に共通のモードの計算（SIMD）、消えたモードを止める仕組み、撥の接触の解き方。計算の重さの記録は **docs/CPU.md**（測定は `src/bin/rack_load.rs`）
 - `src/placeholder.rs` — 仮の音（Gran Cassa・Tomtom・Snare Drum 以外）
 - `src/gran_cassa.rs` — Gran Cassa の物理モデル。`src/gran_cassa_table.rs` は `analysis/gc_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/GRAN_CASSA.md**
 - `src/tomtom.rs` — Tomtom。Gran Cassa の計算（`gran_cassa::Spec`）に、`src/tomtom_table.rs`（`analysis/tom_modes.py` が生成）と値を渡すだけ。説明は **docs/TOMTOM.md**。測定は `src/bin/tom_measure.rs`

@@ -16,6 +16,7 @@
 use crate::bessel;
 use crate::gran_cassa::{hankel, hertz_filter, interp, norm, patch_integral, position_to_r, vel_to_speed, Contact, NR};
 use crate::keymap::Art;
+use crate::modal::{self, contact_force, dot, push, Coeffs, Part, Runs};
 use crate::model::{Model, Stroke};
 use crate::snare_rim::{Rim, RimParams};
 use crate::snare_table::{self as tab, TabSize, NB};
@@ -24,9 +25,10 @@ use std::f64::consts::PI;
 pub const MAX_MALLETS: usize = 8;
 /// bending modes of the stick (one bank per mallet slot)
 const ST_MODES: usize = 20;
+use crate::gran_cassa::{LOOK, REST_LEVEL, REST_M};
+/// A': the batter's high bands stop once their envelopes are below this (N): −138 dB of full scale
+const HI_REST: f64 = 1.0e-4;
 
-/// Dot product with four partial sums (lets the compiler use SIMD; the order of the additions differs from a plain loop)
-#[inline]
 /// Eigenvalues and eigenvectors (columns of v, row-major n×n) of a symmetric matrix, cyclic Jacobi (analysis paths only)
 fn jacobi_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut a = a.to_vec();
@@ -60,17 +62,6 @@ fn jacobi_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     ((0..n).map(|i| a[i * n + i]).collect(), v)
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let n = a.len().min(b.len());
-    let (a, b) = (&a[..n], &b[..n]);
-    let mut s = [0.0f64; 4];
-    let (ca, cb) = (a.chunks_exact(4), b.chunks_exact(4));
-    let (ra, rb) = (ca.remainder(), cb.remainder());
-    for (x, y) in ca.zip(cb) { for l in 0..4 { s[l] += x[l] * y[l]; } }
-    let mut t = (s[0] + s[1]) + (s[2] + s[3]);
-    for (x, y) in ra.iter().zip(rb) { t += x * y; }
-    t
-}
 const RHO_AIR: f64 = 1.2;
 const C_AIR: f64 = 343.0;
 const DELAY_LEN: usize = 64;
@@ -359,6 +350,107 @@ fn rad_gamma(rad: &[f64], m: usize, w: f64, a: f64) -> f64 {
     w * w * RHO_AIR / (2.0 * C_AIR) * cphi * s
 }
 
+/// The snare head's mode shapes at points that lie symmetrically about both axes of the drum (the wires' sampling
+/// points, the zones' middles). Each mode is even or odd about each axis, so its value at the four mirror images of a
+/// point differs only in sign: with the modes in four classes (bit 0: odd in x, bit 1: odd in y) one quarter of the
+/// products gives every point (rounding aside, the same numbers).
+struct Mirror {
+    /// the points kept (one per set of images) and the modes
+    nu: usize, n: usize,
+    /// the classes' ranges in the modes
+    cls: [(usize, usize); 4],
+    /// the shapes at the points kept, and the same times each mode's b (row-major, nu × n)
+    w: Vec<f64>, bw: Vec<f64>,
+    /// `w` the other way round (n × nu)
+    wt: Vec<f64>,
+    /// per point: the point kept it is an image of, and its sign for each class
+    of: Vec<(usize, [f64; 4])>,
+    /// scratch: per class and point kept
+    s: Vec<f64>,
+}
+impl Mirror {
+    /// The class of a mode of order `m`
+    fn class(m: usize, is_sin: bool) -> usize { if m % 2 == 1 { if is_sin { 2 } else { 1 } } else if is_sin { 3 } else { 0 } }
+    /// `rows`: the shapes at the points, ng rows of ns points each (point-major), the modes sorted by class (`cl`).
+    /// None if the points are not symmetric.
+    fn new(rows: &[f64], cl: &[usize], ng: usize, ns: usize) -> Option<Mirror> {
+        let n = cl.len();
+        if n == 0 || ng % 2 != 0 || ns % 2 != 0 || rows.len() != ng * ns * n || cl.windows(2).any(|c| c[0] > c[1]) { return None; }
+        let (hg, hs) = (ng / 2, ns / 2);
+        let at = |c: usize| cl.partition_point(|&x| x < c);
+        let mut mr = Mirror { nu: hg * hs, n, cls: std::array::from_fn(|c| (at(c), at(c + 1))), w: vec![], wt: vec![], bw: vec![0.0; hg * hs * n], of: vec![], s: vec![0.0; 4 * hg * hs] };
+        for g in 0..hg { for k in 0..hs { mr.w.extend_from_slice(&rows[(g * ns + k) * n..(g * ns + k + 1) * n]); } }
+        let top = rows.iter().fold(0.0f64, |a, x| a.max(x.abs()));
+        for g in 0..ng { for k in 0..ns {
+            let (mx, my) = (k >= hs, g >= hg);
+            let u = g.min(ng - 1 - g) * hs + k.min(ns - 1 - k);
+            let sg: [f64; 4] = std::array::from_fn(|c| if (mx && c & 1 != 0) != (my && c & 2 != 0) { -1.0 } else { 1.0 });
+            for i in 0..n { if (rows[(g * ns + k) * n + i] - sg[cl[i]] * mr.w[u * n + i]).abs() > 1e-9 * top { return None; } }
+            mr.of.push((u, sg));
+        } }
+        mr.wt = (0..n).flat_map(|i| (0..mr.nu).map(move |u| (u, i))).map(|(u, i)| mr.w[u * n + i]).collect();
+        Some(mr)
+    }
+    /// After a change of the modes' b.
+    fn set_b(&mut self, b: &[f64]) {
+        for u in 0..self.nu { for i in 0..self.n { self.bw[u * self.n + i] = b[i] * self.w[u * self.n + i]; } }
+    }
+    /// out[point] = Σ shape · q
+    fn read(&mut self, q: &[f64], out: &mut [f64]) {
+        match self.nu { 6 => self.sums::<6>(q), 2 => self.sums::<2>(q), _ => {
+            for u in 0..self.nu { for (c, &(a, e)) in self.cls.iter().enumerate() { self.s[c * self.nu + u] = dot(&self.w[u * self.n + a..u * self.n + e], &q[a..e]); } }
+        } }
+        for (o, (u, sg)) in out.iter_mut().zip(&self.of) {
+            let s = |c: usize| self.s[c * self.nu + u];
+            *o = (s(0) + sg[1] * s(1)) + (sg[2] * s(2) + sg[3] * s(3));
+        }
+    }
+    /// The sums per class and point kept, four modes at a time (all points of a mode lie side by side in `wt`)
+    fn sums<const U: usize>(&mut self, q: &[f64]) {
+        for (c, &(a, e)) in self.cls.iter().enumerate() {
+            let mut s = [0.0f64; U];
+            let (w, q) = (&self.wt[a * U..e * U], &q[a..e]);
+            let (w4, q4) = (w.chunks_exact(4 * U), q.chunks_exact(4));
+            for (w, q) in w4.remainder().chunks_exact(U).zip(q4.remainder()) { for u in 0..U { s[u] += w[u] * q; } }
+            for (w, q) in w4.zip(q4) {
+                let (w0, w) = w.split_at(U); let (w1, w) = w.split_at(U); let (w2, w3) = w.split_at(U);
+                let (w0, w1, w2, w3): (&[f64; U], &[f64; U], &[f64; U], &[f64; U]) = (w0.try_into().unwrap(), w1.try_into().unwrap(), w2.try_into().unwrap(), w3.try_into().unwrap());
+                for u in 0..U { s[u] += (w0[u] * q[0] + w1[u] * q[1]) + (w2[u] * q[2] + w3[u] * q[3]); }
+            }
+            self.s[c * U..(c + 1) * U].copy_from_slice(&s);
+        }
+    }
+    /// q −= b Σ shape · f[point]
+    fn push(&mut self, q: &mut [f64], f: &[f64]) {
+        self.s.fill(0.0);
+        let mut any = false;
+        for (f, (u, sg)) in f.iter().zip(&self.of) {
+            if *f == 0.0 { continue; }
+            any = true;
+            for c in 0..4 { self.s[c * self.nu + u] += sg[c] * f; }
+        }
+        if !any { return; }
+        match self.nu { 6 => self.add::<6>(q), 2 => self.add::<2>(q), _ => {
+            for u in 0..self.nu { for (c, &(a, e)) in self.cls.iter().enumerate() {
+                let f = self.s[c * self.nu + u];
+                for (q, x) in q[a..e].iter_mut().zip(&self.bw[u * self.n + a..u * self.n + e]) { *q -= x * f; }
+            } }
+        } }
+    }
+    fn add<const U: usize>(&self, q: &mut [f64]) {
+        for (c, &(a, e)) in self.cls.iter().enumerate() {
+            let f: [f64; U] = self.s[c * U..(c + 1) * U].try_into().unwrap();
+            let rows: [&[f64]; U] = std::array::from_fn(|u| &self.bw[u * self.n + a..u * self.n + e]);
+            let q = &mut q[a..e];
+            for i in 0..q.len() {
+                let mut t = 0.0;
+                for u in 0..U { t += rows[u][i] * f[u]; }
+                q[i] -= t;
+            }
+        }
+    }
+}
+
 pub struct Snare {
     pub p: Params,
     sr: f64,
@@ -404,6 +496,15 @@ pub struct Snare {
     node_zone: Vec<usize>,
     node_sign: Vec<f64>,
     phi: Vec<f64>,
+    // the same shapes folded by the wires' symmetry (None: the points are not symmetric, the plain loops are used)
+    fold: Option<Mirror>,
+    zfold: Option<Mirror>,
+    // the modes that still sound (those that see the wires always do while the snares are on), per mode
+    // 1/(4 sin²(ω dt/2)) and the squared amplitude below which it is taken to be at rest; samples since the last look,
+    // Σ v² at that look
+    runs: Runs, inv_w2: Vec<f64>, lim2: Vec<f64>, since: u32, moving: f64,
+    // the envelopes' decay per sample: the rattle, the two high bands
+    sz_k: f64, hi_k: f64, hi_k2: f64,
     cnode: Vec<f64>,
     fmode: Vec<f64>,
     u: Vec<f64>,
@@ -522,7 +623,7 @@ impl Snare {
             gb: vec![], gc: vec![], mute_p: vec![], damp_p: vec![], wtmp: vec![],
             q: vec![], q1: vec![], a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![],
             c_nl_b: c_nl(ts.h_b), c_nl_c: c_nl(ts.h_c), eb: 0.0, ec: 0.0,
-            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], zpc: vec![], zbpc: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
+            cidx: vec![], nc: 0, nh: 0, hidx: vec![], psi: vec![], zf: vec![], zpsi: vec![], zbpsi: vec![], node_zone: vec![], node_sign: vec![], phi: vec![], fold: None, zfold: None, runs: Runs::new(0), inv_w2: vec![], lim2: vec![], since: 0, moving: 0.0, sz_k: (-1.0 / sr / p.sizzle_tau).exp(), hi_k: (-1.0 / sr / p.hi_tau).exp(), hi_k2: (-1.0 / sr / p.hi_tau2).exp(), cnode: vec![], fmode: vec![], u: vec![], u1: vec![], dprev: vec![], node_m: 0.0, node_kt: vec![], node_left: vec![], node_t: vec![], node_right: vec![], node_ktv: vec![], node_kd: vec![], node_c: vec![], node_den: vec![], node_li: vec![], node_bed: vec![], node_ri: vec![], wc: vec![], fc: vec![], hlo: vec![], hz: vec![], hzf: vec![], zpc: vec![], zbpc: vec![], ylo_p: vec![], yz_p: vec![], wd0: vec![], wdm1: vec![], wire_hist: false, rest_wd: vec![], ylo: vec![], yz: vec![], zd: vec![], w_s: vec![], w_f: vec![], w_k: vec![], w_x: vec![], w_uf: vec![], w_glo: vec![], w_gz: vec![], w_rlo: vec![], w_rz: vec![], w_a: vec![], w_j: vec![], w_wz: vec![], w_kz: vec![], w_tmp: vec![], w_d: vec![], newton_max: 0,
             wire_end: -(p.wire_preload + p.bed_depth), snares_on: true, wire_force: 0.0, rest_q: vec![], rest_u: vec![],
             mallets: vec![], mute: false, damped: false, hand: false, sb_prev: 0.0, sc_prev: 0.0,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples, views: [View::default(), View { delay: rim_delay, carry_amp: rim_amp, ..View::default() }], view: 0,
@@ -697,6 +798,18 @@ impl Snare {
         }
         // order the modes [contact | high | the rest] so that the wire loops run over contiguous memory
         let n = sd.m.len();
+        // (within the first two groups by their symmetry, `Mirror`)
+        let class = |sd: &Snare, i: u32| Mirror::class(sd.m[i as usize] as usize, sd.is_sin[i as usize]);
+        let by_class = |sd: &Snare, idx: &mut Vec<u32>, rows: &mut Vec<Vec<f64>>| -> Vec<usize> {
+            let mut o: Vec<usize> = (0..idx.len()).collect();
+            o.sort_by_key(|&k| class(sd, idx[k]));
+            for row in rows.iter_mut() { let r = row.clone(); if r.len() == o.len() { *row = o.iter().map(|&k| r[k]).collect(); } }
+            *idx = o.iter().map(|&k| idx[k]).collect();
+            idx.iter().map(|&i| class(sd, i)).collect()
+        };
+        let (mut ci, mut hi) = (std::mem::take(&mut sd.cidx), std::mem::take(&mut sd.hidx));
+        let (ccl, hcl) = (by_class(&sd, &mut ci, &mut phi_rows), by_class(&sd, &mut hi, &mut psi_rows));
+        sd.cidx = ci; sd.hidx = hi;
         let mut perm: Vec<usize> = sd.cidx.iter().chain(sd.hidx.iter()).map(|&i| i as usize).collect();
         let mut used = vec![false; n];
         for &i in &perm { used[i] = true; }
@@ -714,10 +827,13 @@ impl Snare {
         sd.nc = sd.cidx.len(); sd.nh = sd.hidx.len();
         sd.zpsi = zone_mid.iter().flat_map(|&j| psi_rows[j].iter().cloned()).collect();
         sd.psi = psi_rows.into_iter().flatten().collect();
+        sd.runs = Runs::new(n); sd.inv_w2 = vec![0.0; n]; sd.lim2 = vec![0.0; n];
+        sd.zfold = Mirror::new(&sd.zpsi, &hcl, ng, zpg);
         sd.wtmp = vec![0.0; n];
         sd.q = vec![0.0; n]; sd.q1 = vec![0.0; n]; sd.a1 = vec![0.0; n]; sd.a2 = vec![0.0; n]; sd.b = vec![0.0; n];
         sd.bkb = vec![0.0; n]; sd.bkc = vec![0.0; n];
         sd.phi = phi_rows.into_iter().flatten().collect();
+        sd.fold = Mirror::new(&sd.phi, &ccl, ng, ns);
         sd.fmode = vec![0.0; sd.cidx.len()];
         let nnodes = nodes.len();
         sd.u = vec![sd.wire_end; nnodes]; sd.u1 = sd.u.clone(); sd.dprev = vec![0.0; nnodes]; sd.fprev = vec![0.0; nnodes];
@@ -875,8 +991,13 @@ impl Snare {
                 let y = -(v + gamma * x) / wd;
                 self.q1[i] = (x * th.cos() + y * th.sin()) / r;
             }
+            self.inv_w2[i] = 0.25 / (0.5 * wd * dt).sin().powi(2);
+            let sound = self.p.out_gain * (self.gb[i].abs() + self.carry_amp * self.gc[i].abs()) * self.sr * self.sr / self.inv_w2[i];
+            self.lim2[i] = (REST_LEVEL / sound.max(1e-30)).min(REST_M).powi(2);
         }
         let nc = self.nc;
+        if let Some(f) = self.fold.as_mut() { f.set_b(&self.b[..nc]); }
+        if let Some(f) = self.zfold.as_mut() { f.set_b(&self.b[nc..nc + self.nh]); }
         let ns = self.wc.len().saturating_sub(1);
         let cnode = std::mem::take(&mut self.cnode);
         let mut cnode = cnode;
@@ -967,6 +1088,7 @@ impl Snare {
         let y = wh - 2.0 * v * self.dt;
         self.mallets[slot] = Mallet { active: true, c, w, g_w, y, y_prev: y - v * self.dt, delta_prev: y - wh, touched: false, age: 0, free_for: 0, press_left: 0, press_acc: 0.0, stick: false, f_now: 0.0 };
         self.sleeping = false;
+        self.moving = f64::INFINITY;
         self.quiet_count = 0;
         slot
     }
@@ -990,6 +1112,7 @@ impl Snare {
         rim.strike(art, v, r, radius, c.k_c, c.alpha, c.lambda, u, &mut fill);
         self.rim = Some(rim);
         self.sleeping = false;
+        self.moving = f64::INFINITY;
         self.quiet_count = 0;
     }
 
@@ -1226,6 +1349,7 @@ impl Snare {
     fn set_snares(&mut self, on: bool) {
         if on != self.snares_on {
             self.snares_on = on;
+            self.runs.wake();
             self.wire_end = if on { -(self.p.wire_preload + self.p.bed_depth) } else { self.p.wire_gap_off };
             self.update_coeffs(true);
             self.wire_hist = false;
@@ -1339,6 +1463,7 @@ impl Model for Snare {
         let (mut eb, mut ec) = (0.0, 0.0);
         for i in 0..self.q.len() { let q2 = self.q[i] * self.q[i]; eb += self.kb[i] * q2; ec += self.kc[i] * q2; }
         self.eb = eb; self.ec = ec;
+        self.runs.wake(); self.since = 0; self.moving = f64::INFINITY;
         // first output after waking must not see a jump in Σ g v
         let n = self.q.len();
         let (mut sb, mut sc) = (0.0, 0.0);
@@ -1355,15 +1480,10 @@ impl Model for Snare {
         let dt = self.dt;
         // 1) resonators with the Berger tension of each head
         let (dtb, dtc) = if self.p.berger { (self.c_nl_b * self.eb, self.c_nl_c * self.ec) } else { (0.0, 0.0) };
-        {
-            let (q, q1, a1, a2, bkb, bkc) = (&mut self.q[..n], &mut self.q1[..n], &self.a1[..n], &self.a2[..n], &self.bkb[..n], &self.bkc[..n]);
-            for i in 0..n {
-                let qi = q[i];
-                let qn = a1[i] * qi - a2[i] * q1[i] - (bkb[i] * dtb + bkc[i] * dtc) * qi;
-                q1[i] = qi;
-                q[i] = qn;
-            }
-        }
+        // the modes with a part on the snare head come first (see `with_params`); `cmax` is not used here
+        let nk = self.nc + self.nh;
+        macro_rules! coeffs { () => { Coeffs { a1: &self.a1, a2: &self.a2, bkb: &self.bkb, bkc: &self.bkc, cmax: &self.a2, gb: &self.gb, gc: &self.gc, kb: &self.kb, kc: &self.kc } } }
+        modal::sample(Part::Step, &self.runs, nk, &mut self.q, &mut self.q1, &coeffs!(), dtb, dtc, true, false);
         // 1b) the stick's own modes (free step); the tip's deflection 2 Σ q enters the contact below
         if self.st_on {
             let mut e = 0.0f64;
@@ -1398,13 +1518,7 @@ impl Model for Snare {
             let mut force = 0.0;
             if dfree > 0.0 {
                 let c = dt * dt / ms.c.mass + g_w + gt;
-                let (t, dprev) = (ms.c, ms.delta_prev);
-                let phi = |f: f64| { let d = dfree - c * f; if d <= 0.0 { 0.0 } else {
-                    let u = (1.0 + t.lambda * (d - dprev) / dt).max(0.0);
-                    t.k_c * d.powf(t.alpha) * u } };
-                let (mut lo, mut hi) = (0.0, dfree / c);
-                for _ in 0..48 { let mid = 0.5 * (lo + hi); if mid - phi(mid) < 0.0 { lo = mid } else { hi = mid } }
-                force = 0.5 * (lo + hi);
+                force = contact_force(dfree, c, ms.c.k_c, ms.c.alpha, ms.c.lambda, ms.delta_prev, dt, ms.f_now);
             }
             let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { g_w + gt } else { 0.0 }) * force;
             ms.f_now = force;
@@ -1414,7 +1528,7 @@ impl Model for Snare {
             if force > 0.0 {
                 ms.touched = true;
                 ms.free_for = 0;
-                if !self.p.rigid_head { for i in 0..n { self.q[i] += self.b[i] * ms.w[i] * force; } }
+                if !self.p.rigid_head { push(&mut self.q, &self.b, &ms.w, force); self.runs.wake(); }
                 if ms.stick { for k in k0..k0 + ST_MODES { self.st_q[k] += 2.0 * self.st_b[k] * force; } }
                 self.last_force += force;
             } else if ms.touched { ms.free_for += 1; }
@@ -1424,6 +1538,7 @@ impl Model for Snare {
         let mut hoop_out = 0.0;
         if let Some(rim) = self.rim.as_mut().filter(|r| r.active()) {
             any = true;
+            self.runs.wake();
             let (f, p) = rim.tick(&mut self.q[..n], &self.b[..n]);
             self.last_force += f;
             hoop_out = p;
@@ -1443,11 +1558,9 @@ impl Model for Snare {
             for x in self.fmode.iter_mut().chain(self.zf.iter_mut()).chain(self.fc.iter_mut()) { *x = 0.0; }
             // the head at the sampling points (low modes)
             let ns = self.wc.len() - 1;
-            {
-                let q = &self.q[..nc];
-                for i in 0..ns {
-                    self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], q);
-                }
+            match self.fold.as_mut() {
+                Some(f) => f.read(&self.q[..nc], &mut self.wc[..ns]),
+                None => for i in 0..ns { self.wc[i] = dot(&self.phi[i * nc..(i + 1) * nc], &self.q[..nc]); }
             }
             let gam = self.p.wire_gamma;
             let damp = (1.0 - gam * dt).max(0.0);
@@ -1498,48 +1611,31 @@ impl Model for Snare {
             }
             self.wire_force = wire_force;
             self.sz_exc = exc;
-            for i in 0..ns {
-                let f = self.fc[i];
-                if f == 0.0 { continue; }
-                let row = &self.phi[i * nc..(i + 1) * nc];
-                let fm = &mut self.fmode[..nc];
-                for k in 0..nc { fm[k] += row[k] * f; }
+            if let Some(f) = self.fold.as_mut() { f.push(&mut self.q[..nc], &self.fc[..ns]); } else {
+                for i in 0..ns {
+                    let f = self.fc[i];
+                    if f == 0.0 { continue; }
+                    let row = &self.phi[i * nc..(i + 1) * nc];
+                    let fm = &mut self.fmode[..nc];
+                    for k in 0..nc { fm[k] += row[k] * f; }
+                }
+                for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
             }
-            for k in 0..nc { self.q[k] -= self.b[k] * self.fmode[k]; }
-            for z in 0..self.zf.len() {
-                let fz = self.zf[z] * self.p.zone_drive;
-                if fz == 0.0 { continue; }
-                let row = &self.zbpsi[z * nh..(z + 1) * nh];
-                let q = &mut self.q[nc..nc + nh];
-                for k in 0..nh { q[k] -= row[k] * fz; }
+            if let Some(f) = self.zfold.as_mut() {
+                if self.p.zone_drive != 1.0 { for z in self.zf.iter_mut() { *z *= self.p.zone_drive; } }
+                f.push(&mut self.q[nc..nc + nh], &self.zf);
+            } else {
+                for z in 0..self.zf.len() {
+                    let fz = self.zf[z] * self.p.zone_drive;
+                    if fz == 0.0 { continue; }
+                    let row = &self.zbpsi[z * nh..(z + 1) * nh];
+                    let q = &mut self.q[nc..nc + nh];
+                    for k in 0..nh { q[k] -= row[k] * fz; }
+                }
             }
         }
         // 4) far-field pressure, the snare head delayed; strain energies for the next sample's tension
-        let (mut sb, mut sc, mut eb, mut ec, mut moving);
-        {
-            let (q, q1, gb, gc, kb, kc) = (&self.q[..n], &self.q1[..n], &self.gb[..n], &self.gc[..n], &self.kb[..n], &self.kc[..n]);
-            // four partial sums per quantity, so the loop vectorizes (the sums differ from a plain loop by rounding only)
-            let mut acc = [[0.0f64; 4]; 5];
-            let n4 = n - n % 4;
-            for i in (0..n4).step_by(4) {
-                for l in 0..4 {
-                    let v = q[i + l] - q1[i + l];
-                    let q2 = q[i + l] * q[i + l];
-                    acc[0][l] += gb[i + l] * v; acc[1][l] += gc[i + l] * v;
-                    acc[2][l] += kb[i + l] * q2; acc[3][l] += kc[i + l] * q2;
-                    acc[4][l] += v * v;
-                }
-            }
-            let red = |a: [f64; 4]| (a[0] + a[1]) + (a[2] + a[3]);
-            sb = red(acc[0]); sc = red(acc[1]); eb = red(acc[2]); ec = red(acc[3]); moving = red(acc[4]);
-            for i in n4..n {
-                let v = q[i] - q1[i];
-                sb += gb[i] * v; sc += gc[i] * v;
-                let q2 = q[i] * q[i];
-                eb += kb[i] * q2; ec += kc[i] * q2;
-                moving += v * v;
-            }
-        }
+        let (sb, sc, eb, ec) = modal::sample(Part::Sum, &self.runs, nk, &mut self.q, &mut self.q1, &coeffs!(), dtb, dtc, true, false).total();
         self.eb = eb; self.ec = ec;
         let ab = sb - self.sb_prev; let ac = sc - self.sc_prev;
         self.sb_prev = sb; self.sc_prev = sc;
@@ -1553,7 +1649,7 @@ impl Model for Snare {
         y += self.p.out_gain * hoop_out;
         if self.p.sizzle_gain > 0.0 {
             // the rattle: noise under an envelope that each slap of the wires raises (§5.4)
-            self.sz_env = self.sz_env * (-self.dt / self.p.sizzle_tau).exp() + self.sz_exc;
+            self.sz_env = self.sz_env * self.sz_k + self.sz_exc;
             self.sz_exc = 0.0;
             self.sz_rng ^= self.sz_rng << 13; self.sz_rng ^= self.sz_rng >> 7; self.sz_rng ^= self.sz_rng << 17;
             let noise = (self.sz_rng >> 11) as f64 / (1u64 << 52) as f64 - 1.0;
@@ -1564,17 +1660,19 @@ impl Model for Snare {
             // the batter's high bands (§7.10): noise under envelopes raised by each rise of the stick's force
             let rise = (self.last_force - self.hi_f).max(0.0);
             self.hi_f = self.last_force;
-            self.hi_env = self.hi_env * (-self.dt / self.p.hi_tau).exp() + rise;
-            self.hi_env2 = self.hi_env2 * (-self.dt / self.p.hi_tau2).exp() + rise;
+            self.hi_env = self.hi_env * self.hi_k + rise;
+            self.hi_env2 = self.hi_env2 * self.hi_k2 + rise;
             if self.hi_env > 1e-9 || self.hi_env2 > 1e-9 || rise > 0.0 {
                 self.hi_rng ^= self.hi_rng << 13; self.hi_rng ^= self.hi_rng >> 7; self.hi_rng ^= self.hi_rng << 17;
-                let noise = (self.hi_rng >> 11) as f64 / (1u64 << 52) as f64 - 1.0;
-                // 4th-order band edges (two 2nd-order sections each)
-                let mut a = noise * self.hi_env;
-                for f in self.hi_hpf.iter_mut().chain(self.hi_lpf.iter_mut()) { a = f.tick(a); }
-                let mut b = noise * self.hi_env2;
-                for f in self.hi_hpf2.iter_mut().chain(self.hi_lpf2.iter_mut()) { b = f.tick(b); }
-                y += self.p.out_gain * (self.p.hi_gain * a + self.p.hi_gain2 * b);
+                if self.hi_env > HI_REST || self.hi_env2 > HI_REST {
+                    let noise = (self.hi_rng >> 11) as f64 / (1u64 << 52) as f64 - 1.0;
+                    // 4th-order band edges (two 2nd-order sections each)
+                    let mut a = noise * self.hi_env;
+                    for f in self.hi_hpf.iter_mut().chain(self.hi_lpf.iter_mut()) { a = f.tick(a); }
+                    let mut b = noise * self.hi_env2;
+                    for f in self.hi_hpf2.iter_mut().chain(self.hi_lpf2.iter_mut()) { b = f.tick(b); }
+                    y += self.p.out_gain * (self.p.hi_gain * a + self.p.hi_gain2 * b);
+                }
             }
         }
         if self.st_on {
@@ -1584,7 +1682,14 @@ impl Model for Snare {
             for k in 0..MAX_MALLETS * ST_MODES { pt += self.st_c[k] * (self.st_q[k] - 2.0 * self.st_q1[k] + self.st_q2[k]); }
             y += self.st_hp.tick(pt);
         }
-        if !any && !self.st_on && !self.rest_q.is_empty() && moving < 1e-20 && wire_motion < 1e-11 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
+        self.since += 1;
+        if self.since >= LOOK {
+            self.since = 0;
+            // while the snares are on, the modes that see them carry the wires' static pull: they stay
+            if !any { self.runs.cull(if self.snares_on { nk } else { 0 }, &mut self.q, &mut self.q1, &self.inv_w2, &self.lim2); }
+            self.moving = self.q.iter().zip(&self.q1).map(|(a, b)| (a - b) * (a - b)).sum();
+        }
+        if !any && !self.st_on && !self.rest_q.is_empty() && self.moving < 1e-20 && wire_motion < 1e-11 { self.quiet_count += 1; if self.quiet_count > 4096 { self.silence(); } } else { self.quiet_count = 0; }
         y
     }
 }

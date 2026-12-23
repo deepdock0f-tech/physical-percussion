@@ -18,7 +18,9 @@
 //!
 //! Everything here works on the audio thread: no allocation, no lock.
 
+use crate::gran_cassa::LOOK;
 use crate::keymap::Art;
+use crate::modal::{contact_force, dot, push, Runs, CHUNK};
 use crate::snare_rim_table::{BodyMode, STICK, STICK_MODES};
 use std::f64::consts::PI;
 
@@ -138,37 +140,85 @@ pub struct Rim {
     s_rad: [f64; NM], lp: f64, lp_k: f64,
 }
 
-/// the drum's body: its modes, their motion at the struck point and of the shell as a whole; this sample's displacement
-/// and compliance at the struck point, and the force there
-struct Body { bank: Bank, at: Vec<f64>, axial: Vec<f64>, tilt: Vec<f64>, on: bool, u: f64, c: f64, force: f64 }
+/// Modes of a structure struck at one place (mass-normalised): recursion, force input, state, and what is read from
+/// them each sample: the motion at the place struck, the sound, the motion of the whole along the axis and as a tilt.
+/// A force adds its share to each reading (`now`), so one pass over the modes per sample is enough.
+struct Bank { a1: Vec<f64>, a2: Vec<f64>, b_at: Vec<f64>, at: Vec<f64>, rad: Vec<f64>, axial: Vec<f64>, tilt: Vec<f64>, q: Vec<f64>, q1: Vec<f64>,
+    /// per newton in this sample: motion at the place struck (its compliance), sound, axial, tilt
+    now: Read, runs: Runs, inv_w2: Vec<f64>, lim2: Vec<f64> }
+#[derive(Clone, Copy, Default)]
+struct Read { u: f64, y: f64, x0: f64, x1: f64 }
+/// A': a mode of the body is taken to be at rest when its sound is below this (Pa at 1 m; ×0.02 = full scale) and its
+/// motion below this (m)
+const REST_PA: f64 = 1.0e-7;
+const REST_M: f64 = 1.0e-9;
+/// The drum's body: its modes; whether it sounds, the readings of this sample, the force on it, samples since the last look.
+struct Body { bank: Bank, on: bool, now: Read, force: f64, since: u32 }
 
-/// modes of a structure (mass-normalised): recursion, force input, radiation, state
-struct Bank { a1: Vec<f64>, a2: Vec<f64>, b: Vec<f64>, rad: Vec<f64>, q: Vec<f64>, q1: Vec<f64>, q2: Vec<f64> }
 impl Bank {
-    fn new(modes: impl Iterator<Item = (f64, f64, f64)>, dt: f64) -> Self {
-        let mut s = Bank { a1: vec![], a2: vec![], b: vec![], rad: vec![], q: vec![], q1: vec![], q2: vec![] };
-        for (f, g, rad) in modes {
+    /// `modes`: (f, decay rate (1/s), radiation, at, axial, tilt)
+    fn new(modes: impl Iterator<Item = (f64, f64, f64, f64, f64, f64)>, dt: f64) -> Self {
+        let mut s = Bank { a1: vec![], a2: vec![], b_at: vec![], at: vec![], rad: vec![], axial: vec![], tilt: vec![], q: vec![], q1: vec![], now: Read::default(), runs: Runs::new(0), inv_w2: vec![], lim2: vec![] };
+        for (f, g, rad, at, axial, tilt) in modes {
             let w = 2.0 * PI * f;
-            let (a1, a2, b) = if w * dt < 0.9 * PI { pole(w, g, dt) } else { (0.0, 0.0, 0.0) };
-            s.a1.push(a1); s.a2.push(a2); s.b.push(b); s.rad.push(if b > 0.0 { rad * second(w, dt) } else { 0.0 });
+            // (above the sampled range: no motion)
+            if w * dt >= 0.9 * PI { continue; }
+            let (a1, a2, b) = pole(w, g, dt);
+            let rad = rad * second(w, dt);
+            let iw = 0.25 / (0.5 * w * dt).sin().powi(2);
+            s.a1.push(a1); s.a2.push(a2); s.b_at.push(b * at); s.rad.push(rad); s.at.push(at); s.axial.push(axial); s.tilt.push(tilt);
+            s.now.u += at * b * at; s.now.y += rad * b * at; s.now.x0 += axial * b * at; s.now.x1 += tilt * b * at;
+            let place = at.abs().max(axial.abs()).max(tilt.abs());
+            s.inv_w2.push(iw); s.lim2.push((REST_PA * iw / rad.abs().max(1e-30)).min(REST_M / place.max(1e-30)).powi(2));
         }
-        let n = s.b.len();
-        s.q = vec![0.0; n]; s.q1 = vec![0.0; n]; s.q2 = vec![0.0; n];
+        let n = s.a1.len();
+        s.q = vec![0.0; n]; s.q1 = vec![0.0; n]; s.runs = Runs::new(n);
         s
     }
-    fn step(&mut self) {
-        for i in 0..self.q.len() {
-            let n = self.a1[i] * self.q[i] - self.a2[i] * self.q1[i];
-            self.q2[i] = self.q1[i]; self.q1[i] = self.q[i]; self.q[i] = n;
+    /// The free step and the readings after it.
+    fn step(&mut self) -> Read {
+        const L: usize = CHUNK;
+        let mut t = Read::default();
+        let mut s = [[0.0f64; L]; 4];
+        for &(a, e) in self.runs.get() {
+            let (q, q1) = (&mut self.q[a..e], &mut self.q1[a..e]);
+            let (a1, a2, at, rad, ax, ti) = (&self.a1[a..e], &self.a2[a..e], &self.at[a..e], &self.rad[a..e], &self.axial[a..e], &self.tilt[a..e]);
+            let n = q.len();
+            let mut i = 0;
+            while i + L <= n {
+                let q: &mut [f64; L] = (&mut q[i..i + L]).try_into().unwrap();
+                let q1: &mut [f64; L] = (&mut q1[i..i + L]).try_into().unwrap();
+                macro_rules! c { ($v:ident) => { <&[f64; L]>::try_from(&$v[i..i + L]).unwrap() } }
+                let (a1, a2, at, rad, ax, ti) = (c!(a1), c!(a2), c!(at), c!(rad), c!(ax), c!(ti));
+                let mut qn = [0.0; L];
+                for l in 0..L { qn[l] = a1[l] * q[l] - a2[l] * q1[l]; }
+                for l in 0..L { s[0][l] += at[l] * qn[l]; s[1][l] += rad[l] * (qn[l] - 2.0 * q[l] + q1[l]); }
+                for l in 0..L { s[2][l] += ax[l] * qn[l]; s[3][l] += ti[l] * qn[l]; }
+                *q1 = *q; *q = qn;
+                i += L;
+            }
+            while i < n {
+                let qn = a1[i] * q[i] - a2[i] * q1[i];
+                t.u += at[i] * qn; t.y += rad[i] * (qn - 2.0 * q[i] + q1[i]); t.x0 += ax[i] * qn; t.x1 += ti[i] * qn;
+                q1[i] = q[i]; q[i] = qn;
+                i += 1;
+            }
         }
+        let [u, y, x0, x1] = s.map(|a| a.iter().sum::<f64>());
+        Read { u: t.u + u, y: t.y + y, x0: t.x0 + x0, x1: t.x1 + x1 }
     }
-    /// (pressure, the largest mode's part)
-    fn sound(&self) -> (f64, f64) {
-        let (mut y, mut e) = (0.0, 0.0f64);
-        for i in 0..self.q.len() { let v = self.rad[i] * (self.q[i] - 2.0 * self.q1[i] + self.q2[i]); y += v; e = e.max(v.abs()); }
-        (y, e)
+    /// A force at the place struck, after the step; the readings follow it.
+    fn push(&mut self, f: f64, r: &mut Read) {
+        self.runs.wake();
+        for (q, b) in self.q.iter_mut().zip(&self.b_at) { *q += b * f; }
+        r.u += self.now.u * f; r.y += self.now.y * f; r.x0 += self.now.x0 * f; r.x1 += self.now.x1 * f;
     }
-    fn reset(&mut self) { for x in self.q.iter_mut().chain(self.q1.iter_mut()).chain(self.q2.iter_mut()) { *x = 0.0; } }
+    /// Lets the modes that have died away rest; true when none is left.
+    fn rest(&mut self) -> bool {
+        self.runs.cull(0, &mut self.q, &mut self.q1, &self.inv_w2, &self.lim2);
+        self.runs.is_empty()
+    }
+    fn reset(&mut self) { self.q.fill(0.0); self.q1.fill(0.0); self.runs.wake(); }
 }
 
 /// free–free bending: β L
@@ -229,10 +279,9 @@ impl Rim {
                 let g = if m.f < 60.0 { 0.5 * w }
                     else if k == 1 { 0.5 * w * (m.wood * p.ply_eta + m.rods * p.j_eta + m.collar * p.c_eta + (1.0 - m.wood - m.rods - m.collar) * p.h_eta) + p.rad_loss * 2.0 * PI * (rad * w).powi(2) / (RHO_AIR * C_AIR) }
                     else { 0.5 * (m.wood * p.s_eta + (1.0 - m.wood) * p.h_eta) * w };
-                (m.f, g, rad)
+                (m.f, g, rad, m.at, m.axial, m.tilt)
             }), dt),
-            at: tab.iter().map(|m| m.at).collect(), axial: tab.iter().map(|m| m.axial).collect(), tilt: tab.iter().map(|m| m.tilt).collect(),
-            on: false, u: 0.0, c: 0.0, force: 0.0,
+            on: false, now: Read::default(), force: 0.0, since: 0,
         } });
         let mut s = Rim { p, sr, dt, rods: vec![rod; RODS], any: false, bodies,
             r_hoop: r,
@@ -359,19 +408,13 @@ impl Rim {
         let mut f_head = 0.0;
         // the bodies: free step
         for h in self.bodies.iter_mut() {
-            if h.on { h.bank.step(); }
-            (h.u, h.c, h.force) = (0.0, 0.0, 0.0);
-        }
-        // the compliance is needed only for a body that a stick may touch
-        for r in self.rods.iter().filter(|r| r.on && r.touch) { self.bodies[r.body].c = 1.0; }
-        for h in self.bodies.iter_mut().filter(|h| h.c > 0.0) {
-            h.c = 0.0;
-            for i in 0..h.at.len() { h.u += h.at[i] * h.bank.q[i]; h.c += h.at[i] * h.at[i] * h.bank.b[i]; }
+            h.now = if h.on { h.bank.step() } else { Read::default() };
+            h.force = 0.0;
         }
         let mut acc = 0.0;
         let mut any = false;
         for r in self.rods.iter_mut().filter(|r| r.on) {
-            let (hoop_u, hoop_c) = (self.bodies[r.body].u, self.bodies[r.body].c);
+            let (hoop_u, hoop_c) = (self.bodies[r.body].now.u, self.bodies[r.body].bank.now.u);
             r.age += 1;
             for i in 0..NM {
                 let n = r.a1[i] * r.q[i] - r.a2[i] * r.q1[i];
@@ -392,7 +435,7 @@ impl Rim {
                     c11 += r.b[i] * r.p_head[i] * r.p_head[i]; c12 += r.b[i] * r.p_head[i] * r.p_hoop[i]; c22 += r.b[i] * r.p_hoop[i] * r.p_hoop[i];
                 }
                 // the head's outward displacement is positive in the drum's modes; the stick pushes it inwards
-                let mut d1 = if r.head { yt - self.p.push * q.iter().zip(&r.w).map(|(a, b)| a * b).sum::<f64>() } else { -1.0 };
+                let mut d1 = if r.head { yt - self.p.push * dot(q, &r.w) } else { -1.0 };
                 let mut d2 = yh - r.gap_hoop - hoop_u;
                 let (mut f1, mut f2) = (0.0, 0.0);
                 if r.two {
@@ -406,9 +449,9 @@ impl Rim {
                     let mut f3 = 0.0;
                     for _ in 0..20 {
                         let o = (f1, f2, f3);
-                        f3 = if r.s_touch { hertz(d3 + c13 * f1 + c23 * f2, c33, self.p.k_wood, 1.5, self.p.lambda_hoop, r.d_hit, dt) } else { 0.0 };
-                        f1 = hertz(d1 - c12 * f2 + c13 * f3, c11, r.k, r.alpha, r.lambda, r.d_head, dt);
-                        f2 = hertz(d2 - c12 * f1 + c23 * f3, c22, r.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt);
+                        f3 = if r.s_touch { hertz(d3 + c13 * f1 + c23 * f2, c33, self.p.k_wood, 1.5, self.p.lambda_hoop, r.d_hit, dt, f3) } else { 0.0 };
+                        f1 = hertz(d1 - c12 * f2 + c13 * f3, c11, r.k, r.alpha, r.lambda, r.d_head, dt, f1);
+                        f2 = hertz(d2 - c12 * f1 + c23 * f3, c22, r.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt, f2);
                         if (f1 - o.0).abs() + (f2 - o.1).abs() + (f3 - o.2).abs() < 1e-6 { break; }
                     }
                     let gone = r.d_hit > 0.0 && f3 == 0.0;
@@ -424,8 +467,8 @@ impl Rim {
                 } else if d1 > 0.0 || d2 > 0.0 || c12 < 0.0 {
                     for _ in 0..12 {
                         let o = (f1, f2);
-                        f1 = if r.head { hertz(d1 - c12 * f2, c11, r.k, r.alpha, r.lambda, r.d_head, dt) } else { 0.0 };
-                        f2 = hertz(d2 - c12 * f1, c22, r.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt);
+                        f1 = if r.head { hertz(d1 - c12 * f2, c11, r.k, r.alpha, r.lambda, r.d_head, dt, f1) } else { 0.0 };
+                        f2 = hertz(d2 - c12 * f1, c22, r.k_hoop, 1.5, self.p.lambda_hoop, r.d_hoop, dt, f2);
                         if (f1 - o.0).abs() + (f2 - o.1).abs() < 1e-6 { break; }
                     }
                 }
@@ -433,7 +476,7 @@ impl Rim {
                 r.d_hoop = d2 - c12 * f1 - c22 * f2;
                 if f1 > 0.0 || f2 > 0.0 {
                     for i in 0..NM { r.q[i] -= r.b[i] * (r.p_head[i] * f1 + r.p_hoop[i] * f2); }
-                    if f1 > 0.0 { for ((qi, bi), wi) in q.iter_mut().zip(b).zip(&r.w) { *qi += self.p.push * bi * wi * f1; } }
+                    if f1 > 0.0 { push(q, b, &r.w, self.p.push * f1); }
                     f_head += f1; self.bodies[r.body].force += f2;
                     if f2 > 0.0 || !r.cross { r.struck = true; }
                     r.free_for = 0;
@@ -457,15 +500,16 @@ impl Rim {
         out += self.p.g_stick * self.s_rad[0] * (acc - self.lp);
         // the bodies: hoops, rods, lugs, shell
         for h in self.bodies.iter_mut() {
-            if h.force > 0.0 { h.on = true; for i in 0..h.at.len() { h.bank.q[i] += h.bank.b[i] * h.at[i] * h.force; } }
+            if h.force > 0.0 { h.on = true; h.bank.push(h.force, &mut h.now); }
             if !h.on { continue; }
-            let (y, e) = h.bank.sound();
-            out += y;
+            out += h.now.y;
             // the shell's motion as a whole takes the heads' edges along: along the axis (order 0) and as a tilt (order 1)
-            let (mut x0, mut x1) = (0.0, 0.0);
-            for i in 0..h.at.len() { x0 += h.axial[i] * h.bank.q[i]; x1 += h.tilt[i] * h.bank.q[i]; }
-            for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) { q[i as usize] += self.p.push * b[i as usize] * f * if m & 1 == 0 { x0 } else { x1 }; }
-            if e < 1e-7 && !any { h.on = false; h.bank.reset(); }
+            for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) { q[i as usize] += self.p.push * b[i as usize] * f * if m & 1 == 0 { h.now.x0 } else { h.now.x1 }; }
+            h.since += 1;
+            if h.since >= LOOK && !any {
+                h.since = 0;
+                if h.bank.rest() { h.on = false; h.bank.reset(); }
+            }
         }
         (f_head, out)
     }
@@ -474,30 +518,8 @@ impl Rim {
 /// second difference → acceleration at the frequency w
 fn second(w: f64, dt: f64) -> f64 { let s = (0.5 * w * dt).sin(); w * w / (4.0 * s * s) }
 
-/// F of a one-sided contact F = k d^α (1 + λ ḋ), d = free − c F: Newton's method kept inside a bracket (the left side
-/// rises with F and the right side falls, so there is one root)
-fn hertz(free: f64, c: f64, k: f64, alpha: f64, lambda: f64, d_prev: f64, dt: f64) -> f64 {
-    if free <= 0.0 || c <= 0.0 { return 0.0; }
-    let dp = d_prev.max(0.0);
-    let (mut lo, mut hi) = (0.0, free / c);
-    let mut f = 0.5 * hi;
-    for _ in 0..40 {
-        let d = free - c * f;
-        let (mut phi, mut slope) = (0.0, 0.0);
-        if d > 0.0 {
-            let rate = 1.0 + lambda * (d - dp) / dt;
-            if rate > 0.0 {
-                let e = k * d.powf(alpha);
-                phi = e * rate;
-                slope = c * e * (alpha * rate / d + lambda / dt);
-            }
-        }
-        if f < phi { lo = f } else { hi = f }
-        let mut next = f - (f - phi) / (1.0 + slope);
-        if !(next > lo && next < hi) { next = 0.5 * (lo + hi); }
-        let step = (next - f).abs();
-        f = next;
-        if step <= 1e-10 * f { break; }
-    }
-    f
+/// The contact force (`modal::contact_force`); a gap before the touch counts as no compression
+#[inline]
+fn hertz(free: f64, c: f64, k: f64, alpha: f64, lambda: f64, d_prev: f64, dt: f64, guess: f64) -> f64 {
+    contact_force(free, c, k, alpha, lambda, d_prev.max(0.0), dt, guess)
 }

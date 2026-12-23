@@ -175,31 +175,45 @@ impl Rack {
             refl[j] = g * r;
         }
         let mut k = 0;
-        for i in 0..out_l.len() {
+        // in pieces of at most early::BLOCK samples that begin at an event
+        let n = out_l.len();
+        let mut i = 0;
+        while i < n {
             while k < ev.len() && ev[k].t as usize <= i { let e = ev[k]; self.handle(e, rs, ss); k += 1; }
-            let (mut l, mut r) = (0.0, 0.0);
+            let end = n.min(i + early::BLOCK).min(ev.get(k).map_or(n, |e| e.t as usize));
+            let len = end - i;
+            let (mut l, mut r) = ([0.0f64; early::BLOCK], [0.0f64; early::BLOCK]);
+            let (mut y, mut el, mut er) = ([0.0f64; early::BLOCK], [0.0f32; early::BLOCK], [0.0f32; early::BLOCK]);
             for (j, m) in self.slots.iter_mut().enumerate() {
                 let Some(m) = m else { continue };
-                // a slot that sounds feeds its reflections; a silent one runs on until they have died away, then is skipped
-                if !m.is_silent() { self.tail[j] = drain; } else if self.tail[j] == 0 { continue; } else {
-                    self.tail[j] -= 1;
-                    // the close microphone does not feed the lines: whatever an earlier distance left there goes now
-                    if self.tail[j] == 0 && refl[j] == 0.0 { self.early.clear(j); }
-                }
                 let s = &ss[j];
-                let y0 = m.tick(s, &self.chans[(s.channel & 15) as usize], rs.tempo_bpm, rs.humanize);
-                // air absorption over the distance (the direct sound and the reflections alike)
-                let ap = &mut self.air[j];
-                let y = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
-                ap.3 = y0; ap.4 = y;
-                l += y * gains[j].0; r += y * gains[j].1;
+                let ch = &self.chans[(s.channel & 15) as usize];
+                let mut run = 0;
+                while run < len {
+                    // a slot that sounds feeds its reflections; a silent one runs on until they have died away, then is skipped
+                    if !m.is_silent() { self.tail[j] = drain; } else if self.tail[j] == 0 { break; } else {
+                        self.tail[j] -= 1;
+                        // the close microphone does not feed the lines: whatever an earlier distance left there goes now
+                        if self.tail[j] == 0 && refl[j] == 0.0 { self.early.clear(j); }
+                    }
+                    let y0 = m.tick(s, ch, rs.tempo_bpm, rs.humanize);
+                    // air absorption over the distance (the direct sound and the reflections alike)
+                    let ap = &mut self.air[j];
+                    let v = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
+                    ap.3 = y0; ap.4 = v;
+                    y[run] = v;
+                    run += 1;
+                }
+                if run == 0 { continue; }
+                for q in 0..run { l[q] += y[q] * gains[j].0; r[q] += y[q] * gains[j].1; }
                 if refl[j] != 0.0 {
-                    let (el, er) = self.early.tick(j, y);
-                    l += el * refl[j]; r += er * refl[j];
+                    self.early.block(j, &y[..run], &mut el, &mut er);
+                    for q in 0..run { l[q] += el[q] as f64 * refl[j]; r[q] += er[q] as f64 * refl[j]; }
                 }
             }
-            self.early.advance();
-            out_l[i] = l as f32; out_r[i] = r as f32;
+            self.early.skip(len);
+            for q in 0..len { out_l[i + q] = l[q] as f32; out_r[i + q] = r[q] as f32; }
+            i = end;
         }
         while k < ev.len() { let e = ev[k]; self.handle(e, rs, ss); k += 1; } // events past the block end
         ev.clear();
