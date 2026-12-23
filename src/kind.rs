@@ -70,28 +70,38 @@ impl Kind {
         }
     }
 
-    /// Names of the instrument-specific articulations on F, G, A and B ("" = not used: the key and its roll are silent).
+    /// Names of the instrument-specific articulations on F, G, A, B and D (in this order; "" = not used: the key and its roll are silent).
     /// B is single strokes only (it has no black key above it in the octave).
-    pub fn extra_names(self) -> [&'static str; 4] {
+    pub fn extra_names(self) -> [&'static str; 5] {
         match self {
             // beaters (Rute, wood stick, triangle / cymbal beaters, ...) are chosen with the slot's beater, not with keys;
             // centre / edge with the strike position (2026-12-18)
             // F / F#: on the hoop (rim) with the slot's beater, owner 2026-12-18
-            Kind::GranCassa => ["Rim", "", "", ""],
+            Kind::GranCassa => ["Rim", "", "", "", ""],
             // rim only = sul cerchio (stick on the hoop alone), owner 2026-12-18; the snares are switched by the slot's
             // parameter and CC22, not by a key (owner 2026-12-23)
-            Kind::Snare => ["Open rimshot", "Closed rimshot", "Stick on stick", "Rim only (sul cerchio)"],
-            Kind::Tomtom => ["Rimshot", "Shell", "", ""],
-            Kind::Triangle => ["", "", "", ""],
-            Kind::SuspCymbal => ["Bell", "Scrape", "", ""],
-            Kind::Piatti => ["Soft clash", "Sizzle (zischend)", "Stick on plate", ""],
-            Kind::Tamtam => ["Scrape", "", "", ""],
-            Kind::Slapstick => ["Soft", "", "", ""],
+            Kind::Snare => ["Open rimshot", "Closed rimshot", "Stick on stick", "Rim only (sul cerchio)", ""],
+            Kind::Tomtom => ["Rimshot", "Shell", "", "", ""],
+            Kind::Triangle => ["", "", "", "", ""],
+            Kind::SuspCymbal => ["Bell", "Scratch", "", "", "Edge"],
+            Kind::Piatti => ["Soft clash", "Sizzle (zischend)", "Stick on plate", "", ""],
+            Kind::Tamtam => ["Scrape", "", "", "", ""],
+            Kind::Slapstick => ["Soft", "", "", "", ""],
             // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
-            Kind::Woodblocks => ["Low block", "", "", ""],
-            Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", ""],
+            Kind::Woodblocks => ["Low block", "", "", "", ""],
+            Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", "", ""],
             // single blows only (proposal 2026-12-20): no F–B articulations
-            Kind::Hammer => ["", "", "", ""],
+            Kind::Hammer => ["", "", "", "", ""],
+        }
+    }
+
+    /// A sound of its own on the black key of articulation `i`, in place of a roll: it lasts as long as the key is held
+    /// (name, how it is played). The Suspended Cymbal's rubber ball (G#) and bow (A#), owner 2026-12-23.
+    pub fn extra_held(self, i: u8) -> Option<(&'static str, &'static str)> {
+        match (self, i) {
+            (Kind::SuspCymbal, 1) => Some(("Superball", "a rubber ball rubbed over the metal; hold the key")),
+            (Kind::SuspCymbal, 2) => Some(("Bow", "a string bow drawn across the edge; hold the key")),
+            _ => None,
         }
     }
 
@@ -120,7 +130,9 @@ impl Kind {
             (Kind::Tomtom, 0) => "one stick on head and rim at once",
             (Kind::Tomtom, 1) => "the stick on the side of the drum",
             (Kind::SuspCymbal, 0) => "on the raised centre",
-            (Kind::SuspCymbal, 1) | (Kind::Tamtam, 0) => "drawn across the metal",
+            (Kind::SuspCymbal, 1) => "a metal stick drawn quickly outward over the grooves",
+            (Kind::SuspCymbal, 4) => "the shoulder of a stick on the very edge",
+            (Kind::Tamtam, 0) => "drawn across the metal",
             (Kind::Piatti, 0) => "the two plates, lightly",
             (Kind::Piatti, 1) => "the edges brought together to sizzle",
             (Kind::Piatti, 2) => "one plate alone, with a stick",
@@ -138,18 +150,19 @@ impl Kind {
     pub fn extra_has_single(self, i: u8) -> bool {
         match (self, i) {
             (Kind::Tambourine, 0) => false, // thumb roll: F# only
-            (k, i) => !k.extra_names()[i as usize % 4].is_empty(),
+            (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
         }
     }
 
-    /// Whether articulation `i` (0 = F, 1 = G, 2 = A) has a roll on the black key above it. If not, that black key is
+    /// Whether articulation `i` (0 = F, 1 = G, 2 = A, 4 = D) has a roll on the black key above it. If not, that black key is
     /// silent. B (3) never has one.
     pub fn extra_has_roll(self, i: u8) -> bool {
         match (self, i) {
             (_, 3) => false,
+            (k, i) if k.extra_held(i).is_some() => false,
             // a rimshot strikes the hoop and the head together: no roll (owner 2026-12-23); the snare rolls on C# only
             (Kind::Snare, _) | (Kind::Tomtom, 0) => false,
-            (k, i) => !k.extra_names()[i as usize % 4].is_empty(),
+            (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
         }
     }
 
@@ -157,7 +170,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.

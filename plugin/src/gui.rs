@@ -233,10 +233,12 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
             0 => ("Hit".into(), hit.into()),
             1 if kind.has_roll() => ("Roll".into(), roll.into()),
             5 | 7 | 9 | 11 => { let i = (off as u8 - 5) / 2; if kind.extra_has_single(i) { (kind.extra_names()[i as usize].into(), kind.extra_about(i).into()) } else { Default::default() } }
-            6 | 8 | 10 => {
-                let i = (off as u8 - 6) / 2;
+            2 if kind.extra_has_single(4) => (kind.extra_names()[4].into(), kind.extra_about(4).into()),
+            3 | 6 | 8 | 10 => {
+                let i = if off == 3 { 4 } else { (off as u8 - 6) / 2 };
                 let name = kind.extra_names()[i as usize];
-                if !kind.extra_has_roll(i) { Default::default() }
+                if let Some((name, about)) = kind.extra_held(i) { (name.into(), about.into()) }
+                else if !kind.extra_has_roll(i) { Default::default() }
                 else if kind.extra_has_single(i) { (format!("{name}: roll"), "hold the key".into()) } // the roll of the key below
                 else { (name.into(), kind.extra_about(i).into()) }
             }
