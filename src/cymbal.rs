@@ -152,9 +152,10 @@ fn contact(b: &Beater) -> (f64, f64, f64) {
     (f3 / 3e-3f64.powf(alpha), alpha, (b.mass_g * 1e-3).max(1e-3))
 }
 
-/// Two bands i, j that feed the bands k, k + 1 (shares b, a).
+/// Two bands i, j that feed the bands k, k + 1 (shares b, a). With the strength w of the coupling: p = b w fs, q = a w fs (what
+/// k and k + 1 gain), u = w fi, v = w fj (what i and j get back).
 #[derive(Clone, Copy)]
-struct Triad { i: u8, j: u8, k: u8, a: f64, b: f64, w: f64, fi: f64, fj: f64, fs: f64, li: f64, lj: f64 }
+struct Triad { i: u8, j: u8, k: u8, a: f64, b: f64, p: f64, q: f64, u: f64, v: f64 }
 
 struct Hand { on: bool, phi: Vec<f32>, x: f64, v: f64, k: f64, alpha: f64, m: f64, c: f64, d_prev: f64, f: f64, age: u32, off: u32 }
 
@@ -200,7 +201,7 @@ pub struct Cymbal {
     out: Vec<f32>, iw: Vec<f32>, nd: Vec<u16>, c0: Vec<f32>, s0: Vec<f32>, w: Vec<f64>, edge2: Vec<f32>,
     // bands of the energy flow: chunks [b0[i], b0[i+1])
     nb: usize, b0: [usize; NB + 1], fc: [f64; NB], df: [f64; NB],
-    per: [f64; NB], triads: Vec<Triad>,
+    per: [f64; NB], triads: Vec<Triad>, losses: Vec<[f64; 64]>, // losses[j][i]: what the band i loses per n of the band j
     dy: Vec<f32>, dv: Vec<f32>, hann: [f32; STEP], soft: usize, // modes below 4 kHz (chunks) take their pushes spread over the step, turning with them
     loud: Vec<f32>, // per chunk: the largest squared level of a mode
     rho: Vec<f32>, // per chunk: loss of amplitude per sample to the flow
@@ -217,7 +218,18 @@ pub struct Cymbal {
     thin: f64, // the bow's and the ball's sound is louder than its motion (`Friction::loud`): the flow follows the motion
     tmp: Vec<f32>, rod: Rod,
     hand_on: bool, silent: bool, flowing: bool, rng: u64,
+    /// the flow was found negligible and nothing has struck the plate since: energies only fall, so it stays negligible
+    calm: bool,
+    /// the sound of the modes above 4 kHz (chunks `soft`..`top`) is worked out `STEP` samples ahead (`foresee`); their `y` and `v`
+    /// then stand where they were at the start of these samples
+    foresight: bool, ahead: bool, next: [f32; STEP],
 }
+
+/// the lanes of chunk `i` (as arrays, so that the compiler sees whole chunks)
+#[inline(always)]
+fn lanes(x: &[f32], i: usize) -> &[f32; CH] { x[i * CH..(i + 1) * CH].try_into().unwrap() }
+#[inline(always)]
+fn lanes_mut(x: &mut [f32], i: usize) -> &mut [f32; CH] { (&mut x[i * CH..(i + 1) * CH]).try_into().unwrap() }
 
 fn rnd(r: &mut u64) -> f64 { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; (*r >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0 }
 
@@ -262,10 +274,10 @@ impl Cymbal {
         let mut q = Cymbal {
             p, sr, dt, a, n, md, src: vec![u32::MAX; n], y: z(), v: z(), c: vec![1.0; n], s: z(), rate: vec![0.7; n], cd: z(), sd: z(), out: z(), iw: z(),
             nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, edge3: z(), own: vec![1.0; n], met: false, fingers: false, pure: z(), leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
-            per: [0.0; NB], triads: vec![], dy: vec![], dv: vec![], soft: 0, hann: std::array::from_fn(|i| 1.0 - (tau * (i as f64 + 0.5) / STEP as f64).cos() as f32), loud: vec![], rho: vec![0.0; n / CH], top: 0, tick: 0,
+            per: [0.0; NB], triads: vec![], losses: vec![], dy: vec![], dv: vec![], soft: 0, hann: std::array::from_fn(|i| 1.0 - (tau * (i as f64 + 0.5) / STEP as f64).cos() as f32), loud: vec![], rho: vec![0.0; n / CH], top: 0, tick: 0,
             hands: std::array::from_fn(|_| Hand { on: false, phi: z(), x: 0.0, v: 0.0, k: 0.0, alpha: 1.5, m: 0.05, c: 0.0, d_prev: 0.0, f: 0.0, age: 0, off: 0 }),
             turn: 0, scrape: Scrape::default(), scr: z(),
-            rub: Rub { on: false, held: false, art: 0, f: p.bow, want: 0.0, level: 0.0, lift: 0.0, phi: z(), cv: 0.0, ang: 0.0, way: 0.0, u: 0.0, x: 0.0, slow: 0.0, dust: 0.0, sway: 0.0, tilt: (0.0, 0.0), stuck: true, grip: 1.0, n1: 0.0, n2: 0.0, n0: 0.0, count: 0 }, hand_on: false, silent: true, flowing: false, rng,
+            rub: Rub { on: false, held: false, art: 0, f: p.bow, want: 0.0, level: 0.0, lift: 0.0, phi: z(), cv: 0.0, ang: 0.0, way: 0.0, u: 0.0, x: 0.0, slow: 0.0, dust: 0.0, sway: 0.0, tilt: (0.0, 0.0), stuck: true, grip: 1.0, n1: 0.0, n2: 0.0, n0: 0.0, count: 0 }, hand_on: false, silent: true, flowing: false, rng, calm: false, foresight: false, ahead: false, next: [0.0; STEP],
         };
         // the cymbal as a whole on its felts: up and down, and tilting about two axes
         for (k, (f, nd, c0, s0)) in [(2.5, 0u16, 1.0, 0.0), (1.2, 1, 1.0, 0.0), (1.3, 1, 0.0, 1.0)].into_iter().enumerate() {
@@ -336,7 +348,7 @@ impl Cymbal {
     /// 0 = the cup's shoulder, 0.5 = the usual spot just inside the edge, 1 = the very edge
     fn radius(p: f64) -> f64 { let p = p.clamp(0.0, 1.0); if p < 0.5 { 0.3 + 1.36 * p } else { 0.98 + 0.04 * (p - 0.5) } }
 
-    fn wake(&mut self) { self.silent = false; self.top = self.n / CH; }
+    fn wake(&mut self) { self.silent = false; self.calm = false; self.top = self.n / CH; }
 
     fn turns(&mut self) {
         let hand = if self.hand_on && !self.light { (0.5 * self.p.hand * self.dt) as f32 } else { 0.0 };
@@ -348,11 +360,15 @@ impl Cymbal {
         let lean = if self.leans > 0 { (self.p.edge_rub * self.dt) as f32 } else { 0.0 };
         for c in 0..self.top {
             let r = self.rho[c];
-            for k in c * CH..(c + 1) * CH {
-                let l = self.rate[k] + hand * self.edge2[k] + mute * self.edge3[k] + finger * self.fing[k] + rest * self.rub.phi[k] * self.rub.phi[k] + lean * self.bent[k] + r * self.own[k];
-                let g = 1.0 - l * (1.0 - 0.5 * l); // e^-l for a small l
-                self.cd[k] = self.c[k] * g; self.sd[k] = self.s[k] * g;
+            let (rate, edge2, edge3, fing, phi, bent, own) = (lanes(&self.rate, c), lanes(&self.edge2, c), lanes(&self.edge3, c), lanes(&self.fing, c), lanes(&self.rub.phi, c), lanes(&self.bent, c), lanes(&self.own, c));
+            let mut g = [0f32; CH];
+            for k in 0..CH {
+                let l = rate[k] + hand * edge2[k] + mute * edge3[k] + finger * fing[k] + rest * phi[k] * phi[k] + lean * bent[k] + r * own[k];
+                g[k] = 1.0 - l * (1.0 - 0.5 * l); // e^-l for a small l
             }
+            let (co, si) = (lanes(&self.c, c), lanes(&self.s, c));
+            let cd = lanes_mut(&mut self.cd, c); for k in 0..CH { cd[k] = co[k] * g[k]; }
+            let sd = lanes_mut(&mut self.sd, c); for k in 0..CH { sd[k] = si[k] * g[k]; }
         }
     }
 
@@ -361,6 +377,8 @@ impl Cymbal {
     /// per mode / f, every triad moves W (n_i n_j - n_k (n_i + n_j)); the energy is kept, and equal energy in all modes
     /// is at rest. The gains and losses are then given to the modes: a loss of amplitude and pushes of random sign.
     fn cascade(&mut self) {
+        // another plate touches this one: the flow waits (see below), and neither the losses nor the modes that sound change
+        if self.met && !self.flowing { return; }
         let nb = self.nb; let mut e = [0f64; NB]; let mut last = 0; let mut sum = 0.0; let mut heard = 0.0;
         for i in 0..nb {
             let (k0, k1) = (self.b0[i] * CH, (self.b0[i + 1].min(self.top) * CH).max(self.b0[i] * CH));
@@ -375,21 +393,27 @@ impl Cymbal {
         if !busy {
             // whole chunks at rest: far below hearing, and before their numbers become too small to compute quickly
             for ((y, v), &o) in self.y.chunks_exact_mut(CH).zip(self.v.chunks_exact_mut(CH)).zip(&self.loud) {
-                let mut s = 0f32;
-                for (y, v) in y.iter_mut().zip(v.iter_mut()) { if y.abs() + v.abs() < 1e-12 { *y = 0.0; *v = 0.0; } s += *y * *y + *v * *v; }
+                let (y, v): (&mut [f32; CH], &mut [f32; CH]) = (y.try_into().unwrap(), v.try_into().unwrap());
+                let mut e = [0f32; CH];
+                for l in 0..CH { let keep = if y[l].abs() + v[l].abs() < 1e-12 { 0.0 } else { 1.0 }; y[l] *= keep; v[l] *= keep; e[l] = y[l] * y[l] + v[l] * v[l]; }
+                let s: f32 = e.iter().sum();
                 if s > 0.0 && (s < 1e-18 || s < 1e-7 && s * o < 1e-16) { y.fill(0.0); v.fill(0.0); }
             }
         }
-        let (mut n, mut lo, mut ga) = ([0f64; NB + 1], [0f64; NB + 1], [0f64; NB + 1]);
+        let (mut n, mut lo, mut ga) = ([0f64; 64], [0f64; 64], [0f64; 64]);
         for i in 0..nb { n[i] = e[i] * self.per[i]; }
-        for t in &self.triads {
-            let (i, j, k) = (t.i as usize, t.j as usize, t.k as usize);
-            let nk = t.b * n[k] + t.a * n[k + 1];
-            let up = t.w * n[i] * n[j]; let dn = t.w * (n[i] + n[j]);
-            lo[i] += t.li * n[j]; lo[j] += t.lj * n[i];
-            ga[k] += t.b * t.fs * up; ga[k + 1] += t.a * t.fs * up;
-            lo[k] += t.b * t.fs * dn; lo[k + 1] += t.a * t.fs * dn;
-            ga[i] += t.fi * dn * nk; ga[j] += t.fj * dn * nk;
+        let calm = self.calm && !busy;
+        if !calm {
+            // the losses are linear in n: one matrix
+            for (j, col) in self.losses.iter().enumerate().take(nb) { let x = n[j]; for l in 0..64 { lo[l] += col[l] * x; } }
+            // `& 63`: always true, and the compiler then knows that the index is in range
+            for t in &self.triads {
+                let (i, j, k) = (t.i as usize & 63, t.j as usize & 63, t.k as usize & 63); let k1 = (k + 1) & 63;
+                let (x, y) = (n[i], n[j]);
+                let up = x * y; let dn = (x + y) * (t.b * n[k] + t.a * n[k1]);
+                ga[k] += t.p * up; ga[k1] += t.q * up;
+                ga[i] += t.u * dn; ga[j] += t.v * dn;
+            }
         }
         if self.thin < 1.0 { for x in lo.iter_mut().chain(&mut ga) { *x *= self.thin; } }
         let dt = STEP as f64 * self.dt; let mut most = 0f64; let (mut kept, mut gain, mut lost) = (0.0, 0.0, 0.0);
@@ -407,7 +431,8 @@ impl Cymbal {
         if most < 1e-6 || self.met || self.fingers || self.steadied || self.hand_on || self.hands.iter().any(|h| h.on) {
             if self.flowing { self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); }
             let keep = self.b0[(last + 1).min(nb)]; if !busy && keep < self.top { for k in keep * CH..self.top * CH { self.y[k] = 0.0; self.v[k] = 0.0; } self.top = keep; }
-            self.turns(); return;
+            self.calm = most < 1e-6 && !busy;
+            if !calm { self.turns(); } return;
         }
         let fix = if gain > 0.0 { ((sum - kept - lost.min(0.5 * (sum - kept))) / gain).clamp(0.0, 4.0) } else { 0.0 };
         self.top = self.n / CH; self.flowing = true;
@@ -437,21 +462,68 @@ impl Cymbal {
         }
         self.turns();
     }
+    /// The next `STEP` samples of the sound of the modes above 4 kHz, which nothing disturbs meanwhile: v(n+1) = 2 C v(n) - G v(n-1),
+    /// half the work of turning y and v. (Below 4 kHz single precision would show in this form.) Chunks far below hearing are left out.
+    fn foresee(&mut self) {
+        let mut sum = [[0f32; 8]; STEP];
+        for i in self.soft..self.top {
+            let r = i * CH..(i + 1) * CH;
+            let (y, v, c, s, o): (&[f32; CH], &[f32; CH], &[f32; CH], &[f32; CH], &[f32; CH]) = (self.y[r.clone()].try_into().unwrap(), self.v[r.clone()].try_into().unwrap(), self.cd[r.clone()].try_into().unwrap(), self.sd[r.clone()].try_into().unwrap(), self.out[r].try_into().unwrap());
+            let mut e = 0f32; for l in 0..CH { e += y[l] * y[l] + v[l] * v[l]; }
+            if e * self.loud[i] < 1e-17 { continue; }
+            // eight at a time: what the inner loop needs then stays in the registers
+            for h in [0, 8] {
+                let (mut a, mut b, mut k, mut g) = ([0f32; 8], [0f32; 8], [0f32; 8], [0f32; 8]);
+                for m in 0..8 {
+                    let l = h + m; let (y1, v1) = (c[l] * y[l] + s[l] * v[l], c[l] * v[l] - s[l] * y[l]);
+                    a[m] = o[l] * v1; b[m] = o[l] * (c[l] * v1 - s[l] * y1); k[m] = 2.0 * c[l]; g[m] = c[l] * c[l] + s[l] * s[l];
+                }
+                for q in &mut sum {
+                    let mut n = [0f32; 8];
+                    for l in 0..8 { q[l] += a[l]; } for l in 0..8 { n[l] = k[l] * b[l] - g[l] * a[l]; }
+                    a = b; b = n;
+                }
+            }
+        }
+        for (n, q) in self.next.iter_mut().zip(&sum) { *n = q.iter().sum(); }
+        self.ahead = true;
+    }
+    /// brings the modes that were left behind by `foresee` up to `n` samples after its start
+    fn advance(&mut self, n: u32) {
+        self.ahead = false;
+        let r = self.soft * CH..self.top * CH;
+        for (((y, v), c), s) in self.y[r.clone()].chunks_exact_mut(CH).zip(self.v[r.clone()].chunks_exact_mut(CH)).zip(self.cd[r.clone()].chunks_exact(CH)).zip(self.sd[r].chunks_exact(CH)) {
+            let (mut c, mut s): ([f32; CH], [f32; CH]) = (c.try_into().unwrap(), s.try_into().unwrap());
+            let mut m = n;
+            while m > 0 {
+                if m & 1 == 1 { for l in 0..CH { let (a, b) = (y[l], v[l]); y[l] = c[l] * a + s[l] * b; v[l] = c[l] * b - s[l] * a; } }
+                m >>= 1; for l in 0..CH { let (a, b) = (c[l], s[l]); c[l] = a * a - b * b; s[l] = 2.0 * a * b; }
+            }
+        }
+    }
+    /// The sound of the high modes may be worked out ahead (a plate of the Piatti). `now` must then be called before anything
+    /// but `tick` touches the plate.
+    pub(crate) fn look_ahead(&mut self) { self.foresight = true; }
+    /// all modes at this very sample
+    pub(crate) fn now(&mut self) { if self.ahead { let n = if self.tick == 0 { STEP } else { self.tick }; self.advance(n as u32); } }
     /// All triads of bands with their coefficients (once, in `with`).
     fn plan(&mut self) {
         let (nb, dt) = (self.nb, STEP as f64 * self.dt);
         let m = |i: usize| ((self.b0[i + 1] - self.b0[i]) * CH) as f64;
         for i in 0..nb { self.per[i] = 1.0 / (m(i) * self.fc[i]); }
-        let mut t = vec![];
+        let mut t = vec![]; let mut loss = vec![[0.0; 64]; nb];
         for i in 0..nb { for j in i..nb {
             let (fi, fj) = (self.fc[i], self.fc[j]); let fs = fi + fj;
             let k = self.fc[..nb].partition_point(|&f| f <= fs) - 1; // >= j
             let a = if k + 1 < nb { (fs - self.fc[k]) / (self.fc[k + 1] - self.fc[k]) } else if fs > self.fc[nb - 1] + 0.5 * self.df[nb - 1] { 1.0 } else { 0.0 };
             // 1 MJ/Hz^2 sets the unit of `flow`
             let w = dt * self.p.flow * (fi * fj * fs / 1e9).powf(self.p.flow_f) * m(i) * m(j) * if i == j { 0.5 } else { 1.0 };
-            t.push(Triad { i: i as u8, j: j as u8, k: k as u8, a, b: 1.0 - a, w, fi, fj, fs, li: w * fi, lj: w * fj });
+            let b = 1.0 - a;
+            loss[j][i] += w * fi; loss[i][j] += w * fj;
+            for from in [i, j] { loss[from][k] += b * fs * w; loss[from][k + 1] += a * fs * w; }
+            t.push(Triad { i: i as u8, j: j as u8, k: k as u8, a, b, p: b * w * fs, q: a * w * fs, u: w * fi, v: w * fj });
         } }
-        self.triads = t;
+        self.triads = t; self.losses = loss;
     }
 
     fn hit(&mut self, r: f64, ang: f64, speed: f64, b: &Beater) -> usize {
@@ -579,13 +651,32 @@ impl Cymbal {
     /// what a push of 1 N s there adds to the sound of its sample
     pub(crate) fn heard(&self, phi: &[f32]) -> f64 { phi.iter().zip(&self.c).zip(&self.out).map(|((p, c), o)| (p * c * o) as f64).sum() }
     /// all pushes of one sample together: `q` = the sum of (shape x push in N s) over the places
-    #[inline]
     pub(crate) fn kick(&mut self, q: &[f32]) {
-        for ((((q, y), v), s), c) in q.chunks_exact(CH).zip(self.y.chunks_exact_mut(CH)).zip(self.v.chunks_exact_mut(CH)).zip(self.s.chunks_exact(CH)).zip(self.c.chunks_exact(CH)) {
-            let (q, s, c): (&[f32; CH], &[f32; CH], &[f32; CH]) = (q.try_into().unwrap(), s.try_into().unwrap(), c.try_into().unwrap());
-            let (y, v): (&mut [f32; CH], &mut [f32; CH]) = (y.try_into().unwrap(), v.try_into().unwrap());
-            for l in 0..CH { y[l] += s[l] * q[l]; v[l] += c[l] * q[l]; }
+        for i in 0..self.n / CH {
+            let (q, c, s) = (lanes(q, i), lanes(&self.c, i), lanes(&self.s, i));
+            let y = lanes_mut(&mut self.y, i); for l in 0..CH { y[l] += s[l] * q[l]; }
+            let v = lanes_mut(&mut self.v, i); for l in 0..CH { v[l] += c[l] * q[l]; }
         }
+    }
+    /// One sample while the other plate is near (instead of `tick`): the pushes `q` of the sample before (`kick`; None: there were none),
+    /// the turn, and each mode's displacement after it into `moved`, in one pass. Returns the sound.
+    pub(crate) fn turn_with(&mut self, q: Option<&[f32]>, moved: &mut [f32]) -> f64 {
+        debug_assert!(self.met && !self.flowing && !self.ahead && self.top == self.n / CH);
+        self.tick = (self.tick + 1) % STEP;
+        let mut acc = [0f32; CH];
+        for i in 0..self.n / CH {
+            let (mut y, mut v) = (*lanes(&self.y, i), *lanes(&self.v, i));
+            if let Some(q) = q {
+                let (q, c, s) = (lanes(q, i), lanes(&self.c, i), lanes(&self.s, i));
+                for l in 0..CH { y[l] += s[l] * q[l]; } for l in 0..CH { v[l] += c[l] * q[l]; }
+            }
+            let (c, s, o, w) = (lanes(&self.cd, i), lanes(&self.sd, i), lanes(&self.out, i), lanes(&self.iw, i));
+            let (mut yn, mut vn, mut d) = ([0f32; CH], [0f32; CH], [0f32; CH]);
+            for l in 0..CH { vn[l] = c[l] * v[l] - s[l] * y[l]; } for l in 0..CH { yn[l] = c[l] * y[l] + s[l] * v[l]; }
+            for l in 0..CH { acc[l] += o[l] * vn[l]; } for l in 0..CH { d[l] = yn[l] * w[l]; }
+            *lanes_mut(&mut self.y, i) = yn; *lanes_mut(&mut self.v, i) = vn; *lanes_mut(moved, i) = d;
+        }
+        acc.iter().map(|&x| x as f64).sum()
     }
     /// the other plate comes near (true) or is gone
     pub(crate) fn meet(&mut self, on: bool) { self.met = on; if on { self.sing(false); self.hand_on = false; self.wake(); self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.turns(); } }
@@ -654,7 +745,7 @@ impl Model for Cymbal {
     }
     fn damp(&mut self) { self.hand_on = true; self.light = false; self.scrape.left = 0; self.rub.held = false; self.turns(); }
     fn silence(&mut self) {
-        self.y.fill(0.0); self.v.fill(0.0); self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.flowing = false; self.silent = true; self.scrape.left = 0; self.tick = 0;
+        self.y.fill(0.0); self.v.fill(0.0); self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.flowing = false; self.silent = true; self.ahead = false; self.scrape.left = 0; self.tick = 0;
         for h in &mut self.hands { h.on = false; }
         self.rub.on = false; self.rub.held = false; self.rod.on = 0; self.fingers = false; self.bowed = false; self.steadied = false;
     }
@@ -677,29 +768,39 @@ impl Model for Cymbal {
     fn is_silent(&self) -> bool { self.silent }
     fn tick(&mut self) -> f64 {
         if self.silent { return 0.0; }
-        if self.tick == 0 { self.cascade(); if self.silent { return 0.0; } }
-        let n = self.top * CH;
+        if self.tick == 0 {
+            if self.ahead { self.advance(STEP as u32); }
+            self.cascade(); if self.silent { return 0.0; }
+            if self.foresight && !self.met && self.top > self.soft { self.foresee(); }
+        }
+        // the modes stepped here one sample at a time
+        let n = if self.ahead { self.soft } else { self.top } * CH;
         let mut acc = [0f32; CH];
         if self.flowing {
             let m = self.soft * CH;
             let h = self.hann[self.tick]; // the pushes swell and fade: no corner that would sound at high frequencies
             let (dy, dv, y, v, c, s) = (&mut self.dy[..m], &mut self.dv[..m], &mut self.y[..m], &mut self.v[..m], &self.c[..m], &self.s[..m]);
-            for k in 0..m { let (a, b) = (dy[k], dv[k]); y[k] += h * a; v[k] += h * b; dy[k] = c[k] * a + s[k] * b; dv[k] = c[k] * b - s[k] * a; }
+            for i in 0..m / CH {
+                let (a, b, mut yn, mut vn, c, s) = (*lanes(dy, i), *lanes(dv, i), *lanes(y, i), *lanes(v, i), lanes(c, i), lanes(s, i));
+                let (mut an, mut bn) = ([0f32; CH], [0f32; CH]);
+                for l in 0..CH { yn[l] += h * a[l]; } for l in 0..CH { vn[l] += h * b[l]; }
+                for l in 0..CH { an[l] = c[l] * a[l] + s[l] * b[l]; } for l in 0..CH { bn[l] = c[l] * b[l] - s[l] * a[l]; }
+                *lanes_mut(y, i) = yn; *lanes_mut(v, i) = vn; *lanes_mut(dy, i) = an; *lanes_mut(dv, i) = bn;
+            }
         }
         {
             let (y, v, c, s, o) = (&mut self.y[..n], &mut self.v[..n], &self.cd[..n], &self.sd[..n], &self.out[..n]);
-            for ((((y, v), c), s), o) in y.chunks_exact_mut(CH).zip(v.chunks_exact_mut(CH)).zip(c.chunks_exact(CH)).zip(s.chunks_exact(CH)).zip(o.chunks_exact(CH)) {
-                let y: &mut [f32; CH] = y.try_into().unwrap(); let v: &mut [f32; CH] = v.try_into().unwrap();
-                let (c, s, o): (&[f32; CH], &[f32; CH], &[f32; CH]) = (c.try_into().unwrap(), s.try_into().unwrap(), o.try_into().unwrap());
-                for l in 0..CH {
-                    let (a, b) = (y[l], v[l]);
-                    let vn = c[l] * b - s[l] * a;
-                    y[l] = c[l] * a + s[l] * b; v[l] = vn; acc[l] += o[l] * vn;
-                }
+            for i in 0..n / CH {
+                let (a, b, c, s, o) = (*lanes(y, i), *lanes(v, i), lanes(c, i), lanes(s, i), lanes(o, i));
+                let (mut yn, mut vn) = ([0f32; CH], [0f32; CH]);
+                for l in 0..CH { vn[l] = c[l] * b[l] - s[l] * a[l]; } for l in 0..CH { yn[l] = c[l] * a[l] + s[l] * b[l]; }
+                for l in 0..CH { acc[l] += o[l] * vn[l]; }
+                *lanes_mut(y, i) = yn; *lanes_mut(v, i) = vn;
             }
         }
-        self.tick = (self.tick + 1) % STEP;
+        let at = self.tick; self.tick = (self.tick + 1) % STEP;
         let mut sum: f64 = acc.iter().map(|&x| x as f64).sum();
+        if self.ahead { sum += self.next[at] as f64; }
         if self.scrape.left > 0 {
             self.scrape.next -= 1.0; self.scrape.t += self.dt;
             // the key was released: the tip leaves the metal within 30 ms, but no hand scratches for less than a tenth of a second

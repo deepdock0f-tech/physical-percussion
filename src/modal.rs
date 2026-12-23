@@ -31,6 +31,18 @@ pub fn dot32(a: &[f32], b: &[f32]) -> f64 {
     t + s.iter().map(|&v| v as f64).sum::<f64>()
 }
 
+/// a = b f (`first`) or a += b f, in single precision and whole chunks of 16
+#[inline]
+pub fn add32(a: &mut [f32], b: &[f32], f: f32, first: bool) {
+    for (a, b) in a.chunks_exact_mut(16).zip(b.chunks_exact(16)) {
+        let (a, b): (&mut [f32; 16], &[f32; 16]) = (a.try_into().unwrap(), b.try_into().unwrap());
+        let mut x = [0f32; 16];
+        for l in 0..16 { x[l] = b[l] * f; }
+        if !first { for l in 0..16 { x[l] += a[l]; } }
+        *a = x;
+    }
+}
+
 /// q += b w f
 #[inline]
 pub fn push(q: &mut [f64], b: &[f64], w: &[f64], f: f64) {
