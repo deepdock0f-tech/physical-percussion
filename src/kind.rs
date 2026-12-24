@@ -16,6 +16,8 @@ pub enum Kind {
     Tambourine,
     /// Mahler's hammer (Symphony No. 6): a large wooden mallet on a wooden box or platform
     Hammer,
+    /// concert castanets on handles, one in each hand
+    Castanets,
 }
 
 /// A beater: a preset of hardness (0 soft – 1 hard), mass and contact radius. "Custom" sets the three directly.
@@ -47,10 +49,10 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 11] = [
+pub const ALL: [Kind; 12] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
-    Kind::Hammer,
+    Kind::Hammer, Kind::Castanets,
 ];
 
 impl Kind {
@@ -67,6 +69,7 @@ impl Kind {
             Kind::Woodblocks => "Woodblocks",
             Kind::Tambourine => "Tambourine",
             Kind::Hammer => "Hammer",
+            Kind::Castanets => "Castanets",
         }
     }
 
@@ -95,6 +98,8 @@ impl Kind {
             Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", "", ""],
             // single blows only (proposal 2026-12-20): no F–B articulations
             Kind::Hammer => ["", "", "", "", ""],
+            // C is one hand on the thigh; the hands apart: CC23 (proposal 2026-12-24)
+            Kind::Castanets => ["Both hands, thigh", "One hand, air", "Both hands, air", "", ""],
         }
     }
 
@@ -140,6 +145,7 @@ impl Kind {
             Kind::Woodblocks => ("the block of the slot's size", "strokes in quick alternation"),
             Kind::Tambourine => ("on the head", "shaken"),
             Kind::Hammer => ("on the wooden box", ""),
+            Kind::Castanets => ("one hand, struck on the thigh", "down on the thigh and up again (redoble)"),
         }
     }
 
@@ -165,6 +171,9 @@ impl Kind {
             (Kind::Tambourine, 0) => "the thumb rubbed along the head",
             (Kind::Tambourine, 1) => "on the knee or with the fist",
             (Kind::Tambourine, 2) => "the jingles without the head",
+            (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
+            (Kind::Castanets, 1) => "shaken: looser, higher, with a second clap on the way back",
+            (Kind::Castanets, 2) => "both shaken; CC23 sets how far apart",
             _ => "",
         }
     }
@@ -197,7 +206,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1) | (Kind::Castanets, 0))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -217,6 +226,8 @@ impl Kind {
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
             Kind::Woodblocks => &[b!("Hard rubber mallet", 0.66, 18.0, 15.9), b!("Soft rubber mallet", 0.35, 18.0, 15.9), b!("Plastic mallet", 0.96, 16.0, 14.3), b!("Stick", 0.85, 38.0, 4.0)],
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
+            // the cups strike each other
+            Kind::Castanets => &[b!("Castanets", 0.9, 40.0, 10.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
         }
@@ -238,6 +249,7 @@ impl Kind {
             Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
             Kind::Woodblocks => &[s!("Tiny 5 3/4\"", 14.6, 1.0), s!("Small 6 5/8\"", 16.8, 1.0), s!("Medium 8 1/8\"", 20.6, 1.0), s!("Large 8 7/8\"", 22.5, 1.0), s!("X large 10 1/2\"", 26.7, 1.0)],
             Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
+            Kind::Castanets => &[s!("2 7/8\"", 7.3, 1.0)],
             // the box (or platform) struck: its longest side
             Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
         }
@@ -251,7 +263,7 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4,
         }
     }
 
@@ -273,6 +285,7 @@ impl Kind {
             Kind::Woodblocks => -17.0,
             // placeholders: set to a peak at 1 m of 115, 108, 120 dB (estimates, class D)
             Kind::Slapstick => -5.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
+            Kind::Castanets => 0.0,
         }
     }
 
@@ -286,7 +299,9 @@ impl Kind {
     /// is a buzz roll: each hand's stroke bounces 3–4 times about 40 ms apart, so the hands alternate about 8 times a
     /// second (the owner saw a piccolo forte roll's right hand move 3 times a second; the auditioned rolls were at 8).
     pub fn default_roll_rate(self) -> f64 {
-        match self { Kind::Snare | Kind::Tamtam => 8.0, _ => 14.0 }
+        match self { Kind::Snare | Kind::Tamtam => 8.0,
+            // each hand goes down and up 7 times a second (the owner's recording): four claps
+            Kind::Castanets => 28.0, _ => 14.0 }
     }
 
     pub fn default_size(self) -> u8 {

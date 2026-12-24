@@ -9,7 +9,7 @@ use nice_plug::prelude::*;
 use nice_plug_egui::NiceEguiApp;
 use percussion_core::keymap::note_name;
 use percussion_core::kind::MAX_BEATERS;
-use percussion_core::rack::{CC_BEATER, CC_DAMP, CC_POSITION, CC_ROLL_DYN, CC_ROLL_SPEED, CC_SNARES, MAX_SLOTS};
+use percussion_core::rack::{CC_BEATER, CC_DAMP, CC_POSITION, CC_ROLL_DYN, CC_ROLL_SPEED, CC_SNARES, CC_SPREAD, MAX_SLOTS};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -131,12 +131,13 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.position, kind.default_position() as f32);
         set(setter, &sl.roll_rate, kind.default_roll_rate() as f32);
         set(setter, &sl.snares, true);
+        set(setter, &sl.spread, (percussion_core::castanets::DEFAULT_SPREAD * percussion_core::castanets::SPREAD_MAX * 1000.0) as f32);
         set(setter, &sl.mute, kind.default_mute() as i32);
         set(setter, &sl.humanize, 0.3);
     }
 }
 
-const KIND_NAMES: [&str; 12] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer"];
+const KIND_NAMES: [&str; 13] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -204,7 +205,7 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
     set(setter, &b.kind, a.kind.value());
     for (x, y) in [(&a.size, &b.size), (&a.base, &b.base), (&a.beater, &b.beater), (&a.mute, &b.mute)] { set(setter, y, x.value()); }
     for (x, y) in [(&a.gain, &b.gain), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position), (&a.humanize, &b.humanize),
-        (&a.custom_hardness, &b.custom_hardness), (&a.custom_mass, &b.custom_mass), (&a.custom_radius, &b.custom_radius)] { set(setter, y, x.value()); }
+        (&a.spread, &b.spread), (&a.custom_hardness, &b.custom_hardness), (&a.custom_mass, &b.custom_mass), (&a.custom_radius, &b.custom_radius)] { set(setter, y, x.value()); }
     set(setter, &b.roll_mode, a.roll_mode.value());
     set(setter, &b.roll_div, a.roll_div.value());
     set(setter, &b.muffle, a.muffle.value());
@@ -545,6 +546,10 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         } else { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
                             "A hand on the instrument. On (0–63): stops the sound, strokes are muted. Off (64–127): rings."
                         } else { "A hand on the instrument. On (0–63): stops the sound. Off (64–127): rings." }); }
+                        if kind == percussion_core::kind::Kind::Castanets {
+                            knob(ui, with_cc("Flam", 11.5, false, Some(CC_SPREAD)), &sl.spread, setter, 44.0, None)
+                                .on_hover_text("Both hands (F, A): how much later the second castanet comes. CC23: 0 together, 127 = 50 ms.");
+                        }
                         if sl.beater.value() >= MAX_BEATERS as i32 {
                             { let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 100.0), Sense::hover()); ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, LINE)); }
                             KNOB_CELL.with(|c| c.set(100.0));
@@ -671,13 +676,15 @@ mod tests {
     fn duplicate_and_add() {
         let p = PercussionParams::default();
         let fake = Fake; let setter = ParamSetter::new(&fake);
+        assert!(duplicate_slot(&p, &setter, 0).is_none()); // the twelve instruments fill the default slots
+        set(&setter, &p.slots[11].kind, KindP::Off);
         set(&setter, &p.slots[0].beater, 2);
         set(&setter, &p.slots[0].muffle, true);
         let k = duplicate_slot(&p, &setter, 0).unwrap();
         let (a, b) = (&p.slots[0], &p.slots[k]);
         assert_eq!(k, 11);
         assert_eq!((b.kind.value(), b.size.value(), b.beater.value(), b.muffle.value()), (a.kind.value(), a.size.value(), 2, true));
-        assert_eq!(b.channel.value(), 12); // 1..11 are taken by slots 1..11
+        assert_eq!(b.channel.value(), 12); // 1..11 are taken
         assert!(duplicate_slot(&p, &setter, 0).is_none()); // no Off slot left
         set(&setter, &p.slots[11].kind, KindP::Off);
         set(&setter, &p.slots[11].channel, 1);

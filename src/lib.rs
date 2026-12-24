@@ -17,6 +17,8 @@
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
 pub mod bessel;
+pub mod castanets;
+pub mod castanets_table;
 pub mod cymbal;
 pub mod cymbal_table;
 pub mod early;

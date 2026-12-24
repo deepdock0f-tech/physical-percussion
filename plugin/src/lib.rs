@@ -4,6 +4,7 @@
 
 use nice_plug::prelude::*;
 use nice_plug_egui::{create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
+use percussion_core::castanets::{DEFAULT_SPREAD, SPREAD_MAX};
 use percussion_core::keymap;
 use percussion_core::kind::{Kind, MAX_BEATERS, MAX_SIZES};
 use percussion_core::module::{RollSpeed, SlotSettings};
@@ -28,9 +29,10 @@ pub enum KindP {
     Woodblocks,
     Tambourine,
     Hammer,
+    Castanets,
 }
-const KIND_P: [KindP; 12] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
-    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer];
+const KIND_P: [KindP; 13] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -46,6 +48,7 @@ impl KindP {
             KindP::Woodblocks => Some(Kind::Woodblocks),
             KindP::Tambourine => Some(Kind::Tambourine),
             KindP::Hammer => Some(Kind::Hammer),
+            KindP::Castanets => Some(Kind::Castanets),
         }
     }
     fn from_kind(k: Option<Kind>) -> Self {
@@ -62,6 +65,7 @@ impl KindP {
             Some(Kind::Woodblocks) => KindP::Woodblocks,
             Some(Kind::Tambourine) => KindP::Tambourine,
             Some(Kind::Hammer) => KindP::Hammer,
+            Some(Kind::Castanets) => KindP::Castanets,
         }
     }
 }
@@ -133,6 +137,9 @@ pub struct SlotParams {
     /// the snares on or thrown off (Snare Drum)
     #[id = "snares"]
     pub snares: BoolParam,
+    /// how far apart the two hands are (Castanets), in ms; CC23
+    #[id = "spread"]
+    pub spread: FloatParam,
     /// a hand on the instrument, as CC64's value: 0..63 on it (muted), 64..127 off it
     #[id = "mute"]
     pub mute: IntParam,
@@ -154,14 +161,14 @@ impl SlotParams {
             kind: EnumParam::new(format!("Slot {n} instrument"), KindP::from_kind(kind)).non_automatable()
                 .with_callback(Arc::new(move |k: KindP| kw.store(k as u8, Ordering::Relaxed))),
             size: IntParam::new(format!("Slot {n} size"), cfg.map_or(0, |c| c.1 as i32), IntRange::Linear { min: 0, max: MAX_SIZES as i32 - 1 }).non_automatable()
-                .with_value_to_string(Arc::new(move |v| match KIND_P[(ks.load(Ordering::Relaxed) as usize).min(10)].kind() {
+                .with_value_to_string(Arc::new(move |v| match KIND_P[(ks.load(Ordering::Relaxed) as usize).min(KIND_P.len() - 1)].kind() {
                     Some(k) => k.size(v.max(0) as u8).name.to_string(),
                     None => "-".into(),
                 })),
             beater: IntParam::new(format!("Slot {n} beater"), 0, IntRange::Linear { min: 0, max: MAX_BEATERS as i32 })
                 .with_value_to_string(Arc::new(move |v| {
                     if v as usize >= MAX_BEATERS { return "Custom".into(); }
-                    match KIND_P[(kr.load(Ordering::Relaxed) as usize).min(10)].kind() {
+                    match KIND_P[(kr.load(Ordering::Relaxed) as usize).min(KIND_P.len() - 1)].kind() {
                         Some(k) => { let l = k.beaters(); let b = l[(v as usize).min(l.len() - 1)]; if b.is_reserved() { "(reserved)".into() } else { b.name.to_string() } }
                         None => "-".into(),
                     }
@@ -171,6 +178,7 @@ impl SlotParams {
             custom_radius: FloatParam::new(format!("Slot {n} custom beater contact radius"), 10.0, FloatRange::Skewed { min: 0.5, max: 60.0, factor: 0.4 }).with_unit(" mm").with_step_size(0.1),
             muffle: BoolParam::new(format!("Slot {n} muffle"), false),
             snares: BoolParam::new(format!("Slot {n} snares"), true),
+            spread: FloatParam::new(format!("Slot {n} hands apart"), (DEFAULT_SPREAD * SPREAD_MAX * 1000.0) as f32, FloatRange::Linear { min: 0.0, max: (SPREAD_MAX * 1000.0) as f32 }).with_unit(" ms").with_step_size(0.5),
             mute: IntParam::new(format!("Slot {n} mute"), kind.map_or(127, |k| k.default_mute()) as i32, IntRange::Linear { min: 0, max: 127 })
                 .with_value_to_string(Arc::new(|v| if v < 64 { "On".into() } else { "Off".into() }))
                 .with_string_to_value(Arc::new(|s| match s.trim().to_ascii_lowercase().as_str() { "on" => Some(0), "off" => Some(127), s => s.parse().ok() })),
@@ -208,6 +216,7 @@ impl SlotParams {
             custom_radius_mm: self.custom_radius.value() as f64,
             muffle: self.muffle.value(),
             snares: self.snares.value(),
+            spread: self.spread.value() as f64 / (SPREAD_MAX * 1000.0),
             mute: self.mute.value().clamp(0, 127) as u8,
             humanize: self.humanize.value() as f64,
             distance_level: self.distance_level.value(),
@@ -374,7 +383,7 @@ mod tests {
         assert_eq!(p.slots[1].settings().channel, 1);
         assert_eq!(p.slots[0].kind.value(), KindP::GranCassa);
         assert_eq!(p.slots[10].kind.value(), KindP::Hammer);
-        assert_eq!(p.slots[11].kind.value(), KindP::Off);
+        assert_eq!(p.slots[11].kind.value(), KindP::Castanets);
         // the bass drum stands stage right (the audience's left), 8 m from the listener
         assert_eq!((s.pan, s.distance), (-0.8f32 as f64, 8.0));
     }
@@ -384,7 +393,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 20 + 1);
+        assert_eq!(ids.len(), MAX_SLOTS * 21 + 1);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal

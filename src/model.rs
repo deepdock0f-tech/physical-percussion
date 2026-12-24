@@ -53,6 +53,10 @@ pub trait Model: Send {
     fn press(&mut self, _x: f64) {}
     /// the snares (Snare Drum) are laid on (true, as built) or thrown off, at once, also while the drum sounds; no allocation
     fn set_snares(&mut self, _on: bool) {}
+    /// both hands play at once (Castanets): how far the second comes after the first, 0..1 of the instrument's longest; no allocation
+    fn set_spread(&mut self, _x: f64) {}
+    /// The slot's Humanize (0..1), for a model that varies its own roll.
+    fn set_humanize(&mut self, _x: f64) {}
     /// host reset: silence at once
     fn silence(&mut self);
     /// one mono sample (the slot pans it)
@@ -75,6 +79,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Tamtam => Box::new(crate::tamtam::Tamtam::new(size, sr)),
         Kind::Triangle => Box::new(crate::triangle::Triangle::new(size, sr)),
         Kind::Woodblocks => Box::new(crate::woodblock::Woodblocks::new(size, sr)),
+        Kind::Castanets => Box::new(crate::castanets::Castanets::new(sr)),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }
 }
