@@ -57,7 +57,7 @@
 | Triangle | 0 | 101 dB | B（モデルの係数が目盛りと同じ 0.0141。仮の音だったときは −25） |
 | Slapstick | −5 | 115 dB | D |
 | Woodblocks | −17 | 105 dB | D（前の推定は 104 dB。モデルの計算は 122 dB。比べる測定がなく、太鼓やシンバルを超えないように下げた。docs/WOODBLOCK.md §7） |
-| Castanets | 0 | 104 dB（C、1つ） | B/D 係数が目盛りと同じ 0.0141。閉じる速さは推定（docs/CASTANETS.md §6）。ロールは 8 m で一打よりピーク 4.7 dB 小さい |
+| Castanets | 0 | 104 dB（C、1つ） | B/D 係数が目盛りと同じ 0.0141。閉じる速さは推定（docs/CASTANETS.md §6）。ロールは 8 m で一打よりピーク 0.9 dB 小さい |
 | Tambourine | −9.5 | 108 dB（手） | D |
 | Hammer | −2.5 | 120 dB | D |
 

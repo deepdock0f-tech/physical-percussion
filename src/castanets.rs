@@ -22,7 +22,7 @@ const STEP: u32 = 8;
 /// density of the air times the speed of sound squared
 const RC2: f64 = 1.204 * 343.0 * 343.0;
 /// claps waiting in one hand (the hand apart, the clap on the way back)
-const WAIT: usize = 8;
+const WAIT: usize = 12;
 /// the longest the hands can be apart (s): CC23 at 127
 pub const SPREAD_MAX: f64 = 0.050;
 /// 20 ms: in the recording the two hands are 12 to 35 ms apart
@@ -52,6 +52,8 @@ pub struct Turn {
     pub speed: f64, pub level_sd: f64,
     /// C: gap and stiffness where the rims meet (the stiffness less so in a soft roll), against the single stroke's (the other castanet and the wrist's angle)
     pub gap: f64, pub hard: f64,
+    /// C: the loosely held cups close once more, softly, before the first sound is gone: speed against the stroke's
+    pub settle: f64,
     /// C: a second, weaker clap after it: how often, how much later (s), its speed against the stroke's
     pub again: f64, pub again_after: f64, pub again_speed: f64,
 }
@@ -79,6 +81,8 @@ pub struct Params {
     pub back_free: f64,
     /// D: in a soft roll the way back is weaker still (exponent of the velocity): else it would be louder than the stroke on the thigh
     pub back_e: f64,
+    /// C: that soft closing: how much later (s), stiffness, loss (Closing::k, loss)
+    pub settle_after: f64, pub settle_k: f64, pub settle_loss: f64,
     /// C: the gap at the weak second clap after a stroke down, against the way back's
     pub again_gap: f64,
     /// C: the second clap in the air comes this much later (s)
@@ -95,15 +99,15 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 3.0, speed_e: 1.6, roll: 0.6, free_speed: 0.55, slow: 0.7,
+        Params { speed: 3.0, speed_e: 1.6, roll: 0.85, free_speed: 0.55, slow: 0.7,
             held_speed: 0.84, held: Closing { gap: 0.96e-3, k: 1.0e7, loss: 2.6, press: 128.0, tilt: 1.8 },
-            thigh: Closing { gap: 1.07e-3, k: 1.0e7, loss: 4.4, press: 41.0, tilt: 1.8 }, free: Closing { gap: 1.43e-3, k: 3.7e8, loss: 1.0, press: 25.0, tilt: 2.5 }, back: Closing { gap: 1.40e-3, k: 4.3e8, loss: 1.0, press: 0.0, tilt: 2.95 },
+            thigh: Closing { gap: 1.073e-3, k: 1.62e7, loss: 3.15, press: 46.0, tilt: 2.1 }, free: Closing { gap: 1.43e-3, k: 3.7e8, loss: 1.0, press: 25.0, tilt: 2.5 }, back: Closing { gap: 1.40e-3, k: 4.3e8, loss: 1.0, press: 0.0, tilt: 2.95 },
             turns: [
-                Turn { late: 0.40, late_sd: 0.18, speed: 1.0, level_sd: 1.2, gap: 1.03, hard: 1.4, again: 0.4, again_after: 0.0165, again_speed: 0.075 },
-                Turn { late: 0.56, late_sd: 0.22, speed: 0.10, level_sd: 3.5, gap: 1.12, hard: 1.5, again: 0.3, again_after: 0.014, again_speed: 0.55 },
-                Turn { late: 0.36, late_sd: 0.20, speed: 0.72, level_sd: 1.8, gap: 1.05, hard: 3.0, again: 0.4, again_after: 0.0165, again_speed: 0.09 },
-                Turn { late: 0.32, late_sd: 0.13, speed: 0.23, level_sd: 1.5, gap: 0.95, hard: 2.0, again: 0.75, again_after: 0.014, again_speed: 0.6 }],
-            back_e: 0.25, back_free: 0.35, again_gap: 0.80, back_after: 0.015, other_gap: 0.94, other_speed: 0.95, cup: 0.19, cup_loss: 340.0, vary: 1.0, gain: 0.0141 }
+                Turn { late: 0.40, late_sd: 0.18, speed: 1.0, level_sd: 1.2, gap: 1.03, hard: 1.4, settle: 0.35, again: 0.4, again_after: 0.0165, again_speed: 0.075 },
+                Turn { late: 0.56, late_sd: 0.22, speed: 0.10, level_sd: 3.5, gap: 1.12, hard: 1.0, settle: 0.75, again: 0.3, again_after: 0.014, again_speed: 0.55 },
+                Turn { late: 0.36, late_sd: 0.20, speed: 0.72, level_sd: 1.8, gap: 1.05, hard: 3.0, settle: 0.35, again: 0.4, again_after: 0.0165, again_speed: 0.09 },
+                Turn { late: 0.32, late_sd: 0.13, speed: 0.23, level_sd: 1.5, gap: 0.90, hard: 1.1, settle: 0.75, again: 0.75, again_after: 0.014, again_speed: 0.6 }],
+            back_e: 0.05, back_free: 0.35, settle_after: 0.0042, settle_k: 5.0e7, settle_loss: 2.0, again_gap: 0.80, back_after: 0.015, other_gap: 0.94, other_speed: 0.95, cup: 0.19, cup_loss: 340.0, vary: 1.0, gain: 0.0141 }
     }
 }
 
@@ -235,8 +239,11 @@ impl Castanets {
             self.hands[hand].later(Clap { wait: (late * self.sr) as u32, speed, how });
             // (without variation: always)
             if held { continue; }
+            let mut soft = how; soft.k = p.settle_k; soft.loss = p.settle_loss; let after = late + p.settle_after * if up { 1.2 } else { 1.0 } * (1.0 + 0.12 * self.around());
+            let v = speed * t.settle * 10f64.powf(1.5 * self.around() / 20.0);
+            self.hands[hand].later(Clap { wait: (after * self.sr) as u32, speed: v, how: soft });
             if p.vary == 0.0 || 0.5 + 0.5 * self.rnd() / p.vary < t.again {
-                let mut how = p.back; how.gap *= g * if up { 1.0 } else { p.again_gap } * (1.0 + 0.05 * self.rnd());
+                let mut how = if up { soft } else { p.back }; if !up { how.gap *= g * p.again_gap * (1.0 + 0.05 * self.rnd()); }
                 let after = late + t.again_after * (1.0 + 0.1 * self.around()); let speed = speed * t.again_speed * 10f64.powf(1.5 * self.around() / 20.0);
                 self.hands[hand].later(Clap { wait: (after * self.sr) as u32, speed, how });
             }

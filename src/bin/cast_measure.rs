@@ -41,8 +41,9 @@ fn main() {
             "c" | "f" | "g" | "a" => ev.push((x[0], x[1] / 127.0, false, 0.0, key("cfga".find(k).unwrap()), spread)),
             "roll" => { let n = (x[1] * x[4]) as usize; let mut at = x[0]; for i in 0..n { let u = i as f64 / n as f64; at += if i == 0 { 0.0 } else { (1.0 + 0.018 * ((i * 7919 % 101) as f64 / 50.0 - 1.0)) / x[4] };
                 ev.push((at, (x[2] + (x[3] - x[2]) * u) / 127.0, i > 0, 1.0 / x[4], key(x.get(5).map_or(0, |k| *k as usize)), spread)); } }
+            "settle" => for i in 0..4 { p.turns[i].settle = x[i]; }, "hard" => for i in 0..4 { p.turns[i].hard = x[i]; },
             "thigh" => p.thigh = closing(), "held" => p.held = closing(), "free" => p.free = closing(), "back" => p.back = closing(),
-            _ => *(match k { "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "rollv" => &mut p.roll, "vary" => &mut p.vary, "back_free" => &mut p.back_free, "back_e" => &mut p.back_e, "back_after" => &mut p.back_after,
+            _ => *(match k { "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "rollv" => &mut p.roll, "vary" => &mut p.vary, "back_free" => &mut p.back_free, "settle_after" => &mut p.settle_after, "settle_k" => &mut p.settle_k, "settle_loss" => &mut p.settle_loss, "back_e" => &mut p.back_e, "back_after" => &mut p.back_after,
                 "free_speed" => &mut p.free_speed, "slow" => &mut p.slow, "cup" => &mut p.cup, "cup_loss" => &mut p.cup_loss, "other_gap" => &mut p.other_gap, "other_speed" => &mut p.other_speed, _ => panic!("{k}?") }) = x[0],
         }
     }
