@@ -1,7 +1,7 @@
 //! Woodblock alone: a phrase to a WAV, and its load. Not part of the plugin.
 //!
 //!     cargo run --release --bin wb_measure -- out.wav size=2 beater=0 secs=4 hit=time,velocity low=time,velocity roll=start,length,first velocity,last,strokes per second damp=time ...
-//! pos=0..1 (from there on); sr=48000; beater=N (a preset) or h, m, rc (hardness, mass in g, radius in mm); speed, speed_e, rollv, vary, lambda, hand (`woodblock::Params`).
+//! pos=0..1 (from there on); sr=48000; beater=N (a preset) or h, m, rc (hardness, mass in g, radius in mm); speed, speed_e, rollv, vary, lambda, tiny_v, hand (`woodblock::Params`).
 use percussion_core::keymap::Art;
 use percussion_core::kind::{Beater, Kind};
 use percussion_core::model::{Model, Stroke};
@@ -40,7 +40,7 @@ fn main() {
             "hit" => ev.push((x[0], x[1] / 127.0, false, Art::Hit, b, pos)), "low" => ev.push((x[0], x[1] / 127.0, false, Art::Extra(0), b, pos)), "damp" => ev.push((x[0], -1.0, false, Art::Hit, b, pos)),
             "roll" => { let n = (x[1] * x[4]) as usize; for i in 0..n { let u = i as f64 / n as f64; let j = 0.03 * ((i * 7919 % 101) as f64 / 50.0 - 1.0);
                 ev.push((x[0] + (i as f64 + j.max(0.0)) / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, i > 0, Art::Hit, b, pos)); } }
-            _ => *(match k { "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "rollv" => &mut p.roll, "vary" => &mut p.vary, "lambda" => &mut p.lambda, "hand" => &mut p.hand, _ => panic!("{k}?") }) = x[0],
+            _ => *(match k { "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "rollv" => &mut p.roll, "vary" => &mut p.vary, "lambda" => &mut p.lambda, "tiny_v" => &mut p.tiny_v, "hand" => &mut p.hand, _ => panic!("{k}?") }) = x[0],
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

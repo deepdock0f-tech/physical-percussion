@@ -29,18 +29,20 @@ pub struct Params {
     pub vary: f64,
     /// D: loss in the mallet's head (s/m)
     pub lambda: f64,
+    /// C: Tiny only: speed (m/s) below which the contact gets no longer (docs/WOODBLOCK.md §8c); 0 = Hertz alone
+    pub tiny_v: f64,
     /// D: loss under a hand laid on (1/s)
     pub hand: f64,
     /// level only: output per Pa at 1 m (docs/LEVELS.md)
     pub gain: f64,
 }
 impl Default for Params {
-    fn default() -> Self { Params { speed: 2.5, speed_e: 2.0, roll: 0.45, vary: 0.01, lambda: 0.3, hand: 400.0, gain: 0.0141 } }
+    fn default() -> Self { Params { speed: 2.5, speed_e: 2.0, roll: 0.45, vary: 0.01, lambda: 0.3, tiny_v: 0.4, hand: 400.0, gain: 0.0141 } }
 }
 
 /// one block and the mallet on it
 struct Block {
-    poles: &'static [Pole], n: usize, h: f64, over: usize,
+    poles: &'static [Pole], n: usize, h: f64, over: usize, linear_v: f64,
     // state, turn of one sample and of one step of the contact, what a constant force adds in such a step
     re: Vec<f64>, im: Vec<f64>, cr: Vec<f64>, ci: Vec<f64>, hr: Vec<f64>, hi: Vec<f64>, br: Vec<f64>, bi: Vec<f64>,
     // share at the struck place (into the state, out to the motion there) and of the sound
@@ -64,7 +66,7 @@ impl Block {
             (((r - 1.0) * a + i * b) / d, (i * a - (r - 1.0) * b) / d)
         }).unzip();
         let z = || vec![0.0; n];
-        Block { poles, n, h, over, re: z(), im: z(), cr, ci, hr, hi, br, bi, wr: z(), wi: z(), pr: poles.iter().map(|q| 2.0 * p.gain * q.p.0 as f64).collect(), pi: poles.iter().map(|q| 2.0 * p.gain * q.p.1 as f64).collect(),
+        Block { poles, n, h, over, linear_v: if size == 0 { p.tiny_v } else { 0.0 }, re: z(), im: z(), cr, ci, hr, hi, br, bi, wr: z(), wi: z(), pr: poles.iter().map(|q| 2.0 * p.gain * q.p.0 as f64).collect(), pi: poles.iter().map(|q| 2.0 * p.gain * q.p.1 as f64).collect(),
             touching: false, silent: true, x: 0.0, v: 0.0, m: 1.0, kc: 0.0, lambda: 0.0, comp: 0.0, d_prev: 0.0, force: 0.0, age: 0, count: 0, held: 1.0, hold: (-p.hand / sr).exp(), c0: 0.0, c1: 0.0, sum: 0.0 }
     }
 
@@ -77,7 +79,7 @@ impl Block {
         }
         // stiffness of the head: 1 MPa (hardness 0) .. 4 GPa (1); nylon and hard wood are near the top
         let e = 1.0 / (1.0 / (1e6 * 10f64.powf(3.6 * b.hardness.clamp(0.0, 1.0))) + 1.0 / MAPLE);
-        self.kc = 4.0 / 3.0 * e * (b.radius_mm * 1e-3).clamp(5e-4, 0.05).sqrt(); self.m = (b.mass_g * 1e-3).max(1e-3); self.lambda = p.lambda;
+        self.kc = 4.0 / 3.0 * e * (b.radius_mm * 1e-3).clamp(5e-4, 0.05).sqrt() * (self.linear_v / speed).max(1.0).sqrt(); self.m = (b.mass_g * 1e-3).max(1e-3); self.lambda = p.lambda;
         // displacement at the end of one step per newton during it, of both together: Re(2 i w w b)
         self.comp = 0.5 * self.h * self.h / self.m - 2.0 * (0..self.n).map(|k| { let (r, i) = (self.wr[k], self.wi[k]); 2.0 * r * i * self.br[k] + (r * r - i * i) * self.bi[k] }).sum::<f64>();
         self.direct();
@@ -192,11 +194,12 @@ mod tests {
     /// a soft stroke must not leave the block's own sound out: a force lasting T hardly moves what vibrates at 1.5 / T (docs/WOODBLOCK.md §8a)
     #[test]
     fn a_soft_stroke_still_rings() {
-        for size in 0..5 { for vel in [0.35, 0.5, 0.7, 1.0] {
-            let mut t = Woodblocks::with(size, SR, still()); t.strike(st(Art::Hit, vel, 0, 0.5)); let x = run(&mut t, 0.014);
+        // (Tiny also in the softest rolls)
+        for (size, vel, in_roll) in (0..5).flat_map(|s| [0.35, 0.5, 0.7, 1.0].map(|v| (s, v, false))).chain([0.2, 0.28, 0.35, 0.43, 0.55].map(|v| (0, v, true))) {
+            let mut t = Woodblocks::with(size, SR, still()); t.strike(Stroke { in_roll, ..st(Art::Hit, vel, 0, 0.5) }); let x = run(&mut t, 0.014);
             let from = x.iter().position(|v| v.abs() > 0.05 * x.iter().fold(0.0, |m: f64, v| m.max(v.abs()))).unwrap(); let e = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
-            let d = 10.0 * (e(&x[from + 192..]) / e(&x[from..from + 192])).log10(); assert!(d > -8.5, "size {size} velocity {vel}: {d} dB");
-        } }
+            let d = 10.0 * (e(&x[from + 192..]) / e(&x[from..from + 192])).log10(); assert!(d > -8.5, "size {size} velocity {vel} roll {in_roll}: {d} dB");
+        }
     }
     #[test]
     fn stays_finite_and_below_full_scale() {
