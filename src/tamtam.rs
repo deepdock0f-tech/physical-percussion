@@ -28,7 +28,8 @@ impl Tamtam {
     pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, params()) }
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
         let table = match size { 0 => T28, 1 => T32, _ => T38 };
-        Tamtam { plate: Cymbal::plate(table, 16 + size, 1.0, sr, p) }
+        let mut plate = Cymbal::plate(table, 16 + size, 1.0, sr, p); plate.stand_alone();
+        Tamtam { plate }
     }
 }
 
@@ -37,12 +38,13 @@ impl Model for Tamtam {
         // the scratch is number 1 (G) here as on the cymbal; there is no cup and no edge stroke
         if matches!(s.art, Art::Extra(i) if i != 1) { return; }
         // the hand's pressure is `press`'s, the same before and after a stroke
+        self.plate.now();
         self.plate.strike(Stroke { art: if s.art == Art::Muted { Art::Hit } else { s.art }, hand: false, ..s });
     }
     /// by the square: the upper half of the way fades the sound slowly, the lower end stops it
     fn press(&mut self, x: f64) { self.plate.lay(x * x); }
     fn hold(&mut self, _: Option<Hold>) {}
-    fn lift(&mut self) { self.plate.lift(); }
+    fn lift(&mut self) { self.plate.now(); self.plate.lift(); }
     fn damp(&mut self) { self.plate.lay(1.0); }
     fn silence(&mut self) { self.plate.silence(); }
     fn is_silent(&self) -> bool { self.plate.is_silent() }
@@ -67,6 +69,29 @@ mod tests {
             for i in 0..(3.0 * SR) as usize { if i % 3428 == 0 { t.strike(st(Art::Hit, 1.0, b, 1.0 / 14.0)); } let x = t.tick(); assert!(x.is_finite()); p = p.max(x.abs()); }
             assert!(p > 0.03 && p < 0.89, "size {size} beater {b}: {p}");
         } }
+    }
+    /// `stand_alone` only saves work: against a plate that goes sample by sample, with everything arriving in the middle of a step
+    #[test]
+    fn running_ahead_changes_nothing() {
+        for b in [0, 3] {
+            let mut fast = Tamtam::new(0, SR); let mut plain = Tamtam { plate: Cymbal::plate(T28, 16, 1.0, SR, params()) };
+            let (mut diff, mut all) = (0.0, 0.0);
+            for i in 0..(1.5 * SR) as usize {
+                for t in [&mut fast, &mut plain] {
+                    match i {
+                        5 | 9_617 | 9_700 => t.strike(st(Art::Hit, 0.8, b, 0.0)),
+                        20_011 => t.strike(st(Art::Extra(1), 0.7, b, 0.0)),
+                        30_003 => t.lift(),
+                        40_021 => t.strike(st(Art::Hit, 0.5, b, 0.0)),
+                        50_007 => t.press(0.8),
+                        60_013 => t.press(0.0),
+                        _ => {}
+                    }
+                }
+                let (x, y) = (fast.tick(), plain.tick()); diff += (x - y) * (x - y); all += y * y;
+            }
+            let off = (diff / all).sqrt(); assert!(off < 1e-4, "beater {b}: {off:e}");
+        }
     }
     #[test]
     fn a_strong_stroke_brightens_after_the_attack_a_soft_one_hardly() {

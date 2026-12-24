@@ -1,4 +1,4 @@
-//! Tam-tam alone: a phrase to a WAV, and its load. Not part of the plugin.
+//! Tam-tam alone: a phrase to a WAV, and its load (LOAD=1: also of every 0.1 s and of the dearest 64 samples). Not part of the plugin.
 //!
 //!     cargo run --release --bin tt_measure -- out.wav size=1 h=0.4 m=500 rc=50 secs=8 hit=0.1,100 roll=start,length,first velocity,last,strokes per second[,power] scratch=time,velocity[,release] damp=time cc64=time,value ...
 //! pos=0..1; sr=48000; beater=N (a preset) or h, m, rc (hardness, mass in g, radius in mm); any value of `tamtam::params`.
@@ -7,7 +7,26 @@ use percussion_core::kind::{Beater, Kind};
 use percussion_core::model::{Model, Stroke};
 use percussion_core::tamtam::{params, Tamtam};
 
+/// Denormals to zero, as in the plugin (see rack_load.rs).
+fn flush_denormals() {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let mut csr = 0u32;
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut csr);
+        csr |= 1 << 15;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &csr);
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut fpcr: u64;
+        std::arch::asm!("mrs {}, fpcr", out(reg) fpcr);
+        fpcr |= 1 << 24;
+        std::arch::asm!("msr fpcr, {}", in(reg) fpcr);
+    }
+}
+
 fn main() {
+    flush_denormals();
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut p = params(); let (mut size, mut secs, mut pos, mut sr, art) = (1u8, 8.0, 0.5, 48000.0, Art::Hit);
     let mut b: Beater = Kind::Tamtam.beaters()[0];
@@ -34,7 +53,11 @@ fn main() {
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut t = Tamtam::with(size, sr, p); let n = (secs * sr) as usize;
     let (mut i, mut o) = (0, Vec::with_capacity(n)); let t0 = std::time::Instant::now();
+    // the load of every 0.1 s, and of the dearest 64 samples
+    let (mut mark, mut part, mut slow, mut tenth) = (t0, t0, 0f64, vec![]);
     for s in 0..n {
+        if s % 64 == 0 && s > 0 { let t = std::time::Instant::now(); slow = slow.max((t - part).as_secs_f64()); part = t; }
+        if s % (sr as usize / 10) == 0 && s > 0 { let t = std::time::Instant::now(); tenth.push((t - mark).as_secs_f64() * 1000.0); mark = t; }
         while i < ev.len() && ev[i].0 * sr <= s as f64 {
             let e = ev[i];
             if e.1.is_nan() { t.lift(); } else if e.1 <= -2.0 { t.press((66.0 + e.1).max(0.0) / 64.0); } else if e.1 < 0.0 { t.damp(); }
@@ -43,6 +66,7 @@ fn main() {
         }
         o.push(t.tick() as f32);
     }
+    if std::env::var("LOAD").is_ok() { println!("0.1 s: {}", tenth.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" ")); println!("64 samples: {:.3} ms", slow * 1000.0); }
     println!("load {:.2} % of one core, peak {:.4}", 100.0 * t0.elapsed().as_secs_f64() / secs, o.iter().fold(0f32, |m, x| m.max(x.abs())));
     let mut w = vec![]; let len = (o.len() * 4) as u32;
     w.extend(b"RIFF"); w.extend((36 + len).to_le_bytes()); w.extend(b"WAVEfmt "); w.extend(16u32.to_le_bytes()); w.extend(3u16.to_le_bytes()); w.extend(1u16.to_le_bytes());

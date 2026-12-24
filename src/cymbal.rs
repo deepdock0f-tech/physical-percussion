@@ -176,6 +176,12 @@ fn contact(b: &Beater) -> (f64, f64, f64) {
 struct Triad { i: u8, j: u8, k: u8, a: f64, b: f64, p: f64, q: f64, u: f64, v: f64 }
 
 struct Hand { on: bool, phi: Vec<f32>, x: f64, v: f64, k: f64, alpha: f64, m: f64, c: f64, d_prev: f64, f: f64, age: u32, off: u32 }
+impl Hand {
+    /// no memory is taken
+    fn empty() -> Self { Hand { on: false, phi: Vec::new(), x: 0.0, v: 0.0, k: 0.0, alpha: 1.5, m: 0.05, c: 0.0, d_prev: 0.0, f: 0.0, age: 0, off: 0 } }
+    fn touch(&self) -> Touch { Touch { x: self.x, v: self.v, d_prev: self.d_prev, f: self.f, age: self.age, off: self.off } }
+    fn put(&mut self, t: Touch) { self.on = true; self.x = t.x; self.v = t.v; self.d_prev = t.d_prev; self.f = t.f; self.age = t.age; self.off = t.off; }
+}
 
 /// A metal tip drawn across the grooves (articulation G): a push and a pull per groove, while it moves outward.
 /// `t`: time since the start, `up`: the key was released, `lift`: 1 on the metal .. 0 off it.
@@ -208,6 +214,13 @@ impl Rod {
 
 /// The bow or the ball at work.
 struct Rub { on: bool, held: bool, art: u8, f: Friction, want: f64, level: f64, lift: f64, phi: Vec<f32>, cv: f64, ang: f64, way: f64, u: f64, x: f64, slow: f64, dust: f64, sway: f64, tilt: (f64, f64), stuck: bool, grip: f64, n1: f64, n2: f64, n0: f64, count: u32 }
+
+/// the plate at the start of a step that was run ahead (`run_ahead`)
+#[derive(Default)]
+struct Back { y: Vec<f32>, v: Vec<f32>, dy: Vec<f32>, dv: Vec<f32>, scr: Vec<f32>, scrape: Scrape, rng: u64, flowing: bool, top: usize, hand: Option<(usize, Touch)> }
+/// what changes in a `Hand` from sample to sample
+#[derive(Clone, Copy, Default)]
+struct Touch { x: f64, v: f64, d_prev: f64, f: f64, age: u32, off: u32 }
 
 pub struct Cymbal {
     p: Params, sr: f64, dt: f64, a: f64, n: usize, // n: modes, a multiple of CH
@@ -242,6 +255,8 @@ pub struct Cymbal {
     /// the sound of the modes above 4 kHz (chunks `soft`..`top`) is worked out `STEP` samples ahead (`foresee`); their `y` and `v`
     /// then stand where they were at the start of these samples
     foresight: bool, ahead: bool, next: [f32; STEP],
+    widths: [(f64, Vec<f32>); 2], // `keep_width`: contact radius (m), the modes' share
+    alone: bool, ran: bool, low: [f64; STEP], back: Back, // `run_ahead`: allowed, done for this step, its sound, the way back
 }
 
 /// the lanes of chunk `i` (as arrays, so that the compiler sees whole chunks)
@@ -298,7 +313,7 @@ impl Cymbal {
             per: [0.0; NB], triads: vec![], losses: vec![], dy: vec![], dv: vec![], soft: 0, hann: std::array::from_fn(|i| 1.0 - (tau * (i as f64 + 0.5) / STEP as f64).cos() as f32), loud: vec![], rho: vec![0.0; n / CH], top: 0, tick: 0,
             hands: std::array::from_fn(|_| Hand { on: false, phi: z(), x: 0.0, v: 0.0, k: 0.0, alpha: 1.5, m: 0.05, c: 0.0, d_prev: 0.0, f: 0.0, age: 0, off: 0 }),
             turn: 0, scrape: Scrape::default(), scr: z(),
-            rub: Rub { on: false, held: false, art: 0, f: p.bow, want: 0.0, level: 0.0, lift: 0.0, phi: z(), cv: 0.0, ang: 0.0, way: 0.0, u: 0.0, x: 0.0, slow: 0.0, dust: 0.0, sway: 0.0, tilt: (0.0, 0.0), stuck: true, grip: 1.0, n1: 0.0, n2: 0.0, n0: 0.0, count: 0 }, hand_on: false, silent: true, flowing: false, rng, calm: false, foresight: false, ahead: false, next: [0.0; STEP],
+            rub: Rub { on: false, held: false, art: 0, f: p.bow, want: 0.0, level: 0.0, lift: 0.0, phi: z(), cv: 0.0, ang: 0.0, way: 0.0, u: 0.0, x: 0.0, slow: 0.0, dust: 0.0, sway: 0.0, tilt: (0.0, 0.0), stuck: true, grip: 1.0, n1: 0.0, n2: 0.0, n0: 0.0, count: 0 }, hand_on: false, silent: true, flowing: false, rng, calm: false, foresight: false, ahead: false, next: [0.0; STEP], widths: [(-1.0, vec![]), (-1.0, vec![])], alone: false, ran: false, low: [0.0; STEP], back: Back::default(),
         };
         // the cymbal as a whole on its felts: up and down, and tilting about two axes
         for (k, (f, nd, c0, s0)) in [(2.5, 0u16, 1.0, 0.0), (1.2, 1, 1.0, 0.0), (1.3, 1, 0.0, 1.0)].into_iter().enumerate() {
@@ -350,6 +365,16 @@ impl Cymbal {
         self.out[k] = (o * self.p.gain / (1.0 + (w / (std::f64::consts::TAU * self.p.top_hz)).powi(8)).sqrt()) as f32; self.iw[k] = (1.0 / w) as f32; self.nd[k] = n; self.c0[k] = c0 as f32; self.s0[k] = s0 as f32;
     }
 
+    /// bending waves shorter than the contact push less
+    fn width(&self, k: usize, rc: f64) -> f32 { let kb = (self.w[k] * 0.92 / self.p.thick * 1e-3).sqrt(); hertz_filter(kb * rc) as f32 }
+    /// keeps `width` of all modes for this contact (0: the beater's, 1: the scratch's) until another one comes (only where there is room: `stand_alone`)
+    fn keep_width(&mut self, i: usize, rc: f64) {
+        if self.widths[i].1.is_empty() || self.widths[i].0 == rc { return; }
+        let mut q = std::mem::take(&mut self.widths[i].1);
+        for (k, x) in q.iter_mut().enumerate() { *x = self.width(k, rc); }
+        self.widths[i] = (rc, q);
+    }
+
     /// each mode's displacement at (r / a, angle), for a contact of radius `rc` (m), into `into`
     fn shape(&self, r: f64, ang: f64, rc: f64, into: &mut [f32]) {
         let radii = self.p.radii;
@@ -358,12 +383,11 @@ impl Cymbal {
         let mut cs = [(0f32, 0f32); 256];
         for (n, c) in cs.iter_mut().enumerate() { let x = n as f64 * ang; *c = (x.cos() as f32, x.sin() as f32); }
         let m0 = (self.edge2[0] as f64).sqrt() as f32;
+        let known = self.widths.iter().find(|w| w.0 == rc).map(|w| &w.1);
         for k in 0..self.n {
             let e = self.src[k];
             let w = if e == u32::MAX { 0.0 } else if e == u32::MAX - 1 { m0 } else if e == u32::MAX - 2 { 2.0 * m0 * r as f32 } else {
-                // bending waves shorter than the contact push less
-                let kb = (self.w[k] * 0.92 / self.p.thick * 1e-3).sqrt();
-                let m = &self.md[e as usize]; (m.w[i - 1] + t * (m.w[i] - m.w[i - 1])) * hertz_filter(kb * rc) as f32
+                let m = &self.md[e as usize]; (m.w[i - 1] + t * (m.w[i] - m.w[i - 1])) * if let Some(q) = known { q[k] } else { self.width(k, rc) }
             };
             let (c, s) = cs[self.nd[k] as usize];
             into[k] = w * (c * self.c0[k] + s * self.s0[k]);
@@ -508,6 +532,145 @@ impl Cymbal {
         }
         (l, g)
     }
+    /// One sample of the scratch: its push, and whether the tip has moved on so far that its shape (`knock`) must follow first.
+    fn scratch(&mut self) -> (f32, bool) {
+        let mut on = false;
+        self.scrape.next -= 1.0; self.scrape.t += self.dt;
+        // the key was released: the tip leaves the metal within 30 ms, but no hand scratches for less than a tenth of a second
+        if self.scrape.up && self.scrape.t > 0.1 { self.scrape.lift -= self.dt / 0.03; if self.scrape.lift <= 0.0 { self.scrape.left = 1; self.scrape.lift = 0.0; } }
+        if self.scrape.next <= 0.0 {
+            self.scrape.next += self.scrape.every * -(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln();
+            self.scrape.left -= 1; self.scrape.r += self.scrape.dr;
+            on = self.scrape.left % 128 == 0;
+            // the hand presses at once and lets go little by little on the way out
+            let x = 1.0 - (self.scrape.left as f64 + 0.5) / self.scrape.all as f64;
+            let press = (self.scrape.t / self.p.scrape_in).min(1.0) * (1.0 - x).powf(self.p.scrape_fade) * self.scrape.lift;
+            let side = if self.scrape.left & 1 == 0 { 1.0 } else { -1.0 };
+            let imp = (side * self.scrape.imp * press * -(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln() * self.p.scrape_rough) as f32;
+            self.scrape.push += imp;
+        }
+        // one push lasts as long as the metal tip needs to give and spring back
+        let a = (-self.dt / self.p.scrape_t).exp() as f32;
+        let j = (1.0 - a) * self.scrape.push; self.scrape.push *= a;
+        // the light beater floats in the hand: it gives way to what changes slowly
+        self.scrape.slow += (j - self.scrape.slow) * (self.dt / self.p.scrape_give).min(1.0) as f32; let j = j - self.scrape.slow;
+        (j, on)
+    }
+
+    /// The next `STEP` samples of a plate that nothing touches but the scratch, whose push does not depend on the plate: the same
+    /// arithmetic as sample by sample in `tick`, but mode by mode, so that the numbers stay in the registers.
+    /// `now` brings the plate back to the sample that is being heard.
+    fn run_ahead(&mut self) {
+        let n = self.top * CH; let b = &mut self.back;
+        for (to, from) in [(&mut b.y, &self.y), (&mut b.v, &self.v)] { to[..n].copy_from_slice(&from[..n]); }
+        if self.flowing { b.dy.copy_from_slice(&self.dy); b.dv.copy_from_slice(&self.dv); }
+        if self.scrape.left > 0 { b.scr.copy_from_slice(&self.scr); }
+        b.scrape = self.scrape; b.rng = self.rng; b.flowing = self.flowing; b.top = self.top;
+        b.hand = self.hands.iter().position(|h| h.on).map(|i| (i, self.hands[i].touch()));
+        self.run(STEP); self.ran = true;
+    }
+    /// `until` samples from the start of the step into `low`
+    fn run(&mut self, until: usize) {
+        let mut q = [[0f32; CH]; STEP];
+        let soft = self.soft.min(self.top);
+        if let Some(h) = self.hands.iter().position(|h| h.on) { self.struck(h, until); return; }
+        if self.scrape.left > 0 {
+            let mut j = [0f32; STEP]; let mut from = 0;
+            for t in 0..until {
+                if self.scrape.left == 0 { continue; }
+                let (push, on) = self.scratch();
+                if on { self.pass(soft, from..t, &j, &mut q); from = t; self.knock(); }
+                j[t] = push;
+            }
+            self.pass(soft, from..until, &j, &mut q);
+        } else {
+            let y = 0..soft;
+            if self.flowing { self.modes::<true, false>(y, 0..until, &[0.0; STEP], &mut q) } else { self.modes::<false, false>(y, 0..until, &[0.0; STEP], &mut q) }
+        }
+        for (n, q) in self.low.iter_mut().zip(&q) { *n = q.iter().map(|&x| x as f64).sum(); }
+    }
+    fn pass(&mut self, soft: usize, t: std::ops::Range<usize>, j: &[f32; STEP], q: &mut [[f32; CH]; STEP]) {
+        if t.is_empty() { return; }
+        if self.flowing { self.modes::<true, true>(0..soft, t.clone(), j, q) } else { self.modes::<false, true>(0..soft, t.clone(), j, q) }
+        self.modes::<false, true>(soft..self.top, t, j, q);
+    }
+    fn modes<const FLOW: bool, const PUSH: bool>(&mut self, chunks: std::ops::Range<usize>, t: std::ops::Range<usize>, j: &[f32; STEP], q: &mut [[f32; CH]; STEP]) {
+        const H: usize = CH / 2;
+        fn half(x: &[f32], i: usize) -> [f32; H] { x[i..i + H].try_into().unwrap() }
+        for i in chunks.start * 2..chunks.end * 2 {
+            let (i, side) = (i * H, (i & 1) * H);
+            let (mut y, mut v, c, s, o) = (half(&self.y, i), half(&self.v, i), half(&self.cd, i), half(&self.sd, i), half(&self.out, i));
+            let (mut a, mut b, co, si) = if FLOW { (half(&self.dy, i), half(&self.dv, i), half(&self.c, i), half(&self.s, i)) } else { ([0.0; H], [0.0; H], c, s) };
+            let p = if PUSH { half(&self.scr, i) } else { c };
+            for t in t.clone() {
+                if FLOW {
+                    let h = self.hann[t]; let (mut an, mut bn) = ([0f32; H], [0f32; H]);
+                    for l in 0..H { y[l] += h * a[l]; } for l in 0..H { v[l] += h * b[l]; }
+                    for l in 0..H { an[l] = co[l] * a[l] + si[l] * b[l]; } for l in 0..H { bn[l] = co[l] * b[l] - si[l] * a[l]; }
+                    a = an; b = bn;
+                }
+                let (mut yn, mut vn) = ([0f32; H], [0f32; H]);
+                for l in 0..H { vn[l] = c[l] * v[l] - s[l] * y[l]; } for l in 0..H { yn[l] = c[l] * y[l] + s[l] * v[l]; }
+                let q: &mut [f32; H] = (&mut q[t][side..side + H]).try_into().unwrap();
+                for l in 0..H { q[l] += o[l] * vn[l]; }
+                if PUSH { for l in 0..H { vn[l] += j[t] * p[l]; } }
+                y = yn; v = vn;
+            }
+            self.y[i..i + H].copy_from_slice(&y); self.v[i..i + H].copy_from_slice(&v);
+            if FLOW { self.dy[i..i + H].copy_from_slice(&a); self.dv[i..i + H].copy_from_slice(&b); }
+        }
+    }
+    /// The step while one beater touches: every sample needs all modes, but one pass does it all (the push of the sample before,
+    /// the turn, the sound, where the metal under the beater is). The flow waits meanwhile, and nobody scratches.
+    fn struck(&mut self, h: usize, until: usize) {
+        let mut hd = std::mem::replace(&mut self.hands[h], Hand::empty());
+        let n = self.top * CH; let mut push = 0f32; // N s, still to be given to the modes
+        let dt = self.dt;
+        // the sound of a unit push in the sample in which it acts
+        let click: f64 = hd.phi[..n].iter().zip(&self.c).zip(&self.out).map(|((p, c), o)| (p * c * o) as f64).sum();
+        for low in &mut self.low[..until] {
+            let (mut acc, mut part) = ([0f32; CH], [0f32; CH]);
+            for i in 0..n / CH {
+                let (mut a, mut b, p, co, si, cd, sd, o, w) = (*lanes(&self.y, i), *lanes(&self.v, i), lanes(&hd.phi, i), lanes(&self.c, i), lanes(&self.s, i), lanes(&self.cd, i), lanes(&self.sd, i), lanes(&self.out, i), lanes(&self.iw, i));
+                let (mut yn, mut vn) = ([0f32; CH], [0f32; CH]);
+                if push != 0.0 { for l in 0..CH { a[l] += si[l] * (p[l] * push); } for l in 0..CH { b[l] += co[l] * (p[l] * push); } }
+                for l in 0..CH { vn[l] = cd[l] * b[l] - sd[l] * a[l]; } for l in 0..CH { yn[l] = cd[l] * a[l] + sd[l] * b[l]; }
+                for l in 0..CH { acc[l] += o[l] * vn[l]; }
+                if hd.on { for l in 0..CH { part[l] += p[l] * yn[l] * w[l]; } }
+                *lanes_mut(&mut self.y, i) = yn; *lanes_mut(&mut self.v, i) = vn;
+            }
+            push = 0.0;
+            let mut sum: f64 = acc.iter().map(|&x| x as f64).sum();
+            if hd.on {
+                hd.x += hd.v * dt;
+                let free = hd.x - part.iter().map(|&x| x as f64).sum::<f64>();
+                let f = contact_force(free, hd.c, hd.k, hd.alpha, 0.3, hd.d_prev, dt, hd.f);
+                hd.d_prev = free - hd.c * f; hd.f = f; hd.age += 1;
+                if f > 0.0 { hd.off = 0; hd.v -= f * dt / hd.m; hd.x -= f * dt * dt / hd.m; push = (f * dt) as f32; sum += push as f64 * click; } else { hd.off += 1; }
+                if hd.off > (0.003 * self.sr) as u32 || hd.age > (0.03 * self.sr) as u32 { hd.on = false; }
+            }
+            *low = sum;
+        }
+        if push != 0.0 {
+            for i in 0..n / CH {
+                let (p, co, si) = (lanes(&hd.phi, i), lanes(&self.c, i), lanes(&self.s, i));
+                let y = lanes_mut(&mut self.y, i); for l in 0..CH { y[l] += si[l] * (p[l] * push); }
+                let v = lanes_mut(&mut self.v, i); for l in 0..CH { v[l] += co[l] * (p[l] * push); }
+            }
+        }
+        self.hands[h] = hd;
+    }
+    /// undoes `run_ahead` and goes only as far as what was heard
+    fn run_back(&mut self) {
+        self.ran = false; if self.tick == 0 { return; }
+        let b = std::mem::take(&mut self.back); let n = b.top * CH;
+        self.y[..n].copy_from_slice(&b.y[..n]); self.v[..n].copy_from_slice(&b.v[..n]);
+        if b.flowing { self.dy.copy_from_slice(&b.dy); self.dv.copy_from_slice(&b.dv); }
+        if b.scrape.left > 0 { self.scr.copy_from_slice(&b.scr); }
+        self.scrape = Scrape { up: self.scrape.up, ..b.scrape }; self.rng = b.rng; self.back = b;
+        if let Some((i, t)) = self.back.hand { self.hands[i].put(t); }
+        self.run(self.tick);
+    }
     /// The next `STEP` samples of the sound of the modes above 4 kHz, which nothing disturbs meanwhile: v(n+1) = 2 C v(n) - G v(n-1),
     /// half the work of turning y and v. (Below 4 kHz single precision would show in this form.) Chunks far below hearing are left out.
     fn foresee(&mut self) {
@@ -550,8 +713,14 @@ impl Cymbal {
     /// The sound of the high modes may be worked out ahead (a plate of the Piatti). `now` must then be called before anything
     /// but `tick` touches the plate.
     pub(crate) fn look_ahead(&mut self) { self.foresight = true; }
+    /// Nobody looks at the motion between two samples either (the Tamtam): all modes may run ahead. Allocates.
+    pub(crate) fn stand_alone(&mut self) {
+        let (n, m) = (self.n, self.dy.len()); self.foresight = true; self.alone = true;
+        self.back = Back { y: vec![0.0; n], v: vec![0.0; n], dy: vec![0.0; m], dv: vec![0.0; m], scr: vec![0.0; n], ..Back::default() };
+        self.widths = std::array::from_fn(|_| (-1.0, vec![0.0; n])); self.keep_width(1, 1.0e-3);
+    }
     /// all modes at this very sample
-    pub(crate) fn now(&mut self) { if self.ahead { let n = if self.tick == 0 { STEP } else { self.tick }; self.advance(n as u32); } }
+    pub(crate) fn now(&mut self) { if self.ran { self.run_back(); } if self.ahead { let n = if self.tick == 0 { STEP } else { self.tick }; self.advance(n as u32); } }
     /// All triads of bands with their coefficients (once, in `with`).
     fn plan(&mut self) {
         let (nb, dt) = (self.nb, STEP as f64 * self.dt);
@@ -577,7 +746,7 @@ impl Cymbal {
         self.leans = 0; self.wake(); self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0);
         let h = self.hands.iter().position(|h| !h.on).unwrap_or_else(|| (0..HANDS).max_by_key(|&i| self.hands[i].age).unwrap());
         let mut phi = std::mem::take(&mut self.hands[h].phi);
-        self.shape(r, ang, 0.35 * b.radius_mm * 1e-3, &mut phi);
+        self.keep_width(0, 0.35 * b.radius_mm * 1e-3); self.shape(r, ang, 0.35 * b.radius_mm * 1e-3, &mut phi);
         let (k, alpha, m) = contact(b);
         let x0: f64 = phi.iter().zip(&self.y).zip(&self.iw).map(|((p, y), w)| (p * y * w) as f64).sum();
         let c: f64 = phi.iter().zip(&self.s).zip(&self.iw).map(|((p, s), w)| (p * p * s * w) as f64).sum::<f64>() * self.dt;
@@ -728,7 +897,7 @@ impl Cymbal {
     /// the other plate comes near (true) or is gone
     pub(crate) fn meet(&mut self, on: bool) { self.met = on; if on { self.sing(false); self.hand_on = false; self.wake(); self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.turns(); } }
     /// how hard a hand or a mallet is pressed on the rim (0..1), from now on, struck or not
-    pub(crate) fn lay(&mut self, x: f64) { self.press.1 = x; if self.silent { self.press.0 = x; } }
+    pub(crate) fn lay(&mut self, x: f64) { self.now(); self.press.1 = x; if self.silent { self.press.0 = x; } }
     pub(crate) fn energy(&self) -> f64 { 0.5 * self.y.iter().zip(&self.v).map(|(y, v)| (y * y + v * v) as f64).sum::<f64>() }
 
     fn knock(&mut self) {
@@ -824,7 +993,15 @@ impl Model for Cymbal {
                 let d = self.press.1 - self.press.0; self.press.0 = if d.abs() < 1e-4 { self.press.1 } else { self.press.0 + d * (STEP as f64 * self.dt / 0.1) }; self.turns();
             }
             self.cascade(); if self.silent { return 0.0; }
-            if self.foresight && !self.met && self.top > self.soft { self.foresee(); }
+            self.ran = false;
+            let touching = self.hands.iter().filter(|h| h.on).count();
+            let free = !self.met && !self.rub.on && self.leans == 0 && self.rod.on == 0 && (touching == 0 || touching == 1 && self.scrape.left == 0 && !self.flowing);
+            if self.foresight && self.top > self.soft && if self.alone { free && self.scrape.left == 0 && touching == 0 } else { !self.met } { self.foresee(); }
+            if self.alone && free { self.run_ahead(); }
+        }
+        if self.ran {
+            let at = self.tick; self.tick = (self.tick + 1) % STEP;
+            return if self.ahead { self.low[at] + self.next[at] as f64 } else { self.low[at] };
         }
         // the modes stepped here one sample at a time
         let n = if self.ahead { self.soft } else { self.top } * CH;
@@ -855,25 +1032,7 @@ impl Model for Cymbal {
         let mut sum: f64 = acc.iter().map(|&x| x as f64).sum();
         if self.ahead { sum += self.next[at] as f64; }
         if self.scrape.left > 0 {
-            self.scrape.next -= 1.0; self.scrape.t += self.dt;
-            // the key was released: the tip leaves the metal within 30 ms, but no hand scratches for less than a tenth of a second
-            if self.scrape.up && self.scrape.t > 0.1 { self.scrape.lift -= self.dt / 0.03; if self.scrape.lift <= 0.0 { self.scrape.left = 1; self.scrape.lift = 0.0; } }
-            if self.scrape.next <= 0.0 {
-                self.scrape.next += self.scrape.every * -(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln();
-                self.scrape.left -= 1; self.scrape.r += self.scrape.dr;
-                if self.scrape.left % 128 == 0 { self.knock(); }
-                // the hand presses at once and lets go little by little on the way out
-                let x = 1.0 - (self.scrape.left as f64 + 0.5) / self.scrape.all as f64;
-                let press = (self.scrape.t / self.p.scrape_in).min(1.0) * (1.0 - x).powf(self.p.scrape_fade) * self.scrape.lift;
-                let side = if self.scrape.left & 1 == 0 { 1.0 } else { -1.0 };
-                let imp = (side * self.scrape.imp * press * -(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln() * self.p.scrape_rough) as f32;
-                self.scrape.push += imp;
-            }
-            // one push lasts as long as the metal tip needs to give and spring back
-            let a = (-self.dt / self.p.scrape_t).exp() as f32;
-            let j = (1.0 - a) * self.scrape.push; self.scrape.push *= a;
-            // the light beater floats in the hand: it gives way to what changes slowly
-            self.scrape.slow += (j - self.scrape.slow) * (self.dt / self.p.scrape_give).min(1.0) as f32; let j = j - self.scrape.slow;
+            let (j, on) = self.scratch(); if on { self.knock(); }
             for (v, p) in self.v.iter_mut().zip(&self.scr) { *v += j * p; }
         }
         if self.rub.on { sum += self.draw(); }
