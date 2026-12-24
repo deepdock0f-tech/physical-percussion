@@ -15,9 +15,12 @@
 | Triangle | 0.05 W（107 dB） | − |
 
 - [1] http://www.avatar.com.au/intensity/ の Table 2.1（最大の音のとき）。括弧の dB は 1 pW を基準に換算した値。
-- [2] https://digscholarship.unco.edu/cgi/viewcontent.cgi?article=1214&context=capstones に引用された測定。
-  太鼓とシンバルは Jaroszewski ほか (2000)、大太鼓は Fletcher と Bassett (1978)。**原論文は読めていない**。
-- 2つの資料は、シンバルとスネアの順番が合わない（[1] は 1 dB 小さく、[2] は 6〜9 dB 大きい）。条件（楽器、打ち方、距離）が違う。
+- [2] 太鼓とシンバル: Jaroszewski, Rogowski, Rakowski (2000), Archives of Acoustics 25(3), 表1（原論文で確認。奏者の頭の位置、練習室、曲の抜粋）
+  https://acoustics.ippt.gov.pl/index.php/aa/article/view/370 。同じ表のティンパニは 125.0 dB。
+  大太鼓: Fletcher と Bassett (1978)。https://digscholarship.unco.edu/cgi/viewcontent.cgi?article=1214&context=capstones の引用で、原論文は読めていない。
+- [2] のシンバルの 136.7 dB は 192 kHz で録ったもので、エネルギーの半分が 18〜100 kHz の聞こえない音（論文の記述）。聞こえる範囲のピークはこれより小さい。
+  1 % の時間だけ超える大きさ L1 では、シンバル 119.5 dB、スネア 117.9 dB（響き線あり）・120.8 dB（なし）で、ほぼ同じ。
+- 2つの資料は、シンバルとスネアの順番が合わない（[1] は 1 dB 小さく、[2] は 6〜9 dB 大きい）。条件（楽器、打ち方、距離、上の超音波）が違う。
   トライアングルが、シンバルやスネアより 20 dB 以上小さいことははっきりしている（[1] で 23〜24 dB）。
 - Tomtom、Tamtam、Suspended Cymbal、Tambourine、Woodblocks、Slapstick、Hammer の測定値は見つからなかった。
   持ち主が Google から得た表は、このうち Tomtom、Tamtam、Tambourine、Woodblocks を推定と断っている。
@@ -50,7 +53,7 @@
 | Tomtom | −6.5 | 117.5 dB | B |
 | Suspended Cymbal | −3.5 | 114 dB（ロール 123） | B |
 | Tamtam | 0 | 113 dB（ロール 126） | B |
-| Piatti | +3 | 18" 118.5、20" 124 dB | A/D 資料 [2] に近づけるため計算より 6.5 dB 大きくした。これ以上は 20" の 127 が近いマイクで割れる |
+| Piatti | +3 | 18" 118.5、20" 124 dB | A/D 資料 [2] の L1 はスネアとほぼ同じなので、計算より 6.5 dB 大きくした。これ以上は 20" の 127 が近いマイクで割れる |
 | Triangle | −25 | 101 dB | B（仮の音を、制作中のモデルの見積もりに合わせた） |
 | Slapstick | −5 | 115 dB | D |
 | Woodblocks | −16 | 104 dB | D |

@@ -259,7 +259,7 @@ impl Kind {
             // the anchor (matched to physical-timpani by the owner): 10 dB above its computed pressure
             Kind::GranCassa => 0.0,
             Kind::Snare => -3.0, Kind::Tomtom => -6.5, Kind::SuspCymbal => -3.5, Kind::Tamtam => 0.0,
-            // 6.5 dB above its computed pressure (measured clashes are at least as loud as a snare drum); more would
+            // 6.5 dB above its computed pressure (measured clashes are about as loud as a snare drum); more would
             // clip the 20" pair at velocity 127
             Kind::Piatti => 3.0,
             // placeholders: set to a peak at 1 m of 101 (computed by the model to come), 115, 104, 108, 120 dB
