@@ -10,6 +10,7 @@
 //! - `tomtom` (+ `tomtom_table`): the Tomtom's physical model on the same engine (docs/TOMTOM.md)
 //! - `cymbal` (+ `cymbal_table`): the suspended cymbal's physical model (docs/SUSP_CYMBAL.md)
 //! - `piatti` (+ `piatti_table`): two such plates that meet (docs/PIATTI.md)
+//! - `tamtam` (+ `tamtam_table`): the Tam-tam's physical model on the cymbal's plate (docs/TAMTAM.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
@@ -33,5 +34,7 @@ pub mod snare_rim;
 pub mod snare_rim_table;
 pub mod snare_table;
 pub mod snare_free_table;
+pub mod tamtam;
+pub mod tamtam_table;
 pub mod tomtom;
 pub mod tomtom_table;
