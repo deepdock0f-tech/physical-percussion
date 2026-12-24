@@ -543,7 +543,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             let v = sl.mute.value(); let t = if v >= 64 { "Off".to_string() } else { format!("{} %", (64 - v) * 100 / 64) };
                             knob_t(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t, false)))
                                 .on_hover_text("A hand or mallet pressed on the metal. 64–127: off, rings. From 63 down to 0: harder and harder, so the sound fades faster.");
-                        } else { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
+                        } else if kind.takes_hand() { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
                             "A hand on the instrument. On (0–63): stops the sound, strokes are muted. Off (64–127): rings."
                         } else { "A hand on the instrument. On (0–63): stops the sound. Off (64–127): rings." }); }
                         if kind == percussion_core::kind::Kind::Castanets {

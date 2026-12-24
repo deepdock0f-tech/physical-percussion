@@ -805,7 +805,9 @@ mod tests {
             assert!(if [0, 1, 5, 6, 7].contains(&key) { p > 0.01 && p < 0.5 } else { p == 0.0 }, "key {key}: {p}");
             if p == 0.0 { continue; }
             rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 24 + key } });
-            let hand = key == 1; if hand { cc(&mut rack, 0, 64, 0); run(&mut rack, &rs, &ss, 24000); }
+            // no hand reaches all the bells: CC64 changes nothing
+            let one = |v: Option<u8>| { let mut r = Rack::new(&cfg, SR); if let Some(v) = v { cc(&mut r, 0, 64, v); } r.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let (mut a, mut b) = (vec![0f32; 9600], vec![0f32; 9600]); r.process(&rs, &ss, &mut a, &mut b); if v.is_some() { cc(&mut r, 0, 64, 5); } r.process(&rs, &ss, &mut a, &mut b); a };
+            assert_eq!(one(None), one(Some(0)), "key {key}"); assert_eq!(one(None), one(Some(127)), "key {key}");
             for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "key {key} goes on");
         }
     }

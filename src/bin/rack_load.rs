@@ -107,6 +107,7 @@ fn playing() {
         (Kind::Tomtom, "stroke", 24, false, 0, true), (Kind::Tomtom, "roll", 25, true, 0, true), (Kind::Tomtom, "rimshot", 29, false, 0, true),
         (Kind::SuspCymbal, "stroke, yarn mallet", 24, false, 0, true), (Kind::SuspCymbal, "roll, yarn mallet", 25, true, 0, true), (Kind::SuspCymbal, "stroke, stick", 24, false, 1, true), (Kind::SuspCymbal, "roll, timpani mallet", 25, true, 4, true), (Kind::SuspCymbal, "edge", 26, false, 0, true), (Kind::SuspCymbal, "scratch", 31, false, 0, true), (Kind::SuspCymbal, "superball", 32, true, 0, true), (Kind::SuspCymbal, "bow", 34, true, 0, true),
         (Kind::Piatti, "crash", 24, false, 0, true), (Kind::Piatti, "roll", 25, true, 0, true), (Kind::Piatti, "slide", 31, false, 0, true),
+        (Kind::SleighBells, "slap", 24, false, 0, true), (Kind::SleighBells, "shake", 25, true, 0, true), (Kind::SleighBells, "shake, upright", 30, true, 0, true),
     ] {
         let label = format!("{} {name}", kind.name());
         if !label.contains(&only) { continue; }
@@ -118,6 +119,15 @@ fn playing() {
         };
         println!("  {label:44} {:14.2} {:14.2}", load(8.0), load(0.0));
     }
+    if !only.is_empty() && only != "all 12 slots" { return; }
+    // twelve instruments at once, Sleigh Bells in the place of the Hammer (which has no roll): a roll held in every slot; and what silent slots cost
+    let mut cfg = default_config(); for c in cfg.iter_mut() { if let Some((k, s)) = c { if *k == Kind::Hammer { (*k, *s) = (Kind::SleighBells, Kind::SleighBells.default_size()); } } }
+    let s = settings(&cfg, 8.0);
+    let load = |ev: &[(f64, u8, Msg)], secs: f64| (0..3).map(|_| { let c = play(&mut Rack::new(&cfg, SR), &rs, &|_| s, ev, secs).1; 100.0 * c.iter().sum::<f64>() / secs }).fold(f64::MAX, f64::min);
+    let every: Vec<_> = (0..MAX_SLOTS as u8).map(|c| on(0.0, c, if c == 9 { 30 } else { 25 }, 0.7)).collect();
+    println!("  {:44} {:14.2}", "all 12 slots, a roll in each (4 s)", load(&every, 4.0));
+    println!("  {:44} {:14.2}", "all 12 slots, only Sleigh Bells shaking", load(&[on(0.0, 10, 25, 0.7)], 4.0));
+    println!("  {:44} {:14.3}", "all 12 slots, nothing played", load(&[], 4.0));
 }
 
 fn dump(dir: &str) {
@@ -156,7 +166,7 @@ fn dump(dir: &str) {
             }
         }
     }); });
-    if !only.is_empty() { return; }
+    if !only.is_empty() && only != "all 12 slots" { return; }
     // the default rack, everything together, and the distance moving while the slots sound and while they are silent
     let cfg = default_config();
     let ev: Vec<_> = (0..200).map(|j| on(0.11 * j as f64 + if j >= 100 { 35.0 } else { 0.0 }, (j * 7 % 11) as u8, 24 + (j * 5 % 12) as u8, 0.2 + 0.0035 * j as f32))

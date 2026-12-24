@@ -216,7 +216,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1) | (Kind::Castanets, 0) | (Kind::SleighBells, 0 | 1))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1) | (Kind::Castanets, 0))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -299,8 +299,8 @@ impl Kind {
             // placeholders: set to a peak at 1 m of 115, 108, 120 dB (estimates, class D)
             Kind::Slapstick => -5.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
             Kind::Castanets => 0.0,
-            // the snap and the shake peak at about 107 dB at 1 m, the slap at 95 (estimate, class D; docs/SLEIGH_BELLS.md)
-            Kind::SleighBells => -18.0,
+            // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
+            Kind::SleighBells => -20.0,
         }
     }
 
@@ -340,8 +340,11 @@ impl Kind {
         !matches!(self, Kind::Hammer) // a hammer blow is single (proposal 2026-12-20)
     }
 
+    /// Whether a hand can stop the instrument at all (CC64). None reaches all the sleigh bells.
+    pub fn takes_hand(self) -> bool { self != Kind::SleighBells }
+
     /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells)
     }
 }

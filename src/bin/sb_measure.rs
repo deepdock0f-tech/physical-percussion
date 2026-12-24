@@ -1,6 +1,6 @@
 //! Sleigh bells alone: a phrase to a WAV, its load and the number of blows. Not part of the plugin.
 //!
-//!     cargo run --release --bin sb_measure -- out.wav secs=4 c=time,velocity (slap) f=... (snap) g=... (swing down) m=... (slap, hand round the bells)
+//!     cargo run --release --bin sb_measure -- out.wav secs=4 c=time,velocity (slap) f=... (snap) g=... (swing down)
 //!     roll=start,length,first velocity,last,turns per second[,1 = upright (F#)] ... sr=48000
 //! and any value of `sleigh::Params` (level=eight values in dB).
 use percussion_core::keymap::Art;
@@ -17,13 +17,13 @@ fn main() {
         let (k, v) = kv.split_once('=').unwrap(); let x: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect();
         match k {
             "secs" => secs = x[0], "sr" => sr = x[0], "level" => p.level.copy_from_slice(&x),
-            "c" => ev.push((x[0], x[1] / 127.0, false, 0.0, Art::Hit)), "m" => ev.push((x[0], x[1] / 127.0, false, 0.0, Art::Muted)),
+            "c" => ev.push((x[0], x[1] / 127.0, false, 0.0, Art::Hit)),
             "f" => ev.push((x[0], x[1] / 127.0, false, 0.0, Art::Extra(0))), "g" => ev.push((x[0], x[1] / 127.0, false, 0.0, Art::Extra(1))),
             "roll" => { let n = (x[1] * x[4]) as usize; let mut at = x[0]; for i in 0..n { let u = i as f64 / n as f64; let d = (1.0 + 0.018 * ((i * 7919 % 101) as f64 / 50.0 - 1.0)) / x[4];
                 ev.push((at, (x[2] + (x[3] - x[2]) * u) / 127.0, i > 0, d, if x.get(5) == Some(&1.0) { Art::Extra(0) } else { Art::Hit })); at += d; } }
             _ => *(match k { "arm" => &mut p.arm, "off" => &mut p.off, "slap" => &mut p.slap, "slap_t" => &mut p.slap_t, "slap_back" => &mut p.slap_back, "snap" => &mut p.snap, "snap_t" => &mut p.snap_t, "snap_back" => &mut p.snap_back,
                 "swing" => &mut p.swing, "swing_t" => &mut p.swing_t, "rolla" => &mut p.roll, "roll_up" => &mut p.roll_up, "recoil" => &mut p.recoil, "sway" => &mut p.sway, "uneven" => &mut p.uneven, "narrow" => &mut p.narrow, "stir" => &mut p.stir, "stir_left" => &mut p.stir_left, "sudden" => &mut p.sudden, "soft" => &mut p.soft, "soft_roll" => &mut p.soft_roll, "strap" => &mut p.strap, "strap_sd" => &mut p.strap_sd, "strap_damp" => &mut p.strap_damp, "loss" => &mut p.loss, "loss_khz" => &mut p.loss_khz,
-                "hand_loss" => &mut p.hand_loss, "rub" => &mut p.rub, "rolling" => &mut p.rolling, "back" => &mut p.back, _ => panic!("{k}?") }) = x[0],
+                "slow" => &mut p.slow, "hang" => &mut p.hang, "hang_left" => &mut p.hang_left, "rub" => &mut p.rub, "rolling" => &mut p.rolling, "back" => &mut p.back, _ => panic!("{k}?") }) = x[0],
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

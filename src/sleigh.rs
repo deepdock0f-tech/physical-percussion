@@ -15,10 +15,13 @@ use crate::sleigh_table::{AT, BACK, BALL, BALL_MASS, BELL, BELL_MASS, CUT, HALF_
 /// four rows of six and one on the tip
 pub const BELLS: usize = 25;
 /// groups of vibrations that share a level (`Params::level`)
-const GROUPS: usize = 8;
-const GROUP: [usize; MODES] = [0, 0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 6, 6, 7, 7, 7, 7];
+const GROUPS: usize = 11;
+/// (the last three: the air in the bell)
+const GROUP: [usize; MODES] = [0, 0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 6, 6, 7, 7, 7, 7, 8, 9, 10];
 /// samples between two looks at a ball (at 48 kHz)
 const STEP: usize = 4;
+/// MODES filled up to whole SIMD registers; the rest stays zero
+const LANES: usize = MODES.next_multiple_of(8);
 const G: f64 = 9.81;
 type V3 = [f64; 3];
 fn dot(a: V3, b: V3) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
@@ -48,18 +51,20 @@ pub struct Params {
     pub uneven: f64,
     /// D: a hand is never quite still after a stroke: how far it stirs at first (m), and what is left of it from one stirring to the next
     pub stir: f64, pub stir_left: f64,
+    /// C: held loosely and hanging down, the stick goes on swaying long after the stroke: how far (m), and what is left from one stirring to the next
+    pub hang: f64, pub hang_left: f64,
     /// D: a quicker roll turns less far (exponent of the time between two turns; as far as said above at 10.8 a second)
     pub narrow: f64,
     /// D: how suddenly a single stroke sets off (acceleration at the start, in way / time²)
     pub sudden: f64,
     /// how much weaker velocities move the stick less: exponent for single strokes and for rolls
     pub soft: f64, pub soft_roll: f64,
+    /// D: a weaker single stroke is also slower: how much longer it takes, per unit of velocity below 100 (the times above are for 100)
+    pub slow: f64,
     /// D: a bell nods on its leather strap: how often (1/s, on average) and how much that differs, damping (share of critical)
     pub strap: f64, pub strap_sd: f64, pub strap_damp: f64,
     /// loss of the bells' ringing through the strap and in the steel (1/s, amplitude), and more of it per kHz
     pub loss: f64, pub loss_khz: f64,
-    /// loss with a hand round the bells
-    pub hand_loss: f64,
     /// friction between ball and wall; loss of a rolling ball's speed (1/s)
     pub rub: f64, pub rolling: f64,
     /// share of the speed given back, against the computed one
@@ -71,8 +76,9 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { arm: 0.037, off: 0.06, slap: 0.023, slap_t: 0.030, slap_back: 0.15, snap: 1.4, snap_t: 0.10, snap_back: 0.14, swing: 0.32, swing_t: 0.13, recoil: 0.18,
-            roll: 0.46, roll_up: 0.36, sway: 0.008, uneven: 0.1, stir: 0.006, stir_left: 0.85, narrow: 1.8, sudden: 9.0, soft: 1.1, soft_roll: 1.0, strap: 45.0, strap_sd: 0.35, strap_damp: 0.15, loss: 12.0, loss_khz: 0.5, hand_loss: 250.0, rub: 0.2, rolling: 3.0, back: 1.0, level: [9.5, 16.0, -22.0, 3.0, 9.0, -2.0, 1.5, -6.5], gain: 0.0141 }
+        Params { arm: 0.037, off: 0.10, slap: 0.026, slap_t: 0.030, slap_back: 0.15, snap: 1.8, snap_t: 0.10, snap_back: 0.14, swing: 0.55, swing_t: 0.13, recoil: 0.12,
+            roll: 0.52, roll_up: 0.55, sway: 0.008, uneven: 0.1, stir: 0.006, stir_left: 0.89, hang: 0.003, hang_left: 0.975, narrow: 1.8, sudden: 9.0, soft: 1.1, soft_roll: 1.0, slow: 0.35, strap: 45.0, strap_sd: 0.35, strap_damp: 0.15,
+            loss: 12.0, loss_khz: 0.5, rub: 0.2, rolling: 3.0, back: 1.0, level: [11.0, 20.0, -27.0, 8.5, 9.0, 3.0, 4.0, -7.0, 5.0, 10.0, 6.0], gain: 0.0141 }
     }
 }
 
@@ -117,12 +123,11 @@ struct Ball {
 }
 
 pub struct Sleigh {
-    p: Params, dt: f64, turn: Path, fall: Path, sway: Path, stir: f64,
+    p: Params, dt: f64, turn: Path, fall: Path, sway: Path, stir: f64, hang: f64,
     balls: [Ball; BELLS],
     /// the bells' vibrations, bell by bell: speed and its partner
-    re: [[f32; MODES]; BELLS], im: [[f32; MODES]; BELLS], cs: [[f32; MODES]; BELLS], sn: [[f32; MODES]; BELLS], out: [[f32; MODES]; BELLS],
-    /// more loss while a hand is round the bells
-    held: bool, choke: f32, hit: [f32; MODES],
+    re: [[f32; LANES]; BELLS], im: [[f32; LANES]; BELLS], cs: [[f32; LANES]; BELLS], sn: [[f32; LANES]; BELLS], out: [[f32; LANES]; BELLS],
+    hit: [f32; LANES],
     awake: [bool; BELLS], silent: bool, step: usize, n: usize, count: u32, still: u32, side: f64, rest: f64, rng: u64,
     /// blows so far (tests, measurements)
     pub blows: u64,
@@ -136,7 +141,7 @@ impl Sleigh {
     pub fn new(sr: f64) -> Self { Self::with(sr, Params::default()) }
     pub fn with(sr: f64, p: Params) -> Self {
         let mut r = 0x51E1_64BE_115A_2511u64; let step = ((STEP as f64 * sr / 48000.0).round() as usize).max(1);
-        let z = [[0f32; MODES]; BELLS]; let (mut cs, mut sn, mut out) = (z, z, z);
+        let z = [[0f32; LANES]; BELLS]; let (mut cs, mut sn, mut out) = (z, z, z);
         for b in 0..BELLS {
             // C: the bells are not alike: walls of slightly different thickness; three stand out in the recording, about 3 % higher
             let all = 1.0 + 0.007 * around(&mut r) + if b % 8 == 3 { 0.030 } else { 0.0 };
@@ -155,7 +160,7 @@ impl Sleigh {
             let e1 = add([c * u[0], c * u[1], c * u[2]], w, s); let e2 = cross(out, e1); let a = 0.06 * rnd(&mut r); let w = std::f64::consts::TAU * p.strap * (p.strap_sd * around(&mut r)).exp();
             Ball { at, out, e1, e2, d: [0.0; 3], bv: [0.0; 3], k: w * w, c: 2.0 * p.strap_damp * w, x: [ROOM * a.sin(), 0.0, -ROOM * a.cos()], v: [0.0; 3], spin: [0.0; 3], mid: at, on: true, leaf: 4 }
         });
-        let mut s = Sleigh { p, dt: step as f64 / sr, turn: Path::default(), fall: Path::default(), sway: Path::default(), stir: 0.0, balls, re: z, im: z, cs, sn, out, held: false, choke: (-p.hand_loss / sr).exp() as f32, hit: std::array::from_fn(|i| BELL[i].h as f32),
+        let mut s = Sleigh { p, dt: step as f64 / sr, turn: Path::default(), fall: Path::default(), sway: Path::default(), stir: 0.0, hang: 0.0, balls, re: z, im: z, cs, sn, out, hit: std::array::from_fn(|i| BELL.get(i).map_or(0.0, |m| m.h as f32)),
             awake: [false; BELLS], silent: true, step, n: 0, count: 0, still: 0, side: 1.0, rest: 0.0, rng: r, blows: 0 };
         for b in 0..BELLS { let m = s.middle(b, 1.0, 0.0).0; s.balls[b].mid = m; }
         s
@@ -201,7 +206,7 @@ impl Sleigh {
         }
     }
     fn quiet(&mut self) {
-        for z in self.re.iter_mut().chain(self.im.iter_mut()) { *z = [0.0; MODES]; } self.awake = [false; BELLS]; self.silent = true; self.still = 0;
+        for z in self.re.iter_mut().chain(self.im.iter_mut()) { *z = [0.0; LANES]; } self.awake = [false; BELLS]; self.silent = true; self.still = 0;
         for b in &mut self.balls { b.v = [0.0; 3]; b.spin = [0.0; 3]; b.bv = [0.0; 3]; b.d = [0.0; 3]; }
         let (s, c) = self.turn.x.sin_cos(); for b in 0..BELLS { self.balls[b].mid = self.middle(b, c, s).0; }
     }
@@ -209,21 +214,22 @@ impl Sleigh {
 
 impl Model for Sleigh {
     fn strike(&mut self, s: Stroke) {
-        let p = self.p; let v = s.vel.clamp(0.0, 1.0); let rolling = s.in_roll || s.roll_interval > 0.0; self.held = s.hand || s.art == Art::Muted;
-        self.silent = false; self.still = 0;
+        let p = self.p; let v = s.vel.clamp(0.0, 1.0); let rolling = s.in_roll || s.roll_interval > 0.0;
+        self.silent = false; self.still = 0; let hanging = s.art != Art::Extra(0);
         // held upright or hanging: the slit of the bell on the tip points up or down (the others point sideways either way)
         let z = if matches!(s.art, Art::Extra(0)) { 1.0 } else { -1.0 }; let t = &mut self.balls[24]; if t.out[2] != z { t.out[2] = z; t.e2 = [-t.e2[0], -t.e2[1], -t.e2[2]]; }
         let k = v.powf(if rolling { p.soft_roll } else { p.soft }); if k <= 0.0 { return; } // (hanging and struck, the hand gives way as a whole and stirs less)
-        self.stir = p.stir * k * if matches!(s.art, Art::Hit | Art::Muted) { 0.25 } else { 1.0 };
+        self.stir = p.stir * k * match s.art { Art::Extra(0) => 1.0, Art::Extra(1) => 0.4, _ => 0.25 };
+        self.hang = if hanging { p.hang * k } else { 0.0 };
         if rolling {
             // each stroke of the roll turns the stick over to the other side
-            let a = if s.art == Art::Hit || s.art == Art::Muted { p.roll } else { p.roll_up } * k * (1.0 + p.uneven * around(&mut self.rng)).max(0.3); self.side = -self.side;
+            let a = if hanging { p.roll } else { p.roll_up } * k * (1.0 + p.uneven * around(&mut self.rng)).max(0.3); self.side = -self.side;
             // no more strokes: back to the middle, slowly
             let len = s.roll_interval.clamp(0.02, 0.4); let to = self.side * a * (len * 10.8).powf(p.narrow).min(2.0);
             let (w, t) = (p.sway * k * around(&mut self.rng), len * (0.75 + 0.2 * rnd(&mut self.rng))); self.sway.play((w, t), [(0.0, 0.1), (0.0, 0.0)], 0.0);
             self.turn.play((to, len), [(0.5 * to, 0.15), (0.0, 0.25)], 0.0); return;
         }
-        let k = k * (1.0 + 0.03 * around(&mut self.rng)); let t = 1.0 + 0.05 * rnd(&mut self.rng);
+        let k = k * (1.0 + 0.03 * around(&mut self.rng)); let t = (1.0 + 0.05 * rnd(&mut self.rng)) * (1.0 + p.slow * (100.0 / 127.0 - v));
         match s.art {
             Art::Extra(0) => { self.side = -self.side; self.turn.play((self.side * p.snap * k, p.snap_t * t), [(-0.25 * self.side * p.snap * k, p.snap_back * t), (0.0, 0.15)], p.sudden); }
             Art::Extra(1) => {
@@ -233,15 +239,17 @@ impl Model for Sleigh {
             _ => self.fall.play((self.rest - p.slap * k, p.slap_t * t), [(self.rest, p.slap_back * t), (0.0, 0.0)], p.sudden),
         }
     }
-    fn damp(&mut self) { self.held = true; }
-    fn silence(&mut self) { self.turn = Path::default(); self.fall = Path::default(); self.sway = Path::default(); self.stir = 0.0; self.rest = 0.0; self.quiet(); }
+    // no hand reaches all 25 bells
+    fn damp(&mut self) {}
+    fn silence(&mut self) { self.turn = Path::default(); self.fall = Path::default(); self.sway = Path::default(); self.stir = 0.0; self.hang = 0.0; self.rest = 0.0; self.quiet(); }
     fn is_silent(&self) -> bool { self.silent }
     fn tick(&mut self) -> f64 {
         if self.silent { return 0.0; }
         if self.n == 0 {
             self.n = self.step; self.turn.step(self.dt); self.fall.step(self.dt); self.sway.step(self.dt);
-            if self.stir > 0.0 && !self.sway.moving() {
-                let (x, t) = (self.stir * around(&mut self.rng), 0.07 * (1.0 + 0.4 * rnd(&mut self.rng))); self.stir *= self.p.stir_left; if self.stir < 2e-4 { self.stir = 0.0; }
+            if self.stir.max(self.hang) > 0.0 && !self.sway.moving() {
+                let (x, t) = (self.stir.max(self.hang) * around(&mut self.rng).clamp(-1.5, 1.5), 0.07 * (1.0 + 0.4 * rnd(&mut self.rng))); self.stir *= self.p.stir_left; if self.stir < 2e-4 { self.stir = 0.0; }
+                self.hang *= self.p.hang_left; if self.hang < 0.3 * self.p.hang { self.hang = 0.0; }
                 self.sway.play((x, t), [(0.0, 0.0), (0.0, 0.0)], 0.0);
             }
             let (s, c) = self.turn.x.sin_cos();
@@ -251,19 +259,19 @@ impl Model for Sleigh {
                 let mut any = false;
                 for b in 0..BELLS { if self.awake[b] {
                     // −130 dB
-                    let e: f32 = self.re[b].iter().zip(&self.im[b]).zip(&self.out[b]).map(|((x, y), p)| (x * x + y * y) * p * p).sum(); if e < 1e-13 { self.awake[b] = false; self.re[b] = [0.0; MODES]; self.im[b] = [0.0; MODES]; } else { any = true; }
+                    let e: f32 = self.re[b].iter().zip(&self.im[b]).zip(&self.out[b]).map(|((x, y), p)| (x * x + y * y) * p * p).sum(); if e < 1e-13 { self.awake[b] = false; self.re[b] = [0.0; LANES]; self.im[b] = [0.0; LANES]; } else { any = true; }
                 } }
-                if any || self.turn.moving() || self.fall.moving() || self.sway.moving() || self.stir > 0.0 { self.still = 0; } else { self.still += 1; if self.still > 8 { self.quiet(); return 0.0; } }
+                if any || self.turn.moving() || self.fall.moving() || self.sway.moving() || self.stir.max(self.hang) > 0.0 { self.still = 0; } else { self.still += 1; if self.still > 8 { self.quiet(); return 0.0; } }
             }
         }
         self.n -= 1;
-        let more = if self.held { self.choke } else { 1.0 }; let mut y = 0f32;
+        let mut y = [0f32; 8];
         for b in 0..BELLS { if self.awake[b] {
             let (re, im, cs, sn, out) = (&mut self.re[b], &mut self.im[b], &self.cs[b], &self.sn[b], &self.out[b]);
-            for k in 0..MODES { let (x, z) = (re[k], im[k]); re[k] = more * (x * cs[k] - z * sn[k]); im[k] = more * (x * sn[k] + z * cs[k]); }
-            let mut s = 0f32; for k in 0..MODES { s += re[k] * out[k]; } y += s;
+            for k in 0..LANES { let (x, z) = (re[k], im[k]); re[k] = x * cs[k] - z * sn[k]; im[k] = x * sn[k] + z * cs[k]; }
+            for k in 0..LANES { y[k % 8] += re[k] * out[k]; }
         } }
-        y as f64
+        y.iter().sum::<f32>() as f64
     }
 }
 
@@ -281,8 +289,9 @@ mod tests {
     fn grows_with_velocity_and_sleeps() {
         for art in [Art::Hit, Art::Extra(0), Art::Extra(1)] {
             let l: Vec<f64> = [0.1, 0.3, 0.6, 1.0].iter().map(|&v| { let mut t = Sleigh::new(SR); let mut e = 0.0;
-                for _ in 0..3 { t.strike(st(art, v)); e += energy(&run(&mut t, 0.8)); } run(&mut t, 3.0); assert!(t.is_silent(), "{art:?} {v}"); assert_eq!(t.tick(), 0.0); 10.0 * e.log10() }).collect();
-            assert!(l.windows(2).all(|w| w[1] > w[0] + 2.0), "{art:?} {l:?}"); assert!(l[3] - l[0] > 15.0 && l[3] - l[0] < 60.0, "{art:?} {l:?}");
+                for _ in 0..10 { t.strike(st(art, v)); e += energy(&run(&mut t, 0.6)); } run(&mut t, 6.0); assert!(t.is_silent(), "{art:?} {v}"); assert_eq!(t.tick(), 0.0); 10.0 * e.log10() }).collect();
+            // (a slap in the middle range only lets the balls drop back: it grows with the height, not with the speed; docs/SLEIGH_BELLS.md §6)
+            assert!(l.windows(2).all(|w| w[1] > w[0] + 0.5), "{art:?} {l:?}"); assert!(l[3] - l[0] > 15.0 && l[3] - l[0] < 60.0, "{art:?} {l:?}"); println!("{art:?} {l:?}");
         }
     }
     /// The balls never leave their bells, however wild the playing, and the sound stays finite.
@@ -290,8 +299,8 @@ mod tests {
     fn balls_stay_inside() {
         let mut t = Sleigh::new(SR);
         for i in 0..200 {
-            let art = [Art::Hit, Art::Extra(0), Art::Extra(1), Art::Muted][i % 4]; t.strike(st(art, 1.0)); if i % 3 == 0 { t.strike(Stroke { in_roll: true, roll_interval: 0.03, ..st(Art::Hit, 1.0) }); }
-            for x in run(&mut t, 0.017 + 0.001 * (i % 13) as f64) { assert!(x.is_finite() && x.abs() < 3.0, "{x}"); }
+            let art = [Art::Hit, Art::Extra(0), Art::Extra(1), Art::Hit][i % 4]; t.strike(st(art, 1.0)); if i % 3 == 0 { t.strike(Stroke { in_roll: true, roll_interval: 0.03, ..st(Art::Hit, 1.0) }); }
+            for x in run(&mut t, 0.017 + 0.001 * (i % 13) as f64) { assert!(x.is_finite() && x.abs() < 6.0, "{x}"); }
             for b in &t.balls { assert!(dot(b.x, b.x).sqrt() < ROOM * 1.0001); }
         }
     }
@@ -300,12 +309,6 @@ mod tests {
     fn sample_rates_agree() {
         let l = |sr: f64| { let mut t = Sleigh::new(sr); (0..6).map(|_| { t.strike(st(Art::Hit, 0.8)); (0..(0.4 * sr) as usize).map(|_| t.tick().powi(2)).sum::<f64>() / sr }).sum::<f64>() };
         let a = l(48000.0); for sr in [44100.0, 96000.0, 192000.0] { let d = 10.0 * (l(sr) / a).log10(); assert!(d.abs() < 2.5, "{sr}: {d:.1} dB"); }
-    }
-    /// A hand round the bells makes the stroke short.
-    #[test]
-    fn hand_shortens() {
-        let late = |art| { let mut t = Sleigh::new(SR); let mut s = 0.0; for _ in 0..4 { t.strike(st(art, 0.8)); let x = run(&mut t, 0.5); s += energy(&x[7200..]) ; } s };
-        assert!(late(Art::Muted) < 0.1 * late(Art::Hit));
     }
     /// A path ends where it should, without a jump.
     #[test]

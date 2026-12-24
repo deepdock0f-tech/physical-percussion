@@ -1,18 +1,19 @@
 """Sleigh bells: one round steel bell with a crossed slit, the steel ball in it, and the sound outside. Writes src/sleigh_table.rs.
 
   python3 analysis/sb_modes.py show    vibrations, a finer mesh, the ball's blow
-  python3 analysis/sb_modes.py write   -> src/sleigh_table.rs (seconds; needs numpy, scipy)
+  python3 analysis/sb_modes.py write   -> src/sleigh_table.rs (minutes; needs numpy, scipy)
 
 The bell's axis is z; the crossed slit opens at the top (z > 0), the leather strap holds the bell at the bottom.
 1. The bell: solid finite elements (20-node bricks, 2x2x2 points for the stiffness), steel, free.
-2. Outside: a sphere; what the wall pushes out is split into spherical waves. The air inside answers through the slit (Helmholtz): below its
-   resonance it flows out again what the wall pushes in.
+2. Air: a round room inside, the open air outside, joined through the crossed slit (`Air`; every place along the slit moves by itself). The wall
+   and the ball push it. The room has resonances of its own: the whole of it breathing through the slit, one and two half waves across.
 3. The blow: ball and wall joined by a Hertz contact, with all vibrations up to 60 kHz. The wall is so thin that it gives way: this, not the
    hardness of the steel, makes the blow about 0.1 ms long.
 """
 import sys
 import numpy as np, scipy.sparse as sp
 from scipy.sparse.linalg import eigsh
+from scipy.optimize import least_squares
 from scipy.special import spherical_jn, spherical_yn, lpmv, factorial
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 from wb_modes import shape, XI
@@ -29,7 +30,7 @@ BALL = 0.004                        # radius of the ball: not published, usual f
 NTH, NPH = 20, 8                    # places of contact in the table: from top to bottom, across a quarter
 FMAX = 20500.0
 # where the recording has these vibrations (Hz), by order of frequency (0 = not found there: as computed)
-HEARD = [1570, 1637, 2590, 2590, 0, 5860, 6100, 6100, 6850, 9330, 10540, 10540, 11100, 16900, 17300, 17300, 18200]
+HEARD = [1570, 1637, 2590, 2590, 0, 5860, 6100, 6100, 6850, 9330, 10540, 10540, 11100, 16500, 17150, 17150, 18150]
 
 
 class Bell:
@@ -84,27 +85,65 @@ class Bell:
                     N, Dn = shape(np.array([a, b, 1.0])); t = Dn.T @ X; c = np.cross(t[0], t[1]) * u * v; x = N @ X; yield x, c * np.sign(c @ x), e, N
 
 
-LM = [(l, m) for l in range(0, 8) for m in range(-l, l + 1)]
 def Y(l, m, ct, ph): a = abs(m); return np.sqrt((2 * l + 1) * factorial(l - a) / factorial(l + a) * (2 if a else 1)) * lpmv(a, l, ct) * (np.cos(a * ph) if m >= 0 else np.sin(a * ph))
+def waves(L, ct, ph): return np.array([Y(l, m, ct, ph) for l in range(L + 1) for m in range(-l, l + 1)])
 def dh(l, x): return spherical_jn(l, x, True) - 1j * spherical_yn(l, x, True)
 def h(l, x): return spherical_jn(l, x) - 1j * spherical_yn(l, x)
-
-VOLUME = 4 / 3 * np.pi * R ** 3 * (1 - FLAT / 2)
-AREA = 2 * SLIT * 2 * np.radians(CUT) * R
-END = T + 2 * SLIT / np.pi * np.log(4 * R / SLIT)          # the slit's end correction, both sides
-HELM = C0 / 2 / np.pi * np.sqrt(AREA / VOLUME / END)
+# resonances of the air inside: where to look for them (Hz), how many, and where the recording has them: middle (Hz; the lowest is hidden by the
+# vibration at 2.6 kHz, its place is a guess), loss (1/s, amplitude)
+AIR = [((1900, 3100), 1, 2850, None), ((7700, 9900), 2, 8500, 1500), ((12300, 14300), 2, 12650, None)]
 
 
-def sound(b, f, V):
+class Air:
+    """spherical waves inside and outside, coupled by the air in the slit; time e^(iwt)"""
+    L, LW = 36, 10
+    def __init__(s, b, V, n=11):
+        s.l = np.array([l for l in range(s.L + 1) for m in range(-l, l + 1)]); ed = np.linspace(SLIT / 2 / R, np.radians(CUT), n + 1); P, A = [], []
+        for q in range(4):
+            for i in range(n):
+                t = np.linspace(ed[i], ed[i + 1], 7); t, o = np.meshgrid((t[1:] + t[:-1]) / 2, (np.arange(4) + .5) / 4 * SLIT - SLIT / 2); t, o = t.ravel(), o.ravel()
+                P.append((np.cos(t), q * np.pi / 2 + np.arctan2(o / R, np.sin(t)))); A.append((ed[i + 1] - ed[i]) * R * SLIT)
+        o = (np.arange(5) + .5) / 5 * SLIT - SLIT / 2; x, y = (q.ravel() for q in np.meshgrid(o, o)); P.append((np.cos(np.hypot(x, y) / R), np.arctan2(y, x))); A.append(SLIT ** 2)
+        s.Ys = np.array([waves(s.L, *p).mean(1) for p in P]).T; s.F = s.Ys * np.array(A) / (4 * np.pi * R * R)
+        s.wall = np.zeros((len(s.l), V.shape[1]))                 # the wall's vibrations as spherical waves
+        for x, a, e, N in b.outer():
+            u = sum(N @ V[3 * np.array(e) + q] * a[q] for q in range(3)); r = np.linalg.norm(x); s.wall[:(s.LW + 1) ** 2] += waves(s.LW, x[2] / r, np.arctan2(x[1], x[0]))[:, None] * u / (4 * np.pi * R * R)
+        th = (np.arange(NTH) + .5) * np.pi / NTH; ph = (np.arange(NPH) + .5) / NPH * np.pi / 2; t, f = np.meshgrid(th, ph, indexing='ij'); s.Yb = waves(s.L, np.cos(t.ravel()), f.ravel())
+
+    def ball(s, w):
+        """pressure at the wall from the ball (a dipole) moving outward with speed 1 at each place of the table"""
+        k = w / C0; L = np.arange(s.L + 1); g = -1j * RHO0 * C0 / (4 * np.pi * R * R) * k * spherical_jn(L, k * (R - T / 2 - BALL), True) / spherical_jn(L, k * (R - T / 2), True)
+        return 1.5 * 4 / 3 * np.pi * BALL ** 3 * g[s.l][:, None] * s.Yb
+
+    def far(s, w, wall, ball=0.0):
+        """amplitudes of the waves at 1 m (root of the sum of their squares = rms over the directions), from the wall's speed and the ball's pressure"""
+        k = w / C0; L = np.arange(s.L + 1); ri = R - T / 2; zi = -1j * RHO0 * C0 * spherical_jn(L, k * ri) / spherical_jn(L, k * ri, True); zo = -1j * RHO0 * C0 * h(L, k * R) / dh(L, k * R); d = (zi - zo)[s.l][:, None]
+        z = 1j * w * RHO0 * T * (1 + 2 * (1 - 1j) * np.sqrt(3e-5 / w) / SLIT); M = np.diag(np.full(s.F.shape[1], z)) - (s.Ys * d).T @ s.F
+        U = wall + s.F @ np.linalg.solve(M, (s.Ys * d).T @ wall + s.Ys.T @ (ball + 0 * wall)); return (RHO0 * C0 / dh(L, k * R) / k)[s.l][:, None] * U
+
+
+def sound(air, f):
     """per mode: mean pressure at 1 m (rms over the directions) per unit velocity of the mode; power lost (1/s, amplitude)"""
-    src = np.zeros((len(LM), len(f)))
-    for x, a, e, N in b.outer():
-        u = sum(N @ V[3 * np.array(e) + q] * a[q] for q in range(3)); r = np.linalg.norm(x); y = np.array([Y(l, m, x[2] / r, np.arctan2(x[1], x[0])) for l, m in LM]); src += y[:, None] * u
-    p, g = [], []
-    for i, q in enumerate(f):
-        k = 2 * np.pi * q / C0; s = src[:, i].astype(complex); x = q / HELM; s[0] -= s[0] / (1 - x * x + 1j * x / 8)        # what flows through the slit
-        p2 = sum(abs(RHO0 * C0 * z / (4 * np.pi * R * R) / dh(l, k * R)) ** 2 / k ** 2 for (l, m), z in zip(LM, s)); p.append(np.sqrt(p2)); g.append(p2 * 4 * np.pi / RHO0 / C0 / 2)
-    return np.array(p), np.array(g)
+    p = np.array([np.linalg.norm(air.far(2 * np.pi * q, air.wall[:, [i]].astype(complex))) for i, q in enumerate(f)]); return p, p ** 2 * 4 * np.pi / RHO0 / C0 / 2
+
+
+def cavity(air, f, al):
+    """the air's resonances: (middle, loss, sound at 1 m per unit of impulse at each place [theta, phi in a quarter])"""
+    phi = al[:, :NPH].reshape(-1, len(f)).T; m = 4 / 3 * np.pi * BALL ** 3 * RHO; res = []
+    for (lo, hi), n, *_ in AIR:
+        fr = np.linspace(lo, hi, 23); w = 2 * np.pi * fr; wa = 2 * np.pi * (lo + hi) / 2
+        # the bell moves as after a blow of unit impulse, seen at the resonance; so only the air's own poles are left in the band
+        v = 1j * wa * phi / ((2 * np.pi * f) ** 2 - wa * wa + 2j * wa * 30)[:, None]; W = air.wall @ v
+        q = np.array([air.far(x, W, air.ball(x) * (-1 / m / 1j / wa)) for x in w]); Q = q.reshape(len(w), -1)
+        U, S, Vh = np.linalg.svd(Q, full_matrices=False); c = U[:, :8] * S[:8]
+        def fit(x):
+            po = 2 * np.pi * x[:n] * 1e3 + 1j * np.exp(x[n:]); B = np.stack([1 / (1j * (w - p.real) + p.imag) for p in po] + [np.ones(len(w)), (w - wa) / wa], 1); a = np.linalg.lstsq(B, Q if fit.all else c, rcond=None)[0]; return B, a
+        fit.all = False
+        def err(x): B, a = fit(x); d = (c - B @ a).ravel(); return np.r_[d.real, d.imag] / np.abs(c).max()
+        best = min((least_squares(err, np.r_[np.linspace(lo, hi, n + 2)[1:-1] * 1e-3 + o, np.full(n, np.log(g))]) for o in (-.3, 0, .3) for g in (200, 1000)), key=lambda r: r.cost); fit.all = True; _, a = fit(best.x)
+        fp, g = best.x[:n] * 1e3, np.exp(best.x[n:]); amp = 2 * np.linalg.norm(a[:n].reshape(n, len(air.l), -1), axis=1); e = amp ** 2 / g[:, None]; tot = e.sum(0); share = e.mean(1) / e.mean(1).sum()
+        fm = (fp * share).sum(); gm = np.pi * 2 * np.sqrt((share * (fp - fm) ** 2).sum()) + (share * g).sum(); res.append((fm, gm, np.sqrt(tot * gm).reshape(NTH, NPH), fp, g, best.cost))
+    return res
 
 
 def blow(b, f, V, v, places, loss=100.0):
@@ -125,9 +164,10 @@ def solve(na=4, nt1=7, nt2=9, k=110):
     b = Bell(na, nt1, nt2); f, V = b.modes(k); return b, f, V
 
 if __name__ == '__main__' and sys.argv[1:] in (['show'], ['write']):
-    b, f, V = solve(); el = f > 100; fe, Ve = f[el], V[:, el]; keep = fe < FMAX; p, g = sound(b, fe[keep], Ve[:, keep])
-    print(f'bell {b.mass * 1e3:.1f} g, ball {4 / 3 * np.pi * BALL ** 3 * RHO * 1e3:.2f} g, air inside {HELM:.0f} Hz, highest vibration kept for the blow {f[-1]:.0f} Hz')
-    al = b.inside(Ve[:, keep])
+    b, f, V = solve(); el = f > 100; fe, Ve = f[el], V[:, el]; keep = fe < FMAX; air = Air(b, Ve); p, g = sound(air, fe[keep])
+    print(f'bell {b.mass * 1e3:.1f} g, ball {4 / 3 * np.pi * BALL ** 3 * RHO * 1e3:.2f} g, highest vibration kept for the blow {f[-1]:.0f} Hz')
+    al = b.inside(Ve[:, keep]); room = cavity(air, fe, b.inside(Ve))
+    for q in room: print(f'  air: {q[0]:.0f} Hz, loss {q[1]:.0f} /s (single resonances {q[3].round()} Hz, {q[4].round()} /s), {np.sqrt((q[2] ** 2).mean()):.0f} Pa per Ns, left over {q[5]:.1e}')
     H = []
     for v in (.05, .3, 1.0):
         back, sp_ = blow(b, f, V, v, [(a, c) for a in (3, 6, 9, 11, 14, 17) for c in (1, 3)]); print(f'blow at {v} m/s: given back', back.round(2)); s = np.sqrt((sp_[:, :] ** 2).mean(0)); H.append(s); print('   force at the frequencies', s.round(2))
@@ -138,10 +178,12 @@ if __name__ == '__main__' and sys.argv[1:] in (['show'], ['write']):
     else:
         n = len(HEARD); back = blow(b, f, V, .3, [(a, c) for a in range(NTH) for c in (1, 3)])[0].reshape(NTH, 2).mean(1).clip(0)
         with open('src/sleigh_table.rs', 'w') as o:
-            o.write(f'// Generated by analysis/sb_modes.py. Do not edit.\n\npub const MODES: usize = {n};\n/// places of contact: from the slit\'s crossing to the strap, across all four leaves\npub const NTH: usize = {NTH};\npub const NPH: usize = {4 * NPH};\n')
+            o.write(f'// Generated by analysis/sb_modes.py. Do not edit.\n\n/// vibrations of the bell, then the resonances of the air inside it\npub const MODES: usize = {n + len(AIR)};\n/// places of contact: from the slit\'s crossing to the strap, across all four leaves\npub const NTH: usize = {NTH};\npub const NPH: usize = {4 * NPH};\n')
             o.write(f'/// radius in which the ball\'s centre moves, of the ball, of the bell\'s wall (m); end of the slit (radians from its crossing), half its width (m)\npub const ROOM: f64 = {R - T / 2 - BALL:.6f};\npub const BALL: f64 = {BALL};\npub const WALL: f64 = {R};\npub const CUT: f64 = {np.radians(CUT):.4f};\npub const HALF_SLIT: f64 = {SLIT / 2};\n/// mass of the ball, of the bell (kg)\npub const BALL_MASS: f64 = {4 / 3 * np.pi * BALL ** 3 * RHO:.6f};\npub const BELL_MASS: f64 = {b.mass:.6f};\n')
             o.write('/// A vibration of the bell. f: Hz (as heard in the recording, `computed` from the shape), g: loss by the sound sent out (1/s, amplitude), p: sound at 1 m (Pa, rms over the\n/// directions) per unit velocity of the mode, h: share of the blow\'s impulse that reaches it (the blow is not infinitely short)\npub struct Mode { pub f: f64, pub computed: f64, pub g: f64, pub p: f64, pub h: f64 }\npub static BELL: [Mode; MODES] = [\n')
             for i in range(n): o.write(f'    Mode {{ f: {HEARD[i] or fe[i]:.1f}, computed: {fe[i]:.1f}, g: {g[i]:.2f}, p: {p[i]:.4f}, h: {H[i]:.3f} }},\n')
-            o.write('];\n/// outward motion of the wall (unit modal mass, kg^-1/2) at each place of contact, for each vibration\npub static AT: [[[f32; MODES]; NPH]; NTH] = [\n')
-            for r in al: o.write('    [' + ', '.join('[' + ', '.join(f'{x:.1f}' for x in c[:n]) + ']' for c in r) + '],\n')
+            for (fm, gm, a, *_), (_, _, heard, loss) in zip(room, AIR): o.write(f'    Mode {{ f: {heard:.1f}, computed: {fm:.1f}, g: {loss or gm:.1f}, p: 100.0, h: {np.interp(fm, fe[keep], H):.3f} }},\n')
+            al = np.concatenate([al[..., :n]] + [np.tile(q[2], (1, 4))[..., None] / 100 for q in room], 2)
+            o.write('];\n/// outward motion of the wall (unit modal mass, kg^-1/2) at each place of contact, for each vibration; for the air: 1/100 of its sound (Pa) per unit impulse\npub static AT: [[[f32; MODES]; NPH]; NTH] = [\n')
+            for r in al: o.write('    [' + ', '.join('[' + ', '.join(f'{x:.1f}' for x in c) + ']' for c in r) + '],\n')
             o.write(f'];\n/// share of its speed the ball gets back from the wall, by place from the slit\'s crossing to the strap\npub static BACK: [f64; NTH] = [{", ".join(f"{x:.3f}" for x in back)}];\n')
