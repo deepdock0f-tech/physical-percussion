@@ -212,8 +212,10 @@ impl Module {
     /// The mute parameter or the channel's CC64 arrived (0..127). A hand coming to lie on the instrument (63 or below)
     /// stops what sounds; a roll goes on, muted. Where the hand waits for the keys (`Kind::hand_waits`), what a held key plays
     /// rings on until the key is released.
+    /// Where it is gradual (`Kind::hand_gradual`) the value below 64 is the pressure.
     pub fn set_mute(&mut self, v: u8) {
         let hand = v < 64;
+        if self.kind.hand_gradual() { self.model.press((64.0 - v.min(64) as f64) / 64.0); self.hand = hand; return; }
         if hand && !self.hand && !(self.kind.hand_waits() && self.down != 0) {
             // a held sound (bow, ball) ends: the next change of CC11 must not start it again
             if self.held.take().is_some() { self.model.hold(None); }

@@ -49,6 +49,8 @@ pub trait Model: Send {
     fn lift(&mut self) {}
     /// a hand or cloth stops the instrument (the channel's CC64)
     fn damp(&mut self);
+    /// how hard a hand or mallet is pressed on the instrument (0..1), where CC64 is gradual (`Kind::hand_gradual`)
+    fn press(&mut self, _x: f64) {}
     /// the snares (Snare Drum) are laid on (true, as built) or thrown off, at once, also while the drum sounds; no allocation
     fn set_snares(&mut self, _on: bool) {}
     /// host reset: silence at once

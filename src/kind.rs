@@ -119,6 +119,10 @@ impl Kind {
     /// Seen from the player's side this is a sustain pedal: up (0..63) = the key ends the sound, down (64..127) = it rings on.
     pub fn hand_waits(self) -> bool { self == Kind::Piatti }
 
+    /// CC64 below 64 is a pressure that grows towards 0, not a switch: the player rubs the mallet over the face and the sound
+    /// fades little by little (owner 2026-12-24)
+    pub fn hand_gradual(self) -> bool { self == Kind::Tamtam }
+
     /// The slot's mute parameter where nothing has moved it (0..63: the hand on, 64..127: off it). For the Piatti CC64 is a sustain
     /// pedal, and one that was never pressed is up: the sound stops with its key (owner 2026-12-23).
     pub fn default_mute(self) -> u8 { if self.hand_waits() { 0 } else { 127 } }
@@ -189,7 +193,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -205,7 +209,7 @@ impl Kind {
             // the mass that takes part in the stroke; all but the brush fitted (docs/SUSP_CYMBAL.md §6)
             Kind::SuspCymbal => &[b!("Yarn mallet", 0.74, 30.0, 16.0), b!("Stick", 0.98, 38.0, 4.0), b!("Brush", 0.4, 40.0, 30.0), b!("Triangle beater", 1.0, 25.0, 2.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Hard yarn mallet", 0.82, 28.0, 14.0)],
             Kind::Piatti => &[b!("Plates", 0.8, 1500.0, 40.0)],
-            Kind::Tamtam => &[b!("Soft beater", 0.21, 500.0, 69.0), b!("Hard beater", 0.45, 400.0, 45.0), b!("Stick", 0.98, 38.0, 4.0), b!("Plastic mallet", 1.0, 9.6, 9.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Triangle beater", 1.0, 25.0, 2.0)],
+            Kind::Tamtam => &[b!("Soft beater", 0.21, 500.0, 69.0), b!("Hard beater", 0.45, 400.0, 45.0), b!("Stick", 0.98, 38.0, 4.0), b!("Plastic mallet", 1.0, 17.0, 14.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Triangle beater", 1.0, 25.0, 2.0)],
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
             Kind::Woodblocks => &[b!("Stick", 0.9, 50.0, 5.0), b!("Rubber mallet", 0.5, 60.0, 12.0)],
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],

@@ -40,6 +40,12 @@ pub struct Params {
     pub loss: f64, pub loss_exp: f64,
     /// C/D: relative pitch difference of a pair's two modes (standard deviation)
     pub split: f64,
+    /// C: 0: the pairs' differences are spread about 0 (many beat slowly); 1: none is smaller than half of `split`
+    pub split_even: f64,
+    /// C: the same difference for the lowest pair with one nodal diameter, if not 0
+    pub split_first: f64,
+    /// C: how unevenly the modes are heard at one place in a room (0: as their mean over all places; 1: Rayleigh, a full reverberant field)
+    pub uneven: f64,
     /// D: share of the radiation that a mode takes from its neighbours in frequency
     pub mix: f64,
     /// C: the cup's own modes (their motion is in the cup, which is stiff and turned smooth) keep their computed radiation, times this,
@@ -65,7 +71,7 @@ pub struct Params {
     /// D (fitted to the strokes held by hand): a hand closed around the edge (kg/s), and how it grows with frequency (exponent)
     pub hand: f64, pub hand_f: f64,
     /// C: the hand covers this angle of the rim (rad): a pair's mode with a node under it rings on
-    pub hand_w: f64, pub hand_mix: f64,
+    pub hand_min: f64, pub hand_w: f64, pub hand_mix: f64,
     /// C (fitted to the strokes held by hand): the hand that only lies on the rim while the cymbal is struck: at 1 kHz (kg/s), growth with frequency
     pub mute: f64, pub mute_f: f64,
     /// D: what is heard falls off above this (Hz, 24 dB/octave): all the recordings, also the one that reaches 20 kHz, do
@@ -147,7 +153,7 @@ pub struct Friction {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { radii: &RADII, thick: 0.9e-3, cup: true, spot: None, speed: None, scrape_from: 0.30, scrape_to: 0.95, scrape_in: 0.07, scrape_fade: 0.7, loss: 0.55, loss_exp: 0.66, split: 0.002, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow4: 0.0, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_bite: 1.71, edge_wood: 2.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
+        Params { radii: &RADII, thick: 0.9e-3, cup: true, spot: None, speed: None, scrape_from: 0.30, scrape_to: 0.95, scrape_in: 0.07, scrape_fade: 0.7, loss: 0.55, loss_exp: 0.66, split: 0.002, split_even: 0.0, split_first: 0.0, uneven: 0.0, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow4: 0.0, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, hand_min: 0.5, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_bite: 1.71, edge_wood: 2.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
             finger: 30.0, bow_off: 1.5, bow_hz: 760.0, bow_heard: 0.0069, tilt_m: 0.33, tilt_hz: 4.0, tilt_d: 0.3,
             bow: Friction { high: 1.18, low: 0.29, fall: 3.0, lag: 1.5e-5, rough: 0.12, press: 3.6, speed: 0.8, rc: 8.0, r: 1.0, travel: 0.0, lean: 1.0, m: 0.01, k: 1.0e5, d: 20.0, rest: 0.0, rise: 0.7, wander: 0.6, steady: 0.0, loud: 2.5 },
             ball: Friction { high: 0.0, low: 0.0, fall: 0.0, lag: 1.0, rough: 0.0, press: 1.0, speed: 1.0, rc: 12.0, r: 0.69, travel: 0.18, lean: 1.0, m: 1.0, k: 0.0, d: 0.0, rest: 2.45, rise: 0.12, wander: 0.08, steady: 0.05, loud: 1.0 } }
@@ -218,6 +224,7 @@ pub struct Cymbal {
     top: usize, tick: usize, hands: [Hand; HANDS], turn: usize, scrape: Scrape, scr: Vec<f32>, rub: Rub, fing: Vec<f32>,
     light: bool, edge3: Vec<f32>, // the hand only lies on the rim (a muted stroke); its hold on each mode
     own: Vec<f32>, // 1: takes part in the flow, 0: a mode of the cup (stiff and strongly curved: it hardly meets the plate's waves)
+    press: (f64, f64), // a hand or mallet pressed on the rim: how hard now, and where it is heading (0..1; the Tamtam's CC64)
     steadied: bool, // the free hand on the rim beside the ball: until the next stroke
     sung: Vec<(usize, f32)>, // the modes the bow makes sing, and how loud they are heard otherwise
     pure: Vec<f32>, // each mode's computed sound / the averaged one in `out`
@@ -260,6 +267,8 @@ impl Cymbal {
             let f = m.f as f64 * tune; let split = if in_cup(i as u32) { p.cup_split } else { p.split };
             if m.n == 0 { l.push((i as u32, f, 1.0, 0.0)); continue; }
             let g = (0..4).map(|_| rnd(&mut rng)).sum::<f64>() * 0.866; // near-normal, variance 1
+            let g = if p.split_even > 0.0 { g + p.split_even * ((0.5 + 0.5 * g.abs()).copysign(g) - g) } else { g };
+            let (split, g) = if p.split_first > 0.0 && m.n == 1 && !md[..i].iter().any(|m| m.n == 1) { (p.split_first, 1.0) } else { (split, g) };
             let t = rnd(&mut rng) * std::f64::consts::PI;
             l.push((i as u32, f * (1.0 + 0.5 * split * g), t.cos(), t.sin()));
             l.push((i as u32, f * (1.0 - 0.5 * split * g), -t.sin(), t.cos()));
@@ -283,7 +292,7 @@ impl Cymbal {
         let z = || vec![0f32; n];
         let mut q = Cymbal {
             p, sr, dt, a, n, md, src: vec![u32::MAX; n], y: z(), v: z(), c: vec![1.0; n], s: z(), rate: vec![0.7; n], cd: z(), sd: z(), out: z(), iw: z(),
-            nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, edge3: z(), own: vec![1.0; n], met: false, fingers: false, pure: z(), leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
+            nd: vec![0; n], c0: z(), s0: z(), w: vec![1.0; n], edge2: z(), fing: z(), light: false, press: (0.0, 0.0), edge3: z(), own: vec![1.0; n], met: false, fingers: false, pure: z(), leans: 0, bent: z(), bowed: false, sung: vec![], steadied: false, thin: 1.0, tmp: z(), rod: Rod::new(&p, sr), nb: 0, b0: [0; NB + 1], fc: [0.0; NB], df: [0.0; NB],
             per: [0.0; NB], triads: vec![], losses: vec![], dy: vec![], dv: vec![], soft: 0, hann: std::array::from_fn(|i| 1.0 - (tau * (i as f64 + 0.5) / STEP as f64).cos() as f32), loud: vec![], rho: vec![0.0; n / CH], top: 0, tick: 0,
             hands: std::array::from_fn(|_| Hand { on: false, phi: z(), x: 0.0, v: 0.0, k: 0.0, alpha: 1.5, m: 0.05, c: 0.0, d_prev: 0.0, f: 0.0, age: 0, off: 0 }),
             turn: 0, scrape: Scrape::default(), scr: z(),
@@ -300,10 +309,12 @@ impl Cymbal {
             let o = ((1.0 - p.mix) * rad(e).1 + p.mix * p2[i]).sqrt() * if m.p < 0.0 { -1.0 } else { 1.0 };
             let (g, o) = if in_cup(e) { (p.cup_g * m.g as f64 + p.loss * (f / 1000.0).powf(p.loss_exp), p.cup_p * m.p as f64) } else { (g, o) };
             if in_cup(e) { q.own[k] = 0.0; }
+            // what is heard of a mode at one place: its direct sound and the room's reflections, each with its own phase
+            let o = if p.uneven > 0.0 { let x = (-(0.5 + 0.5 * rnd(&mut rng)).max(1e-3).ln()).sqrt(); o * (1.0 + p.uneven * ((f - 150.0) / 300.0).clamp(0.0, 1.0) * (x - 1.0)) } else { o };
             q.src[k] = e; q.set(k, tau * f, g, o, m.n, c0, s0); q.pure[k] = (rad(e).1.sqrt() / o.abs().max(1e-12)) as f32;
             let here = 1.0 + { let x = m.n as f64 * p.hand_w; if m.n == 0 { 0.0 } else { x.sin() / x } } * { let x = c0.atan2(s0); (2.0 * x).cos() };
             q.fing[k] = ((0.9 * edge(e) + 0.1 * w2[i]) * here) as f32; // finger tips: small, on the very rim
-            let here = here.max(0.5); // the soft hand has no sharp border
+            let here = here.max(p.hand_min); // the soft hand has no sharp border
             q.edge3[k] = (((1.0 - p.hand_mix) * edge(e) + p.hand_mix * w2[i]) * here) as f32 * (f / 1000.0).max(0.2).powf(p.mute_f) as f32;
             q.edge2[k] = (((1.0 - p.hand_mix) * edge(e) + p.hand_mix * w2[i]) * here) as f32 * (f / 1000.0).max(0.2).powf(p.hand_f) as f32;
         }
@@ -368,6 +379,7 @@ impl Cymbal {
         let mute = if self.hand_on && self.light { (0.5 * self.p.mute * self.dt) as f32 } else { 0.0 };
         let finger = if self.fingers { (self.p.finger * self.dt) as f32 } else { 0.0 };
         let mute = mute + if self.bowed { (0.5 * self.p.bow_off * self.dt) as f32 } else { 0.0 };
+        let hand = hand + (0.5 * self.p.hand * self.press.0 * self.dt) as f32;
         let hand = hand + if self.steadied { (0.5 * self.p.hand * self.rub.f.steady * self.dt) as f32 } else { 0.0 };
         let rest = if self.rub.on { (0.5 * self.rub.f.rest * self.dt) as f32 } else { 0.0 };
         let lean = if self.leans > 0 { (self.p.edge_rub * self.dt) as f32 } else { 0.0 };
@@ -712,6 +724,8 @@ impl Cymbal {
     }
     /// the other plate comes near (true) or is gone
     pub(crate) fn meet(&mut self, on: bool) { self.met = on; if on { self.sing(false); self.hand_on = false; self.wake(); self.flowing = false; self.rho.fill(0.0); self.dy.fill(0.0); self.dv.fill(0.0); self.turns(); } }
+    /// how hard a hand or a mallet is pressed on the rim (0..1), from now on, struck or not
+    pub(crate) fn lay(&mut self, x: f64) { self.press.1 = x; if self.silent { self.press.0 = x; } }
     pub(crate) fn energy(&self) -> f64 { 0.5 * self.y.iter().zip(&self.v).map(|(y, v)| (y * y + v * v) as f64).sum::<f64>() }
 
     fn knock(&mut self) {
@@ -802,6 +816,10 @@ impl Model for Cymbal {
         if self.silent { return 0.0; }
         if self.tick == 0 {
             if self.ahead { self.advance(STEP as u32); }
+            if self.press.0 != self.press.1 {
+                // the hand settles within about a third of a second
+                let d = self.press.1 - self.press.0; self.press.0 = if d.abs() < 1e-4 { self.press.1 } else { self.press.0 + d * (STEP as f64 * self.dt / 0.1) }; self.turns();
+            }
             self.cascade(); if self.silent { return 0.0; }
             if self.foresight && !self.met && self.top > self.soft { self.foresee(); }
         }

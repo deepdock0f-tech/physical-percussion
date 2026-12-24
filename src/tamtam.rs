@@ -12,9 +12,9 @@ use crate::tamtam_table::{RADII, T28, T32, T38};
 pub fn params() -> Params {
     Params {
         radii: &RADII, thick: 2.35e-3, cup: false, spot: Some([0.05, 0.47, 0.95]), speed: Some([3.3, 1.0]),
-        loss: 0.037, loss_exp: 0.484, split: 0.035, mix: 0.979, wide: 2.19, g_max: 3.98,
+        loss: 0.037, loss_exp: 0.484, split: 0.04, split_even: 1.0, split_first: 0.125, uneven: 0.8, mix: 0.979, wide: 2.19, g_max: 3.98,
         flow: 1380.0, flow_f: -0.105, flow4: 12.7, flow_max: 0.14,
-        hand: 1100.0, hand_f: 0.3, hand_mix: 0.9, hand_w: 0.35, mute: 100.0,
+        hand: 1000.0, hand_f: 0.8, hand_mix: 0.52, hand_min: 0.23, hand_w: 0.31,
         top_hz: 15000.0, gain: 0.013, hands_apart: 2.4,
         scrape_from: 0.286, scrape_to: 0.95, scrape_in: 0.05, scrape_fade: 0.1, scrape_step: 3.0e-5, scrape_v: 0.165,
         scrape_imp: 2.0e-4, scrape_t: 4.0e-5, scrape_give: 7.9e-4,
@@ -36,11 +36,14 @@ impl Model for Tamtam {
     fn strike(&mut self, s: Stroke) {
         // the scratch is number 1 (G) here as on the cymbal; there is no cup and no edge stroke
         if matches!(s.art, Art::Extra(i) if i != 1) { return; }
-        self.plate.strike(s);
+        // the hand's pressure is `press`'s, the same before and after a stroke
+        self.plate.strike(Stroke { art: if s.art == Art::Muted { Art::Hit } else { s.art }, hand: false, ..s });
     }
+    /// by the square: the upper half of the way fades the sound slowly, the lower end stops it
+    fn press(&mut self, x: f64) { self.plate.lay(x * x); }
     fn hold(&mut self, _: Option<Hold>) {}
     fn lift(&mut self) { self.plate.lift(); }
-    fn damp(&mut self) { self.plate.damp(); }
+    fn damp(&mut self) { self.plate.lay(1.0); }
     fn silence(&mut self) { self.plate.silence(); }
     fn is_silent(&self) -> bool { self.plate.is_silent() }
     fn tick(&mut self) -> f64 { self.plate.tick() }
@@ -76,10 +79,13 @@ mod tests {
         let mut last = 0.0;
         for v in [0.1, 0.3, 0.5, 0.7, 0.85, 1.0] { let mut t = Tamtam::new(1, SR); t.strike(st(Art::Hit, v, 0, 0.0)); let r = rms(&run(&mut t, 1.0)); assert!(r > 1.2 * last, "{v}: {r} {last}"); last = r; }
     }
+    /// the harder it is pressed the faster it fades, and even a firm hand at one place does not stop the whole at once
     #[test]
-    fn the_hand_stops_it() {
-        let mut t = Tamtam::new(1, SR); t.strike(st(Art::Hit, 0.6, 0, 0.0)); let a = rms(&run(&mut t, 1.0)[24000..]);
-        t.damp(); let x = run(&mut t, 2.0); assert!(rms(&x[84000..]) < 0.02 * a);
+    fn a_hand_fades_it_by_its_pressure() {
+        let left = |x: f64| { let mut t = Tamtam::new(1, SR); t.strike(st(Art::Hit, 0.6, 0, 0.0)); run(&mut t, 1.0); t.press(x); run(&mut t, 1.5); rms(&run(&mut t, 0.5)) };
+        let l: Vec<f64> = [0.0, 0.25, 0.5, 0.75, 1.0].iter().map(|&x| left(x)).collect();
+        assert!(l.windows(2).all(|w| w[1] < 0.9 * w[0]), "{l:?}");
+        assert!(l[4] < 0.2 * l[0] && l[4] > 0.01 * l[0], "{l:?}");
     }
     #[test]
     fn the_scratch_is_short_and_lifts_with_the_key() {
