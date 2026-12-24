@@ -62,11 +62,12 @@ const ACCENT: Color32 = Color32::from_rgb(214, 170, 92);
 /// `snap` maps a normalized value to an allowed one (the pedal: whole semitones). The arc starts at the default
 /// (centre for a pan).
 fn knob<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>) -> egui::Response {
-    knob_t(ui, label, p, setter, d, snap, None)
+    knob_t(ui, label, p, setter, d, snap, None, p.default_plain_value())
 }
 
 /// `text` replaces the value shown under the knob (with a warning colour when it says the value is limited).
-fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>, text: Option<(String, bool)>) -> egui::Response {
+/// `default` is what a double-click sets: the parameter's own default knows nothing of the slot's instrument.
+fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P, setter: &ParamSetter, d: f32, snap: Option<&dyn Fn(f32) -> f32>, text: Option<(String, bool)>, default: P::Plain) -> egui::Response {
     let label = label.into();
     let unnamed = label.is_empty();
     let w = (d + 30.0).max(68.0).max(KNOB_CELL.with(|c| c.get()));
@@ -92,7 +93,7 @@ fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P
         }
         if resp.drag_stopped() { setter.end_set_parameter(p); }
         if resp.double_clicked() {
-            setter.begin_set_parameter(p); setter.set_parameter_normalized(p, p.default_normalized_value()); setter.end_set_parameter(p);
+            set(setter, p, default);
         }
         let norm = p.unmodulated_normalized_value();
         let painter = ui.painter_at(rect.expand(5.0));
@@ -121,7 +122,8 @@ fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P
 
 fn set<P: Param>(setter: &ParamSetter, p: &P, v: P::Plain) { setter.begin_set_parameter(p); setter.set_parameter(p, v); setter.end_set_parameter(p); }
 
-/// A new instrument in a slot: its usual size, first beater and place on the stage (docs/SPEC.md §4f).
+/// A new instrument in a slot: every setting goes to the instrument's initial value (owner 2026-12-24), so nothing of the one before it stays.
+/// The MIDI channel and the keys are the slot's, not the instrument's: `add_slot` sets those.
 fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     set(setter, &sl.kind, k);
     if let Some(kind) = k.kind() {
@@ -133,7 +135,11 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.snares, true);
         set(setter, &sl.spread, (percussion_core::castanets::DEFAULT_SPREAD * percussion_core::castanets::SPREAD_MAX * 1000.0) as f32);
         set(setter, &sl.mute, kind.default_mute() as i32);
-        set(setter, &sl.humanize, 0.3);
+        // the same for every instrument: the parameter's own default
+        for p in [&sl.gain, &sl.distance, &sl.humanize, &sl.custom_hardness, &sl.custom_mass, &sl.custom_radius] { set(setter, p, p.default_plain_value()); }
+        for p in [&sl.muffle, &sl.distance_level] { set(setter, p, p.default_plain_value()); }
+        set(setter, &sl.roll_mode, sl.roll_mode.default_plain_value());
+        set(setter, &sl.roll_div, sl.roll_div.default_plain_value());
     }
 }
 
@@ -190,10 +196,13 @@ fn free_channel(p: &PercussionParams, except: usize) -> Option<i32> {
     (1..=16).find(|&c| !(0..MAX_SLOTS).any(|k| k != except && p.slots[k].kind.value() != KindP::Off && p.slots[k].channel.value() == c))
 }
 
-/// A slot that was Off now plays `k`: the instrument's usual settings, and a MIDI channel of its own when its channel is taken.
+/// A slot that was Off now plays `k`, as if the slot had never been used: the instrument's initial settings, C1, and the slot's own
+/// MIDI channel, or a free one when that is taken.
 fn add_slot(p: &PercussionParams, setter: &ParamSetter, slot: usize, k: KindP) {
     let sl = &p.slots[slot];
     set_kind(sl, setter, k);
+    set(setter, &sl.base, sl.base.default_plain_value());
+    set(setter, &sl.channel, sl.channel.default_plain_value());
     let taken = (0..MAX_SLOTS).any(|j| j != slot && p.slots[j].kind.value() != KindP::Off && p.slots[j].channel.value() == sl.channel.value());
     if taken { if let Some(c) = free_channel(p, slot) { set(setter, &sl.channel, c); } }
 }
@@ -506,15 +515,15 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         KNOB_CELL.with(|c| c.set(84.0));
                         // the snare's position at its top is Auto (the spot follows the dynamics, docs/SPEC.md §4b)
                         if kind == percussion_core::kind::Kind::Snare && sl.position.value() as f64 >= percussion_core::snare::POSITION_AUTO {
-                            knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)));
+                            knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)), kind.default_position() as f32);
                         } else {
-                            knob(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None);
+                            knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, None, kind.default_position() as f32);
                         }
                         if sl.roll_mode.value() == crate::RollModeP::Sync {
                             let t = format!("{} (sync)", DIV_NAMES[sl.roll_div.value() as usize]);
-                            knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, Some((t, false)));
+                            knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, Some((t, false)), kind.default_roll_rate() as f32);
                         } else {
-                            knob(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None);
+                            knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, None, kind.default_roll_rate() as f32);
                         }
                         knob(ui, RichText::new("Level").size(11.5), &sl.gain, setter, 44.0, None);
                         knob(ui, RichText::new("Humanize").size(11.5), &sl.humanize, setter, 44.0, None);
@@ -537,11 +546,11 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         // the Piatti's is a sustain pedal: the same values, named from the other side (docs/SPEC.md §4h)
                         if kind.hand_waits() {
                             let t = if sl.mute.value() >= 64 { "On" } else { "Off" };
-                            knob_t(ui, with_cc("Sustain", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t.to_string(), false)))
+                            knob_t(ui, with_cc("Sustain", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t.to_string(), false)), kind.default_mute() as i32)
                                 .on_hover_text("As a sustain pedal. On (64–127): rings on after the key is released. Off (0–63): the sound stops when the key is released.");
                         } else if kind.hand_gradual() {
                             let v = sl.mute.value(); let t = if v >= 64 { "Off".to_string() } else { format!("{} %", (64 - v) * 100 / 64) };
-                            knob_t(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t, false)))
+                            knob_t(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t, false)), kind.default_mute() as i32)
                                 .on_hover_text("A hand or mallet pressed on the metal. 64–127: off, rings. From 63 down to 0: harder and harder, so the sound fades faster.");
                         } else { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
                             "A hand on the instrument. On (0–63): stops the sound, strokes are muted. Off (64–127): rings."
@@ -563,7 +572,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                 Tab::Spatial => {
                     ui.horizontal_top(|ui| {
                         KNOB_CELL.with(|c| c.set(96.0));
-                        knob(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None);
+                        knob_t(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None, None, kind.default_pan() as f32);
                         ui.vertical(|ui| {
                             knob(ui, RichText::new("Distance").size(11.5), &sl.distance, setter, 48.0, None);
                             let mut b = sl.distance_level.value();
@@ -603,10 +612,37 @@ mod tests {
         fn set_state(&self, _s: nice_plug::prelude::PluginState) {}
         fn request_restart(&self) {}
     }
+    /// every slot taken, as the tests of a rack in use want it
+    fn full() -> PercussionParams { PercussionParams::with_slots(percussion_core::rack::default_config()) }
+
+    /// A new plugin holds no instrument; the first one added goes to slot 1 on channel 1 with its usual settings, and the last can be removed again.
+    #[test]
+    fn starts_empty_and_takes_instruments() {
+        let p = PercussionParams::default();
+        let fake = Fake; let setter = ParamSetter::new(&fake);
+        // the words on the screen
+        let words = || {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(WINDOW.0, WINDOW.1))), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| { draw(ui, &p, &setter, None); });
+            out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("|")
+        };
+        assert!(words().contains("0 / 12 slots") && !words().contains("SLOT 01"), "{}", words());
+        add_slot(&p, &setter, 0, KindP::Piatti);
+        add_slot(&p, &setter, 1, KindP::Snare);
+        let (a, b) = (&p.slots[0], &p.slots[1]);
+        assert_eq!((a.kind.value(), a.channel.value(), a.mute.value()), (KindP::Piatti, 1, 0));
+        assert_eq!((b.kind.value(), b.channel.value(), b.size.value(), b.position.value(), b.roll_rate.value()), (KindP::Snare, 2, 1, 1.0, 8.0));
+        assert!((a.pan.value() + 0.7).abs() < 1e-6 && (b.pan.value() + 0.5).abs() < 1e-6);
+        assert!(words().contains("2 / 12 slots") && words().contains("SLOT 01"), "{}", words());
+        for k in 0..2 { set(&setter, &p.slots[k].kind, KindP::Off); }
+        assert!(words().contains("0 / 12 slots"));
+    }
+
     /// Lay the editor out without a window and check the selected slot's panel fits it (the instrument list on the left scrolls).
     #[test]
     fn editor_fits_the_window() {
-        let p = PercussionParams::default();
+        let p = full();
         let fake = Fake; let setter = ParamSetter::new(&fake);
         for (custom, tab) in [(false, Tab::Playing), (true, Tab::Playing), (true, Tab::Spatial), (true, Tab::Keys)] {
             if custom { set(&setter, &p.slots[0].beater, MAX_BEATERS as i32); }
@@ -630,7 +666,7 @@ mod tests {
     /// A still window asks for no more frames, and the frames egui asks for after a click are enough to show its result.
     #[test]
     fn no_repaint_while_nothing_changes() {
-        let p = PercussionParams::default();
+        let p = full();
         let fake = Fake; let setter = ParamSetter::new(&fake);
         let ctx = egui::Context::default();
         style(&ctx);
@@ -663,7 +699,7 @@ mod tests {
     /// A new instrument brings its usual size, first beater and stage place.
     #[test]
     fn choosing_an_instrument() {
-        let p = PercussionParams::default();
+        let p = full();
         let fake = Fake; let setter = ParamSetter::new(&fake);
         let sl = &p.slots[11];
         set_kind(sl, &setter, KindP::GranCassa);
@@ -671,12 +707,39 @@ mod tests {
         assert!((sl.pan.value() + 0.8).abs() < 1e-6);
     }
 
+    /// An instrument put into a used slot starts from its initial values, whatever the one before it was set to.
+    #[test]
+    fn a_new_instrument_keeps_nothing_of_the_old() {
+        let fake = Fake; let setter = ParamSetter::new(&fake);
+        let values = |p: &PercussionParams| -> Vec<(String, f32)> {
+            p.param_map().into_iter().filter(|(id, _, _)| id.ends_with("_1")).map(|(id, ptr, _)| (id, unsafe { ptr.unmodulated_normalized_value() })).collect()
+        };
+        for (i, &new) in KIND_P.iter().enumerate().skip(1) {
+            let old = if new == KindP::GranCassa { KindP::Piatti } else { KindP::GranCassa };
+            // the reference: a slot that never held anything else
+            let clean = PercussionParams::default();
+            add_slot(&clean, &setter, 0, new);
+            for replace in [false, true] {
+                let p = PercussionParams::default();
+                add_slot(&p, &setter, 0, old);
+                for (id, ptr, _) in p.param_map() {
+                    // everything moved away from its default; the instrument itself and, when it is only replaced, the slot's channel and keys stay
+                    if id.ends_with("_1") && id != "kind_1" && !(replace && (id == "ch_1" || id == "base_1")) {
+                        unsafe { let v = if ptr.default_normalized_value() > 0.5 { 0.1 } else { 0.9 }; fake.raw_set_parameter_normalized(ptr, v); }
+                    }
+                }
+                if replace { set_kind(&p.slots[0], &setter, new); } else { set(&setter, &p.slots[0].kind, KindP::Off); add_slot(&p, &setter, 0, new); }
+                assert_eq!(values(&p), values(&clean), "{} (replace: {replace})", KIND_NAMES[i]);
+            }
+        }
+    }
+
     /// Duplicate goes to the first Off slot on a free MIDI channel; Add takes a free channel when the slot's own is in use.
     #[test]
     fn duplicate_and_add() {
-        let p = PercussionParams::default();
+        let p = full();
         let fake = Fake; let setter = ParamSetter::new(&fake);
-        assert!(duplicate_slot(&p, &setter, 0).is_none()); // the twelve instruments fill the default slots
+        assert!(duplicate_slot(&p, &setter, 0).is_none()); // all twelve slots are taken
         set(&setter, &p.slots[11].kind, KindP::Off);
         set(&setter, &p.slots[0].beater, 2);
         set(&setter, &p.slots[0].muffle, true);
@@ -687,17 +750,17 @@ mod tests {
         assert_eq!(b.channel.value(), 12); // 1..11 are taken
         assert!(duplicate_slot(&p, &setter, 0).is_none()); // no Off slot left
         set(&setter, &p.slots[11].kind, KindP::Off);
-        set(&setter, &p.slots[11].channel, 1);
+        set(&setter, &p.slots[1].channel, 12); // slot 12's own channel is taken: the lowest free one
         add_slot(&p, &setter, 11, KindP::Triangle);
-        assert_eq!((p.slots[11].kind.value(), p.slots[11].channel.value()), (KindP::Triangle, 12));
+        assert_eq!((p.slots[11].kind.value(), p.slots[11].channel.value()), (KindP::Triangle, 2));
     }
 
-    /// GUI_SNAPSHOT=path.png: draw the editor (3 drums, with the banner) into a PNG with a small software rasteriser,
+    /// GUI_SNAPSHOT=path.png: draw the editor (every slot taken; GUI_EMPTY=1: as a new plugin opens) into a PNG with a small software rasteriser,
     /// so the layout can be looked at without a host.
     #[test]
     fn snapshot() {
         let Ok(path) = std::env::var("GUI_SNAPSHOT") else { return };
-        let p = PercussionParams::default();
+        let p = if std::env::var("GUI_EMPTY").is_ok() { PercussionParams::default() } else { full() };
         let fake = Fake; let setter = ParamSetter::new(&fake);
         if std::env::var("GUI_SNARE").is_ok() { set_kind(&p.slots[0], &setter, crate::KindP::Snare); }
         if let Some(k) = std::env::var("GUI_KIND").ok().and_then(|k| k.parse::<usize>().ok()) { set_kind(&p.slots[0], &setter, KIND_P[k]); }
