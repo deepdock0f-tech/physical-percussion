@@ -12,7 +12,7 @@ use crate::tamtam_table::{RADII, T28, T32, T38};
 pub fn params() -> Params {
     Params {
         radii: &RADII, thick: 2.35e-3, cup: false, spot: Some([0.05, 0.47, 0.95]), speed: Some([3.3, 1.0]),
-        loss: 0.037, loss_exp: 0.484, split: 0.04, split_even: 1.0, split_first: 0.125, uneven: 0.8, mix: 0.979, wide: 2.19, g_max: 3.98,
+        loss: 0.037, loss_exp: 0.484, split: 0.04, split_even: 1.0, split_first: 0.125, uneven: 0.8, mix: 0.979, mix_low: 0.25, wide: 2.19, g_max: 3.98,
         flow: 1380.0, flow_f: -0.105, flow4: 12.7, flow_max: 0.14,
         hand: 1000.0, hand_f: 0.8, hand_mix: 0.52, hand_min: 0.23, hand_w: 0.31,
         top_hz: 15000.0, gain: 0.013, hands_apart: 2.4,

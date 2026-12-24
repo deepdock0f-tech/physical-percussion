@@ -48,6 +48,8 @@ pub struct Params {
     pub uneven: f64,
     /// D: share of the radiation that a mode takes from its neighbours in frequency
     pub mix: f64,
+    /// C: below 150 Hz a mode keeps its own radiation and borrows only this share of its neighbours' (power); 0: as above
+    pub mix_low: f64,
     /// C: the cup's own modes (their motion is in the cup, which is stiff and turned smooth) keep their computed radiation, times this,
     /// and their pairs are further apart
     pub cup_g: f64, pub cup_p: f64, pub cup_split: f64,
@@ -153,7 +155,7 @@ pub struct Friction {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { radii: &RADII, thick: 0.9e-3, cup: true, spot: None, speed: None, scrape_from: 0.30, scrape_to: 0.95, scrape_in: 0.07, scrape_fade: 0.7, loss: 0.55, loss_exp: 0.66, split: 0.002, split_even: 0.0, split_first: 0.0, uneven: 0.0, mix: 0.8, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow4: 0.0, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, hand_min: 0.5, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_bite: 1.71, edge_wood: 2.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
+        Params { radii: &RADII, thick: 0.9e-3, cup: true, spot: None, speed: None, scrape_from: 0.30, scrape_to: 0.95, scrape_in: 0.07, scrape_fade: 0.7, loss: 0.55, loss_exp: 0.66, split: 0.002, split_even: 0.0, split_first: 0.0, uneven: 0.0, mix: 0.8, mix_low: 0.0, cup_g: 1.4, cup_p: 1.4, cup_split: 0.013, cup_r: 0.25, cup_in: 0.057, cup_out: 0.067, cup_speed: 0.82, wide: 1.4, g_max: 0.31, flow: 2.7e5, flow_f: -0.52, flow4: 0.0, flow_max: 0.72, hand: 14.0, hand_f: 0.0, hand_w: 0.35, hand_mix: 0.6, hand_min: 0.5, mute: 5.0, mute_f: 0.2, top_hz: 13500.0, gain: 0.021, hands_apart: 2.4, stick_gain: 0.286, stick_eta: 0.009, stick_at: 0.754, edge_speed: 1.57, edge_h: 0.849, edge_pure: 1.0, edge_bite: 1.71, edge_wood: 2.0, edge_m: 18.0, edge_rc: 23.3, edge_stay: 0.1, edge_rub: 2.94e-4, edge_tilt: 0.0, edge_half: 2.5e-3, grip_at: 0.39, grip: 27.0, scrape_v: 0.16, scrape_step: 0.03e-3, scrape_imp: 1.8e-4, scrape_rough: 1.0, scrape_t: 9.0e-5, scrape_give: 1.2e-4, ball_m: 0.03, ball_k: 3.0e4, ball_d: 14.0, ball_high: 1.5, ball_low: 0.735, ball_n: 6.0, ball_v: 0.0485, ball_sway: 0.13, ball_dig: 0.29, ball_rough: 0.054, ball_soft: 8.0e-5, ball_push: 77.0, ball_thud: 0.0,
             finger: 30.0, bow_off: 1.5, bow_hz: 760.0, bow_heard: 0.0069, tilt_m: 0.33, tilt_hz: 4.0, tilt_d: 0.3,
             bow: Friction { high: 1.18, low: 0.29, fall: 3.0, lag: 1.5e-5, rough: 0.12, press: 3.6, speed: 0.8, rc: 8.0, r: 1.0, travel: 0.0, lean: 1.0, m: 0.01, k: 1.0e5, d: 20.0, rest: 0.0, rise: 0.7, wander: 0.6, steady: 0.0, loud: 2.5 },
             ball: Friction { high: 0.0, low: 0.0, fall: 0.0, lag: 1.0, rough: 0.0, press: 1.0, speed: 1.0, rc: 12.0, r: 0.69, travel: 0.18, lean: 1.0, m: 1.0, k: 0.0, d: 0.0, rest: 2.45, rise: 0.12, wander: 0.08, steady: 0.05, loud: 1.0 } }
@@ -306,7 +308,8 @@ impl Cymbal {
         for (i, &(e, f, c0, s0)) in l.iter().enumerate() {
             let k = CH + i; let m = &md[e as usize];
             let g = (1.0 - p.mix) * rad(e).0 + p.mix * g2[i] + p.loss * (f / 1000.0).max(0.2).powf(p.loss_exp); // the felts keep the slowest modes from ringing longer
-            let o = ((1.0 - p.mix) * rad(e).1 + p.mix * p2[i]).sqrt() * if m.p < 0.0 { -1.0 } else { 1.0 };
+            let heard = if p.mix_low > 0.0 && f < 150.0 { rad(e).1 + p.mix_low * p2[i] } else { (1.0 - p.mix) * rad(e).1 + p.mix * p2[i] };
+            let o = heard.sqrt() * if m.p < 0.0 { -1.0 } else { 1.0 };
             let (g, o) = if in_cup(e) { (p.cup_g * m.g as f64 + p.loss * (f / 1000.0).powf(p.loss_exp), p.cup_p * m.p as f64) } else { (g, o) };
             if in_cup(e) { q.own[k] = 0.0; }
             // what is heard of a mode at one place: its direct sound and the room's reflections, each with its own phase

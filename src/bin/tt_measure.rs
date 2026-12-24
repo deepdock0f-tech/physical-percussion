@@ -23,7 +23,7 @@ fn main() {
             "roll" => { let n = (x[1] * x[4]) as usize; for i in 0..n { let u = (i as f64 / n as f64).powf(x.get(5).copied().unwrap_or(1.0)); let j = 0.02 * ((i * 7919 % 101) as f64 / 50.0 - 1.0); ev.push((x[0] + (i as f64 + j.max(0.0)) / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, 1.0 / x[4], art, b)); } }
             "spot0" => p.spot.as_mut().unwrap()[0] = x[0], "spot" => p.spot.as_mut().unwrap()[1] = x[0], "spot1" => p.spot.as_mut().unwrap()[2] = x[0],
             _ => *(match k {
-                "loss" => &mut p.loss, "loss_exp" => &mut p.loss_exp, "split" => &mut p.split, "split_even" => &mut p.split_even, "uneven" => &mut p.uneven, "mix" => &mut p.mix, "wide" => &mut p.wide, "g_max" => &mut p.g_max,
+                "loss" => &mut p.loss, "loss_exp" => &mut p.loss_exp, "split" => &mut p.split, "split_even" => &mut p.split_even, "uneven" => &mut p.uneven, "mix" => &mut p.mix, "mix_low" => &mut p.mix_low, "wide" => &mut p.wide, "g_max" => &mut p.g_max,
                 "flow" => &mut p.flow, "flow_f" => &mut p.flow_f, "flow4" => &mut p.flow4, "flow_max" => &mut p.flow_max, "hand" => &mut p.hand, "hand_f" => &mut p.hand_f, "hand_mix" => &mut p.hand_mix,
                 "hand_min" => &mut p.hand_min, "hand_w" => &mut p.hand_w, "mute" => &mut p.mute, "mute_f" => &mut p.mute_f, "top_hz" => &mut p.top_hz, "gain" => &mut p.gain, "apart" => &mut p.hands_apart,
                 "scrape_v" => &mut p.scrape_v, "scrape_imp" => &mut p.scrape_imp, "scrape_rough" => &mut p.scrape_rough, "scrape_step" => &mut p.scrape_step, "scrape_t" => &mut p.scrape_t,
