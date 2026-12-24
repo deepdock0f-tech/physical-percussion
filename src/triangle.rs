@@ -42,13 +42,13 @@ pub struct Params {
     pub vary: f64, pub vary_angle: f64,
     /// A: length of the beater (m); D: where it strikes and where it is held (share of the length from the tip); loss in the hand there (kg/s)
     pub rod: f64, pub at: f64, pub held: f64, pub grip: f64,
-    /// level only
+    /// level only: output per Pa at 1 m (docs/TRIANGLE.md §6)
     pub gain: f64,
 }
 impl Default for Params {
     fn default() -> Self {
         Params { loop_loss: 0.23, steel: 0.12, hand: 5.9, hand_f: 0.34, hand_mix: 0.75, hand_t: 0.012, speed: 2.5, speed_e: 2.0, angle: 0.75, flat: 0.06, roll: 0.45, roll_vary: 0.9, vary: 0.008, vary_angle: 0.04,
-            rod: 0.225, at: 0.14, held: 0.85, grip: 10.0, gain: 0.035 }
+            rod: 0.225, at: 0.14, held: 0.85, grip: 10.0, gain: 0.0141 }
     }
 }
 
