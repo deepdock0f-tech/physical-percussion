@@ -322,8 +322,8 @@ impl Kind {
             Kind::Castanets => 28.0,
             // turns a second (the owner's recording: 5.2 times to and fro)
             Kind::SleighBells => 10.5,
-            // turns a second (the owner's recordings: 17.6 and 18.6)
-            Kind::Tambourine => 17.6, _ => 14.0 }
+            // turns a second (the owner's recordings: 16.7)
+            Kind::Tambourine => 16.7, _ => 14.0 }
     }
 
     pub fn default_size(self) -> u8 {

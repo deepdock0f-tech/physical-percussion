@@ -84,20 +84,24 @@ impl Default for Params {
 
 /// A movement along one line: pieces of fifth order (no jump in speed or force), one after the other.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Path { c: [f64; 6], t: f64, len: f64, next: [(f64, f64); 2], pub(crate) x: f64, pub(crate) v: f64, a: f64 }
+pub(crate) struct Path { c: [f64; 6], t: f64, len: f64, next: [(f64, f64); 2], pub(crate) x: f64, pub(crate) v: f64, pub(crate) a: f64, end: f64 }
 impl Path {
-    fn go(&mut self, to: f64, len: f64) {
-        let (x, v, a, t) = (self.x, self.v, self.a, len); let d = to - x - v * t - 0.5 * a * t * t; let e = -v - a * t; let g = -a;
+    fn go(&mut self, to: f64, len: f64) { self.go_on(to, len, 0.0); }
+    /// ... to a place where it turns round with an acceleration `end`
+    fn go_on(&mut self, to: f64, len: f64, end: f64) {
+        let (x, v, a, t) = (self.x, self.v, self.a, len); let d = to - x - v * t - 0.5 * a * t * t; let e = -v - a * t; let g = end - a; self.end = end;
         self.c = [x, v, 0.5 * a, (10.0 * d - 4.0 * e * t + 0.5 * g * t * t) / t.powi(3), (-15.0 * d + 7.0 * e * t - g * t * t) / t.powi(4), (6.0 * d - 3.0 * e * t + 0.5 * g * t * t) / t.powi(5)];
         self.t = 0.0; self.len = len;
     }
     /// now to a place in a time, then on to up to two more (time 0 = none)
     pub(crate) fn play(&mut self, first: (f64, f64), next: [(f64, f64); 2], jerk: f64) { self.a += jerk * (first.0 - self.x) / first.1.powi(2); self.go(first.0, first.1); self.next = next; }
+    /// to the far side of a swing in a time, as a pendulum goes: the pull back is strongest where it turns round. Then, if no other swing comes, to rest.
+    pub(crate) fn swing(&mut self, to: f64, len: f64, rest: f64) { self.go_on(to, len, -to * (std::f64::consts::PI / len).powi(2)); self.next = [(0.0, rest), (0.0, 0.0)]; }
     pub(crate) fn step(&mut self, dt: f64) {
         if self.len == 0.0 { return; }
         self.t += dt;
         if self.t >= self.len {
-            self.x = self.c.iter().rev().fold(0.0, |s, c| s * self.len + c); self.v = 0.0; self.a = 0.0; let n = self.next[0]; self.next = [self.next[1], (0.0, 0.0)];
+            self.x = self.c.iter().rev().fold(0.0, |s, c| s * self.len + c); self.v = 0.0; self.a = self.end; let n = self.next[0]; self.next = [self.next[1], (0.0, 0.0)];
             if n.1 > 0.0 { self.go(n.0, n.1); } else { self.len = 0.0; }
             return;
         }

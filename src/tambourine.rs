@@ -74,8 +74,10 @@ pub struct Params {
     pub pad: f64,
     /// speed of the fingertips at the highest velocity (m/s), exponent; their weight comes from the beater
     pub speed: f64, pub soft: f64,
-    /// shake: angle to each side (rad) and way (m) at the highest velocity, exponent; how much one turn differs from the next
-    pub shake: f64, pub push: f64, pub nod: f64, pub soft_shake: f64, pub uneven: f64,
+    /// shake: angle to each side (rad) at the highest velocity; how far the axis passes from the middle (m); what the wrist and the
+    /// elbow add a quarter of the way ahead: a turn across it (share), a way (m a rad);
+    /// exponent; how much one turn differs from the next
+    pub shake: f64, pub push: f64, pub nod: f64, pub elbow: f64, pub soft_shake: f64, pub uneven: f64,
     /// thumb roll: bounces a second, their unevenness (share), force at the highest velocity (N), time of one (s), share of the force that
     /// the rubbing gives the shell directly (not by way of the head), exponent
     pub thumb: f64, pub thumb_uneven: f64, pub thumb_force: f64, pub thumb_t: f64, pub thumb_rub: f64, pub soft_thumb: f64,
@@ -87,6 +89,8 @@ pub struct Params {
     pub bend_damp: f64, pub bend: f64,
     /// D: the jingles are not quite round, so that the modes that would hardly sound do: pressure x distance per modal velocity, at least
     pub leak: f64,
+    /// C: friction on the pin, against which the turning throws the jingles outward
+    pub pin: f64,
     /// D: how much the free way differs from pair to pair
     pub odd: f64,
     /// output per Pa at 1 m (docs/LEVELS.md)
@@ -96,7 +100,7 @@ impl Default for Params {
     fn default() -> Self {
         Params { play: 0.0022, slots: 0.405, back: 1.0, back_wood: 0.656, slow: 0.0297, press_s: 0.00124, drag: 2.01, touch: 0.000149, touch_wood: 0.000164, loss: 6.31, loss_khz: 0.496, lying: 1.65, apart: 0.022, spread: 0.025,
             air: 4200.0, air_loss: 2500.0, air_level: 1.3, choke: 0.0727, jingles: 0.0, level: LEVEL, head: -7.0, head_loss: 7.71, head_damp: 0.00516, hold: 42.5, hold_damp: 0.563, hand: 0.0429, lean: 45.0, speed: 8.44, soft: 1.2,
-            shake: 0.32, push: 0.0183, nod: 0.868, soft_shake: 1.0, uneven: 0.194, thumb: 41.3, thumb_uneven: 0.207, thumb_force: 10.8, thumb_t: 0.0109, thumb_rub: 1.27, soft_thumb: 1.0, slip: 0.688, palm: 165.0, palm_hold: 93.3, bend_damp: 0.0252, bend: 1.47, leak: 2.15, odd: 0.129, pad: 0.00196, gain: 0.0141 }
+            shake: 0.75, push: 0.02, nod: 0.55, elbow: 0.0, soft_shake: 1.0, uneven: 0.15, thumb: 41.3, thumb_uneven: 0.207, thumb_force: 10.8, thumb_t: 0.0109, thumb_rub: 1.27, soft_thumb: 1.0, slip: 0.688, palm: 165.0, palm_hold: 93.3, bend_damp: 0.0252, bend: 1.47, leak: 2.15, pin: 0.2, odd: 0.129, pad: 0.00196, gain: 0.0141 }
     }
 }
 
@@ -120,7 +124,7 @@ const LINE: [f64; MODES] = [1.0, 0.989, 1.012, 1.018, 1.0, 0.985, 1.0, 0.97, 1.0
 pub struct Tambourine {
     p: Params, body: &'static Body, head: &'static [Head], radius: f64, sr: f64, dt: f64,
     /// the hand's own movement: turn about the axis through the grip, way along the drum's axis
-    turn: Path, other: Path, way: Path, side: f64,
+    turn: Path, /** the turn across it, the way along the drum's axis: place and speed */ across: [f64; 2], way: [f64; 2], /** seconds a radian of the swing */ beat: f64, side: f64,
     /// the shell on the hand: way and two tilts (per metre of the rim), their speeds, force gathered since the last look
     sh: [f64; 3], shv: [f64; 3], force: [f64; 3], heavy: [f64; 3], /** the shell's bending, cos and sin of 2 and 3 times the angle: way, speed (m, m/s at the rim), force */ bow: [f64; 4], bowv: [f64; 4], bowf: [f64; 4], under_head: [f64; 2], lean: f64, palm: f64,
     // the head's modes: speed and place x frequency
@@ -183,7 +187,7 @@ impl Tambourine {
         let give = |h: &[[f32; LANES]; SPEEDS], w: fn(&crate::tambourine_table::Mode) -> f32| -> [f64; SPEEDS] { std::array::from_fn(|s| (0..MODES).map(|k| audible(k) * (h[s][k] * w(&JINGLE[k])).powi(2) as f64).sum()) };
         let (give, give_wood) = (give(&hit, |m| m.edge), give(&hit_wood, |m| m.seat));
         let nm = head.len(); let mut t = Tambourine {
-            p, body, head, radius, sr, dt: step as f64 / sr, turn: Path::default(), other: Path::default(), way: Path::default(), side: 1.0, sh: [0.0; 3], shv: [0.0; 3], force: [0.0; 3], heavy: [1.0; 3], bow: [0.0; 4], bowv: [0.0; 4], bowf: [0.0; 4], under_head: [0.0; 2], lean: 1.0, palm: 0.0,
+            p, body, head, radius, sr, dt: step as f64 / sr, turn: Path::default(), across: [0.0; 2], way: [0.0; 2], beat: 0.0, side: 1.0, sh: [0.0; 3], shv: [0.0; 3], force: [0.0; 3], heavy: [1.0; 3], bow: [0.0; 4], bowv: [0.0; 4], bowf: [0.0; 4], under_head: [0.0; 2], lean: 1.0, palm: 0.0,
             hq: vec![0.0; nm], hv: vec![0.0; nm], hc: vec![0.0; nm], hs: vec![0.0; nm], hg: vec![1.0; nm], hp: vec![0.0; nm], hw: vec![0.0; nm], under: vec![0.0; nm], head_on: false,
             finger: Finger::default(), stuck: 0.0, thumb: None, to_thumb: 0.0, thumb_at: 0.0, slips: 0, press: 0.0, press_t: 1.0, press_f: 0.0,
             pairs, re: z, im: z, cs, sn, out, at, at_sin, at_wood: [[[0.0; LANES]; 2]; 2 * MAX_PAIRS], edge: std::array::from_fn(|k| JINGLE.get(k).map_or(0.0, |m| m.edge)), seat: std::array::from_fn(|k| JINGLE.get(k).map_or(0.0, |m| m.seat)),
@@ -211,7 +215,7 @@ impl Tambourine {
     fn shell(&self, c: f64, s: f64) -> (f64, f64) {
         let r = self.body.radius; let b = around_rim(c, s); let (mut x, mut v) = (0.0, 0.0); for k in 0..4 { x += self.bow[k] * b[k]; v += self.bowv[k] * b[k]; }
         // the shake turns the shell about the axis through the grip and the middle
-        (self.sh[0] + r * ((self.sh[1] + self.other.x) * c + (self.sh[2] + self.turn.x) * s) + self.way.x + x, self.shv[0] + r * ((self.shv[1] + self.other.v) * c + (self.shv[2] + self.turn.v) * s) + self.way.v + v)
+        (self.sh[0] + r * ((self.sh[1] + self.across[0]) * c + (self.sh[2] + self.turn.x) * s) + self.way[0] + x, self.shv[0] + r * ((self.shv[1] + self.across[1]) * c + (self.shv[2] + self.turn.v) * s) + self.way[1] + v)
     }
     /// where a pair lies along its pin: on the slot's lower side, or on the head's side when the head faces down
     fn home(&self, j: usize) -> f64 { if self.lean < 0.0 { self.pairs[j].play } else { 0.0 } }
@@ -246,9 +250,13 @@ impl Tambourine {
         q.wait = 1 + ((rnd(&mut self.rng) * 0.5 + 0.5) * (2 * self.step - 1) as f64) as u32;
         let (z0, v0) = self.shell(q.cos, q.sin); let z0 = z0 + v0 * (self.step - self.n) as f64 / self.sr;
         const M: f64 = JINGLE_MASS; let inertia = M * JINGLE_R * JINGLE_R / 4.0;
-        let drag = 1.0 - p.drag * dt; let fall = G * self.lean * dt;
+        let drag = 1.0 - p.drag * dt; let turned = self.turn.x.sin(); let fall = G * (self.lean + turned) * dt;
+        // the shake turns the slot with the shell: how it leans along the rim and outward, and how fast
+        let (la, lb) = (self.turn.x * q.cos - self.across[0] * q.sin, self.turn.x * q.sin + self.across[0] * q.cos); let (wa, wb) = (self.turn.v * q.cos - self.across[1] * q.sin, self.turn.v * q.sin + self.across[1] * q.cos);
+        // and throws the jingles away from its axis against the pin, where they rub
+        let grip = p.pin * self.turn.v * self.turn.v * self.body.radius * q.sin.abs() * dt;
         for d in [&mut q.lower, &mut q.upper] {
-            d.vz = v0 + (d.vz - v0) * drag - fall; d.va *= drag; d.vb *= drag; d.z += d.vz * dt; d.a += d.va * dt; d.b += d.vb * dt; d.lies *= 1.0 - 60.0 * dt;
+            let u = (d.vz - v0) * drag; d.vz = v0 + u - u.clamp(-grip, grip) - fall; d.va = wa + (d.va - wa) * drag; d.vb = wb + (d.vb - wb) * drag; d.z += d.vz * dt; d.a += d.va * dt; d.b += d.vb * dt; d.lies *= 1.0 - 60.0 * dt;
         }
         let fallen = [q.lower.z, q.upper.z];
         // jingle on jingle: the edges meet where the tilts bring them closest
@@ -286,7 +294,7 @@ impl Tambourine {
         for (top, d) in [(false, &mut q.lower), (true, &mut q.upper)] {
             let g = if top { -1.0 } else { 1.0 }; let wall = z0 + if top { q.play } else { 0.0 };
             for side in [1.0, -1.0] { for out in [0.004, -0.004] {
-                let x = side * SEAT; let depth = -g * (d.z + x * d.a + out * d.b - wall); if depth <= 0.0 { continue; }
+                let x = side * SEAT; let (wall, v0) = (wall + x * la + out * lb, v0 + x * wa + out * wb); let depth = -g * (d.z + x * d.a + out * d.b - wall); if depth <= 0.0 { continue; }
                 let inv = 1.0 / M + (x * x + out * out) / inertia; let push = 0.8 * depth / inv; d.z += g * push / M; d.a += g * push * x / inertia; d.b += g * push * out / inertia;
                 let at = self.at_wood[2 * i + top as usize][(side < 0.0) as usize]; let u = -g * (d.vz + x * d.va + out * d.vb - v0); let row = speed(u); if u > CALM { calm = 0.0; }
                 let u = u - g * self.ringing(2 * i + top as usize, &at, row, true).0;
@@ -334,13 +342,9 @@ impl Model for Tambourine {
         let p = self.p; let v = s.vel.clamp(0.0, 1.0); if v <= 0.0 { return; } self.wake();
         let palm = if s.art == Art::Muted { 1.0 } else { 0.0 }; if palm != self.palm { self.palm = palm; self.losses(); }
         if s.in_roll || s.roll_interval > 0.0 {
-            // the shake: the head upright, turned to and fro about the grip like a door knob, with a little push of the elbow
-            self.lean = 0.25; let k = v.powf(p.soft_shake); let len = s.roll_interval.clamp(0.02, 0.4); let far = (len * 17.6).min(1.6);
-            let a = p.shake * k * far * (1.0 + p.uneven * around(&mut self.rng)).max(0.3); self.side = -self.side;
-            self.turn.play((self.side * a, len), [(0.0, 0.12), (0.0, 0.0)], 0.0);
-            let w = p.push * k * far * (1.0 + p.uneven * around(&mut self.rng)); self.way.play((self.side * w, 0.5 * len), [(-self.side * w, len), (0.0, 0.12)], 0.0);
-            // the wrist does not turn about one axis alone: it nods too, a quarter of the way behind
-            let b = p.nod * p.shake * k * far * (1.0 + p.uneven * around(&mut self.rng)); self.other.play((self.side * b, 0.5 * len), [(-self.side * b, len), (0.0, 0.12)], 0.0); return;
+            // the shake: the head upright, turned to and fro about the forearm like a door knob
+            self.lean = 0.25; let len = s.roll_interval.clamp(0.02, 0.4); let far = v.powf(p.soft_shake) * (len * 16.7).min(1.6); self.side = -self.side; self.beat = len / std::f64::consts::PI;
+            self.turn.swing(self.side * p.shake * far * (1.0 + p.uneven * around(&mut self.rng)).max(0.3), len, 0.12); return;
         }
         self.lean = p.lean.to_radians().cos(); self.press = 0.0;
         let b = s.beater; let at = (0.25 + 0.6 * s.position.clamp(0.0, 1.0)).max(0.0);
@@ -356,7 +360,7 @@ impl Model for Tambourine {
         }
     }
     fn damp(&mut self) { self.palm = 1.0; self.losses(); }
-    fn silence(&mut self) { self.turn = Path::default(); self.other = Path::default(); self.way = Path::default(); self.thumb = None; self.quiet(); }
+    fn silence(&mut self) { self.turn = Path::default(); self.across = [0.0; 2]; self.way = [0.0; 2]; self.thumb = None; self.quiet(); }
     fn is_silent(&self) -> bool { self.silent }
     fn tick(&mut self) -> f64 {
         if self.silent { return 0.0; }
@@ -393,7 +397,9 @@ impl Model for Tambourine {
             self.force[0] -= push; self.force[1] -= tilt / self.body.radius;
         }
         if self.n == 0 {
-            self.n = self.step; let dt = self.dt; self.turn.step(dt); self.other.step(dt); self.way.step(dt);
+            self.n = self.step; let dt = self.dt; self.turn.step(dt); let (t, b) = (self.turn, self.beat);
+            // the wrist nods and the elbow pushes a quarter of the way ahead of the turn: the arm goes round a little instead of straight to and fro
+            self.across = [p.nod * b * t.v, p.nod * b * t.a]; self.way = [p.push * t.x + p.elbow * b * t.v, p.push * t.v + p.elbow * b * t.a];
             let (w, z) = (p.hold, p.hold_damp + self.palm * p.palm_hold / p.hold);
             let was = (self.shv[0], self.shv[1]);
             for k in 0..3 { let a = self.force[k] / self.step as f64 / self.heavy[k] - w * w * self.sh[k] - 2.0 * z * w * self.shv[k]; self.shv[k] += a * dt; self.sh[k] += self.shv[k] * dt; self.force[k] = 0.0; }
@@ -421,7 +427,7 @@ impl Model for Tambourine {
                     if e < 1e-13 { self.awake[d] = false; self.re[d] = [0.0; LANES]; self.im[d] = [0.0; LANES]; }
                 } }
                 if self.head_on { let e: f64 = self.hq.iter().zip(&self.hv).zip(&self.hp).map(|((q, v), p)| (q * q + v * v) * p * p).sum(); if e < 1e-13 && !self.finger.on && self.press <= 0.0 { self.head_on = false; self.hq.fill(0.0); self.hv.fill(0.0); } }
-                let moves = self.turn.moving() || self.other.moving() || self.way.moving();
+                let moves = self.turn.moving();
                 let loud = std::mem::take(&mut self.loudest) > 6e-6;
                 if loud || moves || self.finger.on || self.thumb.is_some() || self.press > 0.0 { self.still = 0; } else { self.still += 1; if self.still > 24 { self.quiet(); return 0.0; } }
             }
@@ -445,7 +451,7 @@ mod tests {
     use crate::kind::Kind;
     const SR: f64 = 48000.0;
     fn st(art: Art, vel: f64, beater: usize) -> Stroke { Stroke { art, vel, in_roll: false, roll_interval: 0.0, position: 0.5, beater: Kind::Tambourine.beaters()[beater], muffle: false, hand: false } }
-    fn shake(vel: f64) -> Stroke { Stroke { in_roll: true, roll_interval: 1.0 / 17.6, ..st(Art::Hit, vel, 0) } }
+    fn shake(vel: f64) -> Stroke { Stroke { in_roll: true, roll_interval: 1.0 / 16.7, ..st(Art::Hit, vel, 0) } }
     fn run(t: &mut Tambourine, secs: f64) -> Vec<f64> { (0..(secs * t.sr) as usize).map(|_| t.tick()).collect() }
     fn db(x: &[f64], sr: f64) -> f64 { 10.0 * (x.iter().map(|x| x * x).sum::<f64>() / sr + 1e-20).log10() }
 
@@ -456,7 +462,7 @@ mod tests {
             let l: Vec<f64> = [0.15, 0.4, 0.7, 1.0].iter().map(|&v| {
                 let mut t = Tambourine::new(size, SR); let mut o = vec![];
                 match way {
-                    3 => for _ in 0..12 { t.strike(shake(v)); o.extend(run(&mut t, 1.0 / 17.6)); },
+                    3 => for _ in 0..12 { t.strike(shake(v)); o.extend(run(&mut t, 1.0 / 16.7)); },
                     4 => { t.hold(Some(Hold { art: 0, level: v })); o.extend(run(&mut t, 0.8)); t.hold(None); }
                     b => for _ in 0..3 { t.strike(st(Art::Hit, v, b)); o.extend(run(&mut t, 0.3)); },
                 }

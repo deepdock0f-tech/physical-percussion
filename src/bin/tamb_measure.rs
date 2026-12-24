@@ -28,7 +28,7 @@ fn main() {
                 ev.push((at, Do::Strike(st(Art::Hit, x[2] + (x[3] - x[2]) * u, i > 0, d, 0.5, 0)))); at += d; } }
             "thumbs" => { for i in 0..20 { let u = i as f64 / 20.0; ev.push((x[0] + x[1] * u, Do::Hold((x[2] + (x[3] - x[2]) * u) / 127.0))); } ev.push((x[0] + x[1], Do::Lift)); }
             _ => set!(play, slots, back, back_wood, drag, slow, press_s, touch, touch_wood, loss, loss_khz, lying, apart, spread, air, air_loss, air_level, choke, jingles, head, head_loss, head_damp, hold, hold_damp, hand, lean, speed, soft,
-                shake, push, nod, soft_shake, uneven, thumb, thumb_uneven, thumb_force, thumb_t, thumb_rub, soft_thumb, slip, bend, bend_damp, leak, odd, pad, palm, palm_hold, gain),
+                shake, push, nod, elbow, pin, soft_shake, uneven, thumb, thumb_uneven, thumb_force, thumb_t, thumb_rub, soft_thumb, slip, bend, bend_damp, leak, odd, pad, palm, palm_hold, gain),
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));
