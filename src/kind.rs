@@ -89,8 +89,9 @@ impl Kind {
             // a metal beater drawn over the face, on the key of the cymbal's scratch (owner 2026-12-24)
             Kind::Tamtam => ["", "Scratch", "", "", ""],
             Kind::Slapstick => ["Soft", "", "", "", ""],
-            // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
-            Kind::Woodblocks => ["Low block", "", "", "", ""],
+            // a high / low pair (owner 2026-12-18): C = high, F = low. C is the block of the slot's size, F the next larger one
+            // (proposal 2026-12-24); another block = another slot at another size
+            Kind::Woodblocks => ["Next larger block", "", "", "", ""],
             Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", "", ""],
             // single blows only (proposal 2026-12-20): no F–B articulations
             Kind::Hammer => ["", "", "", "", ""],
@@ -136,7 +137,7 @@ impl Kind {
             Kind::Snare => ("the stick on the head", "buzz roll: the sticks bounce"),
             Kind::Piatti => ("the two plates struck together", "the two plates rubbed together"),
             Kind::Slapstick => ("a full slap", "slaps in quick succession"),
-            Kind::Woodblocks => ("the higher of the two blocks", "roll on the higher block"),
+            Kind::Woodblocks => ("the block of the slot's size", "strokes in quick alternation"),
             Kind::Tambourine => ("on the head", "shaken"),
             Kind::Hammer => ("on the wooden box", ""),
         }
@@ -160,7 +161,7 @@ impl Kind {
             (Kind::Triangle, 1) => "the bottom side, struck in its plane: thinner",
             (Kind::Piatti, 1) => "one edge drawn once across the other plate",
             (Kind::Slapstick, 0) => "a light slap",
-            (Kind::Woodblocks, 0) => "the lower of the two blocks",
+            (Kind::Woodblocks, 0) => "the block one size larger (Extra large: the same one)",
             (Kind::Tambourine, 0) => "the thumb rubbed along the head",
             (Kind::Tambourine, 1) => "on the knee or with the fist",
             (Kind::Tambourine, 2) => "the jingles without the head",
@@ -214,7 +215,7 @@ impl Kind {
             Kind::Piatti => &[b!("Plates", 0.8, 1500.0, 40.0)],
             Kind::Tamtam => &[b!("Soft beater", 0.21, 500.0, 69.0), b!("Hard beater", 0.45, 400.0, 45.0), b!("Stick", 0.98, 38.0, 4.0), b!("Plastic mallet", 1.0, 17.0, 14.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Triangle beater", 1.0, 25.0, 2.0)],
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
-            Kind::Woodblocks => &[b!("Stick", 0.9, 50.0, 5.0), b!("Rubber mallet", 0.5, 60.0, 12.0)],
+            Kind::Woodblocks => &[b!("Hard rubber mallet", 0.62, 24.0, 15.9), b!("Soft rubber mallet", 0.35, 24.0, 15.9), b!("Plastic mallet", 0.96, 16.0, 14.3), b!("Stick", 0.85, 38.0, 4.0)],
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
@@ -235,7 +236,7 @@ impl Kind {
             Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
             Kind::Tamtam => &[s!("28\"", 71.0, 1.0), s!("32\"", 81.0, 1.0), s!("38\"", 96.5, 1.0)],
             Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
-            Kind::Woodblocks => &[s!("Small pair", 15.0, 1.0), s!("Medium pair", 18.0, 1.0), s!("Large pair", 21.0, 1.0)],
+            Kind::Woodblocks => &[s!("Tiny 5 3/4\"", 14.6, 1.0), s!("Small 6 5/8\"", 16.8, 1.0), s!("Medium 8 1/8\"", 20.6, 1.0), s!("Large 8 7/8\"", 22.5, 1.0), s!("X large 10 1/2\"", 26.7, 1.0)],
             Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
             // the box (or platform) struck: its longest side
             Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
@@ -267,8 +268,11 @@ impl Kind {
             Kind::Piatti => 3.0,
             // computed: 101 dB at 1 m
             Kind::Triangle => 0.0,
-            // placeholders: set to a peak at 1 m of 115, 104, 108, 120 dB (estimates, class D)
-            Kind::Slapstick => -5.0, Kind::Woodblocks => -16.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
+            // 17 dB below its computed 121 dB at 1 m: nothing measured to hold that against, and a small instrument is not to top
+            // the drums and cymbals (docs/WOODBLOCK.md §7)
+            Kind::Woodblocks => -17.0,
+            // placeholders: set to a peak at 1 m of 115, 108, 120 dB (estimates, class D)
+            Kind::Slapstick => -5.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
         }
     }
 
@@ -286,7 +290,7 @@ impl Kind {
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Woodblocks => 1, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
     }
     /// The indices of the sizes from small to large, as a list shows them. (A size added later stands at the end of
     /// `sizes`, so that the index a project has saved keeps its meaning.)

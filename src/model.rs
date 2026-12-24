@@ -74,6 +74,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Piatti => Box::new(crate::piatti::Piatti::with(size, sr, crate::piatti::Params::default())),
         Kind::Tamtam => Box::new(crate::tamtam::Tamtam::new(size, sr)),
         Kind::Triangle => Box::new(crate::triangle::Triangle::new(size, sr)),
+        Kind::Woodblocks => Box::new(crate::woodblock::Woodblocks::new(size, sr)),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }
 }
