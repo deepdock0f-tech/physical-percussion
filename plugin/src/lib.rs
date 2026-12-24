@@ -2,13 +2,14 @@
 //! The wrapper only converts host events and parameters; all behaviour lives in percussion_core.
 //! The editor (src/gui.rs) is laid out after physical-timpani's.
 
+use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 use nice_plug_egui::{create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use percussion_core::castanets::{DEFAULT_SPREAD, SPREAD_MAX};
 use percussion_core::keymap;
 use percussion_core::kind::{Kind, MAX_BEATERS, MAX_SIZES};
 use percussion_core::module::{RollSpeed, SlotSettings};
-use percussion_core::rack::{self, Event, Msg, Rack, RackSettings, SlotConfig, MAX_SLOTS};
+use percussion_core::rack::{Event, Msg, Rack, RackSettings, SlotConfig, MAX_SLOTS};
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -232,13 +233,28 @@ pub struct PercussionParams {
     pub gain: FloatParam,
 }
 
-impl Default for PercussionParams {
-    fn default() -> Self {
-        let cfg = rack::default_config();
+impl PercussionParams {
+    /// `cfg[k]` = what slot k holds until the project or the user changes it.
+    fn with_slots(cfg: [SlotConfig; MAX_SLOTS]) -> Self {
         Self {
             slots: std::array::from_fn(|k| SlotParams::new(k, cfg[k])),
             gain: FloatParam::new("Master", 0.0, FloatRange::Linear { min: -24.0, max: 12.0 }).with_unit(" dB").with_step_size(0.1),
         }
+    }
+}
+
+/// A new plugin holds no instrument: the user adds the ones the piece needs (owner 2026-12-24).
+impl Default for PercussionParams {
+    fn default() -> Self { Self::with_slots([None; MAX_SLOTS]) }
+}
+
+/// Projects saved before the slots had `mute` do not say where it stands: the instrument's own default, not the empty slot's.
+fn fill_missing_mute(state: &mut PluginState) {
+    for n in 1..=MAX_SLOTS {
+        let id = format!("mute_{n}");
+        if state.params.contains_key(&id) { continue; }
+        let Some(ParamValue::I32(i)) = state.params.get(&format!("kind_{n}")) else { continue };
+        if let Some(k) = KIND_P.get(*i as usize).and_then(|k| k.kind()) { state.params.insert(id, ParamValue::I32(k.default_mute() as i32)); }
     }
 }
 
@@ -291,6 +307,8 @@ impl Plugin for PhysPercussion {
     type BackgroundTask = Task;
 
     fn params(&self) -> Arc<dyn Params> { self.params.clone() }
+
+    fn filter_state(state: &mut PluginState) { fill_missing_mute(state); }
 
     fn editor(&mut self, _ex: AsyncExecutor<Self>) -> Option<Self::Editor> {
         create_egui_editor(self.editor_state.clone(), RepaintNotifier::new(), EguiNiceSettings::new().with_tile("Physical Percussion")
@@ -375,9 +393,55 @@ nice_export_vst3!(PhysPercussion);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nice_plug::params::InternalParamMut;
+    use percussion_core::rack;
     #[test]
-    fn default_slots() {
+    fn starts_empty() {
         let p = PercussionParams::default();
+        assert!(p.slots.iter().all(|s| s.kind.value() == KindP::Off));
+        assert_eq!(PhysPercussion::default().config(), [None; MAX_SLOTS]);
+        // slot n listens on channel n, all on C1
+        for (k, s) in p.slots.iter().enumerate() { let s = s.settings(); assert_eq!((s.channel, s.base), (k as u8, 24)); }
+    }
+    /// A saved project brings its instruments back, whatever a new plugin starts with.
+    #[test]
+    fn saved_projects_keep_their_instruments() {
+        // the state as nice-plug stores it: plain values, an enum as its index
+        let saved = PercussionParams::with_slots(rack::default_config());
+        let mut state = PluginState { version: String::new(), params: Default::default(), fields: Default::default() };
+        for (id, ptr, _) in saved.param_map() {
+            let v = unsafe { match ptr {
+                ParamPtr::FloatParam(p) => ParamValue::F32((*p).value()),
+                ParamPtr::IntParam(p) => ParamValue::I32((*p).value()),
+                ParamPtr::BoolParam(p) => ParamValue::Bool((*p).value()),
+                ParamPtr::EnumParam(p) => ParamValue::I32((*p).unmodulated_plain_value()),
+            } };
+            state.params.insert(id, v);
+        }
+        // an older one, from before `mute`
+        let mut old = state.clone();
+        old.params.retain(|id, _| !id.starts_with("mute_"));
+        for mut state in [state, old] {
+            PhysPercussion::filter_state(&mut state);
+            let plugin = PhysPercussion::default();
+            for (id, ptr, _) in plugin.params.param_map() {
+                unsafe { match (ptr, &state.params[&id]) {
+                    (ParamPtr::FloatParam(p), ParamValue::F32(v)) => { (*p)._internal_set_plain_value(*v); }
+                    (ParamPtr::IntParam(p), ParamValue::I32(v)) => { (*p)._internal_set_plain_value(*v); }
+                    (ParamPtr::BoolParam(p), ParamValue::Bool(v)) => { (*p)._internal_set_plain_value(*v); }
+                    (ParamPtr::EnumParam(p), ParamValue::I32(v)) => { (*p)._internal_set_plain_value(*v); }
+                    _ => panic!("{id}"),
+                } }
+            }
+            assert_eq!(plugin.config(), rack::default_config());
+            for (a, b) in plugin.params.slots.iter().zip(&saved.slots) {
+                assert_eq!((a.pan.value(), a.position.value(), a.roll_rate.value(), a.mute.value()), (b.pan.value(), b.position.value(), b.roll_rate.value(), b.mute.value()));
+            }
+        }
+    }
+    #[test]
+    fn slots_with_instruments() {
+        let p = PercussionParams::with_slots(rack::default_config());
         let s = p.slots[0].settings();
         assert_eq!((s.channel, s.base), (0, 24));
         assert_eq!(p.slots[1].settings().channel, 1);
@@ -389,7 +453,7 @@ mod tests {
     }
     #[test]
     fn param_ids_unique() {
-        let p = PercussionParams::default();
+        let p = PercussionParams::with_slots(rack::default_config());
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
