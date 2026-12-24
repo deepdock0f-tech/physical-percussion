@@ -29,6 +29,7 @@
 - `src/cymbal.rs` — Suspended Cymbal の物理モデル。`src/cymbal_table.rs` は `analysis/cym_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/SUSP_CYMBAL.md**。測定と WAV は `src/bin/cym_measure.rs`
 - `src/piatti.rs` — Piatti の物理モデル（`cymbal.rs` の板2枚の衝突と擦れ）。`src/piatti_table.rs` は `analysis/cym_modes.py piatti` が生成する。説明は **docs/PIATTI.md**、測定は `src/bin/pi_measure.rs`
 - `src/tamtam.rs` — Tamtam の値（計算は `cymbal.rs` の板に、平らな板の4つの波の結合を足したもの）。`src/tamtam_table.rs` は `analysis/tam_modes.py write` が生成する（手で書き換えない）。説明は **docs/TAMTAM.md**、測定は `src/bin/tt_measure.rs`
+- `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
 - `src/bin/rack_load.rs` — 全スロットの負荷（無音時・1音のあと）と、変更前後の音を比べるための書き出し
