@@ -1,7 +1,7 @@
 //! Castanets alone: a phrase to a WAV, and its load. Not part of the plugin.
 //!
-//!     cargo run --release --bin cast_measure -- out.wav secs=4 c=time,velocity f=... g=... a=... roll=start,length,first velocity,last,strokes per second[,key 0 C 1 F 2 G 3 A] ...
-//! spread=0..127 (CC23; from there on); sr=48000; speed, speed_e, rollv, free_speed, slow, vary, cup, cup_loss, back_roll, back_free, back_after, other_gap, other_speed, and thigh= / free= / back=gap mm,k,loss,press,tilt (`castanets::Params`).
+//!     cargo run --release --bin cast_measure -- out.wav secs=4 c=time,velocity f=... g=... a=... m=... (C with the fingers on the cups) roll=start,length,first velocity,last,strokes per second[,key 0 C 1 F 2 G 3 A] ...
+//! spread=0..127 (CC23; from there on); sr=48000; speed, speed_e, rollv, free_speed, slow, vary, cup, cup_loss, back_free, back_after, other_gap, other_speed, and thigh= / free= / back=gap mm,k,loss,press,tilt (`castanets::Params`).
 use percussion_core::keymap::Art;
 use percussion_core::castanets::{Castanets, Closing, Params};
 use percussion_core::kind::Kind;
@@ -37,11 +37,12 @@ fn main() {
         let closing = || Closing { gap: x[0] * 1e-3, k: x[1], loss: x[2], press: x[3], tilt: x[4] };
         match k {
             "secs" => secs = x[0], "sr" => sr = x[0], "spread" => spread = x[0],
+            "m" => ev.push((x[0], x[1] / 127.0, false, 0.0, Art::Muted, spread)),
             "c" | "f" | "g" | "a" => ev.push((x[0], x[1] / 127.0, false, 0.0, key("cfga".find(k).unwrap()), spread)),
-            "roll" => { let n = (x[1] * x[4]) as usize; for i in 0..n { let u = i as f64 / n as f64; let j = 0.018 * ((i * 7919 % 101) as f64 / 50.0 - 1.0);
-                ev.push((x[0] + (i as f64 + j.max(0.0)) / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, i > 0, 1.0 / x[4], key(x.get(5).map_or(0, |k| *k as usize)), spread)); } }
-            "thigh" => p.thigh = closing(), "free" => p.free = closing(), "back" => p.back = closing(),
-            _ => *(match k { "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "rollv" => &mut p.roll, "vary" => &mut p.vary, "back_roll" => &mut p.back_roll, "back_free" => &mut p.back_free, "back_e" => &mut p.back_e, "back_after" => &mut p.back_after,
+            "roll" => { let n = (x[1] * x[4]) as usize; let mut at = x[0]; for i in 0..n { let u = i as f64 / n as f64; at += if i == 0 { 0.0 } else { (1.0 + 0.018 * ((i * 7919 % 101) as f64 / 50.0 - 1.0)) / x[4] };
+                ev.push((at, (x[2] + (x[3] - x[2]) * u) / 127.0, i > 0, 1.0 / x[4], key(x.get(5).map_or(0, |k| *k as usize)), spread)); } }
+            "thigh" => p.thigh = closing(), "held" => p.held = closing(), "free" => p.free = closing(), "back" => p.back = closing(),
+            _ => *(match k { "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "rollv" => &mut p.roll, "vary" => &mut p.vary, "back_free" => &mut p.back_free, "back_e" => &mut p.back_e, "back_after" => &mut p.back_after,
                 "free_speed" => &mut p.free_speed, "slow" => &mut p.slow, "cup" => &mut p.cup, "cup_loss" => &mut p.cup_loss, "other_gap" => &mut p.other_gap, "other_speed" => &mut p.other_speed, _ => panic!("{k}?") }) = x[0],
         }
     }

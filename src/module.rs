@@ -229,7 +229,7 @@ impl Module {
 
     /// Called once per block with the slot's parameters: a moved position parameter takes over from the CC.
     pub fn apply_settings(&mut self, ss: &SlotSettings) {
-        self.model.set_distance(ss.distance);
+        self.model.set_distance(ss.distance); self.model.set_humanize(ss.humanize);
         if self.last_beater_param != Some(ss.beater) {
             let sel = ss.beater.min(MAX_BEATERS as u8);
             if !self.is_reserved(sel) { self.beater_sel = sel; }

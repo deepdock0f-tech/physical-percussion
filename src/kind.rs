@@ -206,7 +206,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1) | (Kind::Castanets, 0))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -301,7 +301,7 @@ impl Kind {
     pub fn default_roll_rate(self) -> f64 {
         match self { Kind::Snare | Kind::Tamtam => 8.0,
             // each hand goes down and up 7 times a second (the owner's recording): four claps
-            Kind::Castanets => 27.0, _ => 14.0 }
+            Kind::Castanets => 28.0, _ => 14.0 }
     }
 
     pub fn default_size(self) -> u8 {
@@ -325,6 +325,6 @@ impl Kind {
 
     /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::Castanets)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti)
     }
 }
