@@ -82,7 +82,7 @@ impl Kind {
             // parameter and CC22, not by a key (owner 2026-12-23)
             Kind::Snare => ["Open rimshot", "Closed rimshot", "Stick on stick", "Rim only (sul cerchio)", ""],
             Kind::Tomtom => ["Rimshot", "Shell", "", "", ""],
-            Kind::Triangle => ["", "", "", "", ""],
+            Kind::Triangle => ["Upper side", "Straight", "", "", ""],
             Kind::SuspCymbal => ["Bell", "Scratch", "", "", "Edge"],
             // soft clashes are soft strokes on C; one plate struck with a stick is a Suspended Cymbal slot (owner 2026-12-23)
             Kind::Piatti => ["", "Slide (zischend)", "", "", ""],
@@ -121,7 +121,7 @@ impl Kind {
 
     /// CC64 below 64 is a pressure that grows towards 0, not a switch: the player rubs the mallet over the face and the sound
     /// fades little by little (owner 2026-12-24)
-    pub fn hand_gradual(self) -> bool { self == Kind::Tamtam }
+    pub fn hand_gradual(self) -> bool { matches!(self, Kind::Tamtam | Kind::Triangle) }
 
     /// The slot's mute parameter where nothing has moved it (0..63: the hand on, 64..127: off it). For the Piatti CC64 is a sustain
     /// pedal, and one that was never pressed is up: the sound stops with its key (owner 2026-12-23).
@@ -130,7 +130,8 @@ impl Kind {
     /// One line on what the plain stroke (C) is, and its roll (C#), for the plugin's Keys tab.
     pub fn hit_about(self) -> (&'static str, &'static str) {
         match self {
-            Kind::GranCassa | Kind::Tomtom | Kind::Triangle | Kind::Tamtam => ("the slot's beater", "strokes in quick alternation"),
+            Kind::Triangle => ("the bottom side, struck at an angle", "to and fro in the closed bottom corner"),
+            Kind::GranCassa | Kind::Tomtom | Kind::Tamtam => ("the slot's beater", "strokes in quick alternation"),
             Kind::SuspCymbal => ("the slot's beater", "strokes in quick alternation"),
             Kind::Snare => ("the stick on the head", "buzz roll: the sticks bounce"),
             Kind::Piatti => ("the two plates struck together", "the two plates rubbed together"),
@@ -155,6 +156,8 @@ impl Kind {
             (Kind::SuspCymbal, 1) => "a metal stick drawn quickly outward over the grooves",
             (Kind::SuspCymbal, 4) => "the shoulder of a stick on the very edge",
             (Kind::Tamtam, 1) => "a triangle beater drawn quickly outward over the face",
+            (Kind::Triangle, 0) => "the side near the loop; the roll in the upper corner",
+            (Kind::Triangle, 1) => "the bottom side, struck in its plane: thinner",
             (Kind::Piatti, 1) => "one edge drawn once across the other plate",
             (Kind::Slapstick, 0) => "a light slap",
             (Kind::Woodblocks, 0) => "the lower of the two blocks",
@@ -193,7 +196,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -205,7 +208,7 @@ impl Kind {
             // the brush is left for later (the owner, 2026-12-21): its place (CC21 64–127) is kept
             Kind::Snare => &[b!("Stick", 0.9, 50.0, 5.0), Beater::RESERVED],
             Kind::Tomtom => &[b!("Stick", 0.9, 50.0, 5.0), b!("Soft mallet", 0.3, 60.0, 15.0), b!("Brush", 0.4, 40.0, 30.0)],
-            Kind::Triangle => &[b!("Beater", 0.95, 25.0, 2.0), b!("Thin beater", 0.95, 10.0, 1.5), b!("Thick beater", 0.95, 50.0, 3.0)],
+            Kind::Triangle => &[b!("Beater", 1.0, 50.0, 3.0), b!("Thin beater", 1.0, 12.5, 1.5), b!("Thick beater", 1.0, 89.0, 4.0), b!("Wood stick", 0.35, 25.0, 6.5)],
             // the mass that takes part in the stroke; all but the brush fitted (docs/SUSP_CYMBAL.md §6)
             Kind::SuspCymbal => &[b!("Yarn mallet", 0.74, 30.0, 16.0), b!("Stick", 0.98, 38.0, 4.0), b!("Brush", 0.4, 40.0, 30.0), b!("Triangle beater", 1.0, 25.0, 2.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Hard yarn mallet", 0.82, 28.0, 14.0)],
             Kind::Piatti => &[b!("Plates", 0.8, 1500.0, 40.0)],
