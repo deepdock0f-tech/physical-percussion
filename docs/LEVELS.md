@@ -59,7 +59,7 @@
 | Woodblocks | −17 | 105 dB | D（前の推定は 104 dB。モデルの計算は 122 dB。比べる測定がなく、太鼓やシンバルを超えないように下げた。docs/WOODBLOCK.md §7） |
 | Castanets | 0 | 104 dB（C、1つ） | B/D 係数が目盛りと同じ 0.0141。閉じる速さは推定（docs/CASTANETS.md §6）。ロールは 8 m で一打よりピーク 0.9 dB 小さい |
 | Sleigh Bells | −20 | 101 dB（C。スナップ F は 104、ロール C# は 108） | D（下げる前のモデルは一打 122 dB、ロール 128 dB。揺れの大きさを録音に合わせたので絶対値の根拠はない。docs/SLEIGH_BELLS.md §7） |
-| Tambourine | −9 | 108 dB（一打、振る） | D（下げる前のモデルは約 117 dB。測定の資料はない。docs/TAMBOURINE.md §7） |
+| Tambourine | −2 | 108 dB（一打、振る） | D（下げる前のモデルは約 110 dB。測定の資料はない。docs/TAMBOURINE.md §7） |
 | Hammer | −2.5 | 120 dB | D |
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。

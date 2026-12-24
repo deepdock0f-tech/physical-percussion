@@ -27,8 +27,8 @@ fn main() {
             "shakes" => { let n = (x[1] * x[4]) as usize; let mut at = x[0]; for i in 0..n { let u = i as f64 / n as f64; let d = (1.0 + 0.018 * ((i * 7919 % 101) as f64 / 50.0 - 1.0)) / x[4];
                 ev.push((at, Do::Strike(st(Art::Hit, x[2] + (x[3] - x[2]) * u, i > 0, d, 0.5, 0)))); at += d; } }
             "thumbs" => { for i in 0..20 { let u = i as f64 / 20.0; ev.push((x[0] + x[1] * u, Do::Hold((x[2] + (x[3] - x[2]) * u) / 127.0))); } ev.push((x[0] + x[1], Do::Lift)); }
-            _ => set!(play, slots, back, back_wood, drag, react, touch, touch_wood, loss, loss_khz, lying, apart, spread, air, air_loss, air_level, jingles, head, head_loss, head_damp, hold, hold_damp, hand, lean, speed, soft,
-                shake, push, nod, soft_shake, uneven, grip, grip_t, thumb, thumb_uneven, thumb_force, thumb_t, thumb_rub, soft_thumb, palm, palm_hold, gain),
+            _ => set!(play, slots, back, back_wood, drag, slow, press_s, react, touch, touch_wood, loss, loss_khz, lying, apart, spread, air, air_loss, air_level, choke, jingles, head, head_loss, head_damp, hold, hold_damp, hand, lean, speed, soft,
+                shake, push, nod, soft_shake, uneven, grip, grip_t, thumb, thumb_uneven, thumb_force, thumb_t, thumb_rub, soft_thumb, slip, palm, palm_hold, gain),
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

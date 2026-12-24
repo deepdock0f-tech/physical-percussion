@@ -2,28 +2,29 @@
 //! docs/TAMBOURINE.md §3.
 
 /// one jingle: mass (kg), radius (m), where it meets the wood (m from its middle)
-pub const JINGLE_MASS: f64 = 0.009468;
-pub const JINGLE_R: f64 = 0.0255;
-pub const SEAT: f64 = 0.0153;
+pub const JINGLE_MASS: f64 = 0.003967;
+pub const JINGLE_R: f64 = 0.021;
+pub const SEAT: f64 = 0.0126;
 
 /// A mode of a jingle (modal mass 1 kg). n: nodal diameters; f: Hz in air; g: radiation loss (1/s); p: far pressure x distance per modal
 /// velocity (Pa m / (m/s)); edge, seat: displacement there (kg^-1/2)
 pub struct Mode { pub n: u8, pub f: f32, pub g: f32, pub p: f32, pub edge: f32, pub seat: f32 }
-pub const MODES: usize = 13;
+pub const MODES: usize = 14;
 pub const JINGLE: [Mode; MODES] = [
-    Mode { n: 0, f: 3274.0, g: 7.181, p: 22.64, edge: 6.827, seat: 1.895 },
-    Mode { n: 1, f: 5070.0, g: 2.56, p: 19.2, edge: 14.39, seat: -9.688 },
-    Mode { n: 0, f: 6550.0, g: 6.5, p: 21.48, edge: 20.06, seat: -11.56 },
-    Mode { n: 2, f: 7914.0, g: 5.582, p: 28.35, edge: 15.45, seat: -15.93 },
-    Mode { n: 1, f: 8180.0, g: 7.705, p: 33.31, edge: 23.87, seat: -16.36 },
-    Mode { n: 2, f: 1.11e+04, g: 7.529, p: 32.92, edge: 22.88, seat: -11.19 },
-    Mode { n: 3, f: 1.152e+04, g: 21.49, p: 55.62, edge: 20.68, seat: -19.01 },
-    Mode { n: 3, f: 1.467e+04, g: 1.204, p: 13.16, edge: 19.02, seat: -1.964 },
-    Mode { n: 4, f: 1.468e+04, g: 38.4, p: 74.35, edge: 23.57, seat: -18.99 },
-    Mode { n: 1, f: 1.485e+04, g: 4.465, p: 25.36, edge: 15.12, seat: 5.211 },
-    Mode { n: 5, f: 1.796e+04, g: 61.89, p: 94.39, edge: 23.2, seat: -18.45 },
-    Mode { n: 4, f: 1.914e+04, g: 3.298, p: 21.79, edge: 14.28, seat: 6.273 },
-    Mode { n: 2, f: 1.921e+04, g: 3.847, p: 23.53, edge: 14.69, seat: 14.18 },
+    Mode { n: 0, f: 3017.0, g: 1.715, p: 11.06, edge: 12.87, seat: 3.214 },
+    Mode { n: 1, f: 4952.0, g: 0.5403, p: 8.819, edge: 25.8, seat: -13.53 },
+    Mode { n: 0, f: 6614.0, g: 6.23, p: 21.05, edge: 36.1, seat: -16.32 },
+    Mode { n: 2, f: 7821.0, g: 1.003, p: 12.02, edge: 28.25, seat: -23.16 },
+    Mode { n: 1, f: 8161.0, g: 5.723, p: 28.7, edge: 44.42, seat: -22.1 },
+    Mode { n: 2, f: 1.089e+04, g: 4.574, p: 25.66, edge: 42.21, seat: -12.67 },
+    Mode { n: 3, f: 1.148e+04, g: 3.342, p: 21.93, edge: 39.4, seat: -26.32 },
+    Mode { n: 0, f: 1.191e+04, g: 0.6233, p: 6.621, edge: 16.99, seat: 0.3308 },
+    Mode { n: 3, f: 1.427e+04, g: 1.057, p: 12.33, edge: 31.34, seat: 3.086 },
+    Mode { n: 4, f: 1.469e+04, g: 5.739, p: 28.74, edge: 42.8, seat: -24.49 },
+    Mode { n: 1, f: 1.499e+04, g: 2.201, p: 17.81, edge: 23.98, seat: 12.51 },
+    Mode { n: 5, f: 1.83e+04, g: 13.17, p: 43.55, edge: 39.42, seat: -23.59 },
+    Mode { n: 4, f: 1.892e+04, g: 0.1582, p: 4.772, edge: 19.64, seat: 15.06 },
+    Mode { n: 2, f: 1.977e+04, g: 7.125, p: 32.02, edge: 21.96, seat: 25.64 },
 ];
 
 /// A mode of a head (modal mass 1 kg with the air). m: nodal diameters; w: displacement at r / a = 0, 0.1, .. 1; push, tilt: its momentum

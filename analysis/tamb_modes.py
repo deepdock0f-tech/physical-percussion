@@ -14,7 +14,7 @@ import cym_modes as c
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # the jingle: radius, thickness at the middle and at the edge, depth of the dish, where the flange begins, how suddenly (docs/TAMBOURINE.md §3.1)
-JINGLE = dict(a=0.0255, t=0.42e-3, te=0.66e-3, d=1.88e-3, r1=0.0204, q=6.5)
+JINGLE = dict(a=0.021, t=0.336e-3, te=0.336e-3, d=1.26e-3, r1=0.01644, q=10.0)
 BRASS = dict(E=1.03e11, NU=0.34, RHO=8500.0)
 HOLE = 0.0025
 # where a jingle meets the wood of its slot, r / a

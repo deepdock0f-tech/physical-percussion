@@ -236,7 +236,7 @@ impl Kind {
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
             Kind::Woodblocks => &[b!("Hard rubber mallet", 0.66, 18.0, 15.9), b!("Soft rubber mallet", 0.35, 18.0, 15.9), b!("Plastic mallet", 0.96, 16.0, 14.3), b!("Stick", 0.85, 38.0, 4.0)],
             // the fingertips held together: the part of the hand's mass that takes part, fitted (docs/TAMBOURINE.md §5)
-            Kind::Tambourine => &[b!("Fingertips", 0.53, 80.0, 12.0), b!("Stick", 0.9, 50.0, 5.0), b!("Fist", 0.35, 300.0, 25.0)],
+            Kind::Tambourine => &[b!("Fingertips", 0.215, 202.0, 12.0), b!("Stick", 0.9, 50.0, 5.0), b!("Fist", 0.35, 300.0, 25.0)],
             // the cups strike each other
             Kind::Castanets => &[b!("Castanets", 0.9, 40.0, 10.0)],
             // the balls in the bells
@@ -302,8 +302,8 @@ impl Kind {
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
-            // a hard shake or stroke computes to 117 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
-            Kind::Tambourine => -9.0,
+            // a hard shake or stroke computes to 110 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
+            Kind::Tambourine => -2.0,
         }
     }
 
