@@ -108,9 +108,10 @@ def modes(s, fmax=FMAX, nmax=200, ne=230):
 
 def smax(ka): return max(4 * ka, 160.0)
 
-def radiation(n, f, r, w, a, thetas):
+def radiation(n, f, r, w, a, thetas, near=None):
     """the disc in free air moving with the velocity w(r) cos(n phi) at the frequency f: its loss (1/s, unit modal mass),
-    the added mass (kg on 1 kg) and the far pressure x distance (Pa m, complex) toward each angle from the axis"""
+    the added mass (kg on 1 kg) and the far pressure x distance (Pa m, complex) toward each angle from the axis; with `near` = [(distance from the axis,
+    distance in front of the disc), ...] (m) also the pressure itself at these points, times their distance from the centre"""
     om = 2 * np.pi * f; k = om / C0; ka = k * a
     kb = np.sqrt(om * np.sqrt(12 * RHO * (1 - NU**2) / E) / 0.8e-3) * a        # bending waves, about
     J = int(min(8 + 0.75 * max(kb - 0.6 * n, ka), 60)) + 4
@@ -137,6 +138,12 @@ def radiation(n, f, r, w, a, thetas):
     for th in thetas:
         s = max(ka * np.sin(th), 1e-6)
         out.append(1j * k * np.cos(th) / 2 * (-1j) ** n * a * a * (c * jv(nu, s)).sum() / s ** 1.5)
+    if near is not None:
+        # half the pressure jump travels or fades away from the disc: 1/2 int S(q) J_n(q rho) e^(i kz z) q dq, q = s / a
+        wt = np.r_[w1, w2]; kz = np.r_[np.sqrt(ka**2 - s1**2) + 0j, 1j * np.sqrt(s2**2 - ka**2)] / a
+        S = (c @ B) / sv ** 1.5 * sv * wt / 2
+        q = [(S * jv(n, sv * rh / a) * np.exp(1j * kz * z)).sum() * np.hypot(rh, z) for rh, z in near]
+        return Z.real / 2, -Z.imag / om, np.array(out), np.array(q)
     return Z.real / 2, -Z.imag / om, np.array(out)
 
 def jacobi(n, J, y):

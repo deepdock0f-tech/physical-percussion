@@ -86,7 +86,8 @@ impl Kind {
             Kind::SuspCymbal => ["Bell", "Scratch", "", "", "Edge"],
             // soft clashes are soft strokes on C; one plate struck with a stick is a Suspended Cymbal slot (owner 2026-12-23)
             Kind::Piatti => ["", "Slide (zischend)", "", "", ""],
-            Kind::Tamtam => ["Scrape", "", "", "", ""],
+            // a metal beater drawn over the face, on the key of the cymbal's scratch (owner 2026-12-24)
+            Kind::Tamtam => ["", "Scratch", "", "", ""],
             Kind::Slapstick => ["Soft", "", "", "", ""],
             // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
             Kind::Woodblocks => ["Low block", "", "", "", ""],
@@ -108,7 +109,7 @@ impl Kind {
 
     /// A white key whose one stroke is drawn over the instrument and takes its time: it ends at the end of the way,
     /// or earlier when the key is released (owner 2026-12-23: a scratch cannot go on like a roll).
-    pub fn extra_drawn(self, i: u8) -> bool { self == Kind::SuspCymbal && i == 1 }
+    pub fn extra_drawn(self, i: u8) -> bool { matches!(self, Kind::SuspCymbal | Kind::Tamtam) && i == 1 }
 
     /// The roll (C#) is one sound that lasts as long as the key is held, not a series of strokes: the Piatti's plates rubbed together.
     pub fn roll_held(self) -> bool { self == Kind::Piatti }
@@ -117,6 +118,10 @@ impl Kind {
     /// released (owner 2026-12-23: the plates go to the chest; quick passages are then written with the note lengths alone).
     /// Seen from the player's side this is a sustain pedal: up (0..63) = the key ends the sound, down (64..127) = it rings on.
     pub fn hand_waits(self) -> bool { self == Kind::Piatti }
+
+    /// CC64 below 64 is a pressure that grows towards 0, not a switch: the player rubs the mallet over the face and the sound
+    /// fades little by little (owner 2026-12-24)
+    pub fn hand_gradual(self) -> bool { self == Kind::Tamtam }
 
     /// The slot's mute parameter where nothing has moved it (0..63: the hand on, 64..127: off it). For the Piatti CC64 is a sustain
     /// pedal, and one that was never pressed is up: the sound stops with its key (owner 2026-12-23).
@@ -149,7 +154,7 @@ impl Kind {
             (Kind::SuspCymbal, 0) => "on the raised centre",
             (Kind::SuspCymbal, 1) => "a metal stick drawn quickly outward over the grooves",
             (Kind::SuspCymbal, 4) => "the shoulder of a stick on the very edge",
-            (Kind::Tamtam, 0) => "drawn across the metal",
+            (Kind::Tamtam, 1) => "a triangle beater drawn quickly outward over the face",
             (Kind::Piatti, 1) => "one edge drawn once across the other plate",
             (Kind::Slapstick, 0) => "a light slap",
             (Kind::Woodblocks, 0) => "the lower of the two blocks",
@@ -179,6 +184,7 @@ impl Kind {
             (Kind::Snare, _) | (Kind::Tomtom, 0) => false,
             // the slide is one movement across the plate
             (Kind::Piatti, 1) => false,
+            (Kind::Tamtam, 1) => false,
             (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
         }
     }
@@ -187,7 +193,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -203,7 +209,7 @@ impl Kind {
             // the mass that takes part in the stroke; all but the brush fitted (docs/SUSP_CYMBAL.md §6)
             Kind::SuspCymbal => &[b!("Yarn mallet", 0.74, 30.0, 16.0), b!("Stick", 0.98, 38.0, 4.0), b!("Brush", 0.4, 40.0, 30.0), b!("Triangle beater", 1.0, 25.0, 2.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Hard yarn mallet", 0.82, 28.0, 14.0)],
             Kind::Piatti => &[b!("Plates", 0.8, 1500.0, 40.0)],
-            Kind::Tamtam => &[b!("Soft beater", 0.2, 600.0, 40.0), b!("Hard beater", 0.5, 400.0, 30.0), b!("Stick", 0.9, 50.0, 5.0)],
+            Kind::Tamtam => &[b!("Soft beater", 0.21, 500.0, 69.0), b!("Hard beater", 0.45, 400.0, 45.0), b!("Stick", 0.98, 38.0, 4.0), b!("Plastic mallet", 1.0, 17.0, 14.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Triangle beater", 1.0, 25.0, 2.0)],
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
             Kind::Woodblocks => &[b!("Stick", 0.9, 50.0, 5.0), b!("Rubber mallet", 0.5, 60.0, 12.0)],
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
@@ -255,7 +261,7 @@ impl Kind {
     /// is a buzz roll: each hand's stroke bounces 3–4 times about 40 ms apart, so the hands alternate about 8 times a
     /// second (the owner saw a piccolo forte roll's right hand move 3 times a second; the auditioned rolls were at 8).
     pub fn default_roll_rate(self) -> f64 {
-        match self { Kind::Snare => 8.0, _ => 14.0 }
+        match self { Kind::Snare | Kind::Tamtam => 8.0, _ => 14.0 }
     }
 
     pub fn default_size(self) -> u8 {

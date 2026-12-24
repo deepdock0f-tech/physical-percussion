@@ -49,6 +49,8 @@ pub trait Model: Send {
     fn lift(&mut self) {}
     /// a hand or cloth stops the instrument (the channel's CC64)
     fn damp(&mut self);
+    /// how hard a hand or mallet is pressed on the instrument (0..1), where CC64 is gradual (`Kind::hand_gradual`)
+    fn press(&mut self, _x: f64) {}
     /// the snares (Snare Drum) are laid on (true, as built) or thrown off, at once, also while the drum sounds; no allocation
     fn set_snares(&mut self, _on: bool) {}
     /// host reset: silence at once
@@ -70,6 +72,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Tomtom => Box::new(crate::tomtom::new(size, sr)),
         Kind::SuspCymbal => Box::new(crate::cymbal::Cymbal::new(size, sr)),
         Kind::Piatti => Box::new(crate::piatti::Piatti::with(size, sr, crate::piatti::Params::default())),
+        Kind::Tamtam => Box::new(crate::tamtam::Tamtam::new(size, sr)),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }
 }

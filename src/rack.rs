@@ -314,9 +314,10 @@ mod tests {
         rack.push_event(Event { t: 0, ch: 6, msg: Msg::NoteOn { key: 24, vel: 1.0 } }); // tamtam
         let p0 = run(&mut rack, &rs, &ss, 4800);
         rack.push_event(Event { t: 0, ch: 6, msg: Msg::Cc { cc: 64, value: 0.0 } }); // a hand on it
-        run(&mut rack, &rs, &ss, (SR * 0.5) as usize);
+        // a hand at one place stops a heavy tam-tam only little by little (docs/TAMTAM.md §5)
+        run(&mut rack, &rs, &ss, (SR * 5.0) as usize);
         let p1 = run(&mut rack, &rs, &ss, 4800);
-        assert!(p1 < p0 * 1e-3, "damped {p1} vs {p0}");
+        assert!(p1 < p0 * 0.03, "damped {p1} vs {p0}");
     }
 
     /// F, G, A and B each strike once, without rolls (the snare rolls on C# only)
