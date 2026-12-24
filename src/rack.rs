@@ -672,10 +672,10 @@ mod tests {
             for key in 0..12u8 { for beater in 0..if key == 0 { 3 } else { 1 } {
                 let mut rack = Rack::new(&cfg, SR); ss[0].beater = beater; cc(&mut rack, 0, 11, 127);
                 rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, 24000);
-                assert!(if [0, 1, 6].contains(&key) { p > 0.005 && p < 0.9 } else { p == 0.0 }, "size {size} key {key} beater {beater}: {p}");
+                assert!(if [0, 1, 6, 9].contains(&key) { p > 0.005 && p < 0.9 } else { p == 0.0 }, "size {size} key {key} beater {beater}: {p}");
                 if p == 0.0 { continue; }
                 // the rolls last as long as their key
-                let on = run(&mut rack, &rs, &ss, 24000); assert!(key == 0 || on > 0.3 * p, "size {size} key {key}: {on} after {p}");
+                let on = run(&mut rack, &rs, &ss, 24000); assert!(key == 0 || key == 9 || on > 0.3 * p, "size {size} key {key}: {on} after {p}");
                 rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 24 + key } });
                 for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "size {size} key {key} goes on");
             } }

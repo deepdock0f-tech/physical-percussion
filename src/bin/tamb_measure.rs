@@ -1,6 +1,6 @@
 //! Tambourine alone: a phrase to a WAV, its load and the number of blows. Not part of the plugin.
 //!
-//!     cargo run --release --bin tamb_measure -- out.wav size=0 secs=4 c=time,velocity[,position[,beater]] (struck) m=... (with the palm on the head)
+//!     cargo run --release --bin tamb_measure -- out.wav size=0 secs=4 c=time,velocity[,position[,beater]] (struck) m=... (with the palm on the head) a=... (on the hand that holds it)
 //!     shake=start,length,first velocity,last,turns per second  thumb=start,length,first velocity,last ... sr=48000
 //!     hand0=hardness,mass (g),radius (mm) of the first beater
 //! and any value of `tambourine::Params`.
@@ -23,12 +23,12 @@ fn main() {
             "hand0" => {}
             "level" => p.level.copy_from_slice(&x),
             "secs" => secs = x[0], "sr" => sr = x[0], "size" => size = x[0] as u8,
-            "c" | "m" => ev.push((x[0], Do::Strike(st(if k == "c" { Art::Hit } else { Art::Muted }, x[1], false, 0.0, o(2, 0.5), o(3, 0.0) as usize)))),
+            "c" | "m" | "a" => ev.push((x[0], Do::Strike(st(match k { "c" => Art::Hit, "m" => Art::Muted, _ => Art::Extra(2) }, x[1], false, 0.0, o(2, 0.5), o(3, 0.0) as usize)))),
             "shakes" => { let n = (x[1] * x[4]) as usize; let mut at = x[0]; for i in 0..n { let u = i as f64 / n as f64; let d = (1.0 + 0.018 * ((i * 7919 % 101) as f64 / 50.0 - 1.0)) / x[4];
                 ev.push((at, Do::Strike(st(Art::Hit, x[2] + (x[3] - x[2]) * u, i > 0, d, 0.5, 0)))); at += d; } }
             "thumbs" => { for i in 0..20 { let u = i as f64 / 20.0; ev.push((x[0] + x[1] * u, Do::Hold((x[2] + (x[3] - x[2]) * u) / 127.0))); } ev.push((x[0] + x[1], Do::Lift)); }
             _ => set!(play, slots, back, back_wood, drag, slow, press_s, touch, touch_wood, loss, loss_khz, lying, apart, spread, air, air_loss, air_level, choke, jingles, head, head_loss, head_damp, hold, hold_damp, hand, lean, speed, soft,
-                shake, push, nod, elbow, pin, soft_shake, uneven, thumb, thumb_uneven, thumb_force, thumb_t, thumb_rub, soft_thumb, slip, bend, bend_damp, leak, odd, pad, palm, palm_hold, gain),
+                shake, push, nod, elbow, pin, soft_shake, uneven, thumb, thumb_uneven, thumb_force, thumb_t, thumb_rub, soft_thumb, slip, knock, knock_t, arm, soft_knock, bend, bend_damp, leak, odd, pad, palm, palm_hold, gain),
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

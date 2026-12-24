@@ -98,8 +98,8 @@ impl Kind {
             // a high / low pair (owner 2026-12-18): C = high, F = low. C is the block of the slot's size, F the next larger one
             // (proposal 2026-12-24); another block = another slot at another size
             Kind::Woodblocks => ["Next larger block", "", "", "", ""],
-            // C is the hand on the head, C# the shake, F# the thumb roll (proposal 2026-12-24); the fist is a beater, softer strokes are soft velocities
-            Kind::Tambourine => ["Thumb roll", "", "", "", ""],
+            // C is the hand on the head, C# the shake, F# the thumb roll, A the jingles alone (proposal 2026-12-24); the fist is a beater, softer strokes are soft velocities
+            Kind::Tambourine => ["Thumb roll", "", "Jingles only", "", ""],
             // single blows only (proposal 2026-12-20): no F–B articulations
             Kind::Hammer => ["", "", "", "", ""],
             // C is one hand on the thigh; the hands apart: CC23 (proposal 2026-12-24)
@@ -180,6 +180,7 @@ impl Kind {
                         (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
             (Kind::Castanets, 1) => "shaken: looser, higher, with a second clap on the way back",
             (Kind::Castanets, 2) => "both shaken; CC23 sets how far apart",
+            (Kind::Tambourine, 2) => "head sideways; the other hand taps the root of the holding thumb",
             (Kind::SleighBells, 0) => "held upright, one quick twist; the roll: turned to and fro, a little softer",
             (Kind::SleighBells, 1) => "swung down and held still",
             _ => "",
@@ -206,6 +207,8 @@ impl Kind {
             // the slide is one movement across the plate
             (Kind::Piatti, 1) => false,
             (Kind::Tamtam, 1) => false,
+            // single strokes only (the shake is the roll of the jingles alone)
+            (Kind::Tambourine, 2) => false,
             // one movement down
             (Kind::SleighBells, 1) => false,
             (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
