@@ -184,7 +184,8 @@ impl Rack {
             let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
             self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
             let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
-            let g = s.gain * rs.out_gain * norm * lvl;
+            let balance = self.slots[j].as_ref().map_or(1.0, |m| 10f64.powf(m.kind.balance_db() / 20.0));
+            let g = s.gain * balance * rs.out_gain * norm * lvl;
             gains[j] = (l * g, rr * g);
             refl[j] = g * r;
         }
@@ -761,5 +762,29 @@ mod tests {
             let pk = run(&mut rack, &rs, &ss, SR as usize);
             assert!(pk > 0.01 && pk < 1.0, "key {key} hand {hand}: peak {:.1} dBFS", 20.0 * pk.log10());
         }
+    }
+
+    /// The instruments' proportions at velocity 127 (docs/LEVELS.md): the triangle and the other small instruments stay
+    /// well below cymbals and drums, whatever a new model puts out.
+    #[test]
+    fn natural_balance() {
+        let peak = |k: Kind, size: u8, key: u8| {
+            let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((k, size));
+            let mut rack = Rack::new(&cfg, SR);
+            let (rs, mut ss) = settings();
+            ss[0].distance = 0.0; ss[0].pan = k.default_pan(); ss[0].position = k.default_position(); ss[0].mute = 127;
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } });
+            20.0 * run(&mut rack, &rs, &ss, 24000).log10()
+        };
+        let usual = |k: Kind| peak(k, k.default_size(), 0);
+        let (triangle, wood) = (usual(Kind::Triangle), usual(Kind::Woodblocks));
+        for k in [Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::SuspCymbal, Kind::Piatti, Kind::Tamtam] {
+            let p = usual(k);
+            assert!(triangle < p - 8.0, "{}: {p:.1} dBFS, triangle {triangle:.1}", k.name());
+            assert!(wood < p - 5.0, "{}: {p:.1} dBFS, woodblock {wood:.1}", k.name());
+        }
+        assert!(triangle < usual(Kind::Piatti) - 15.0);
+        // the only instrument raised here does not clip
+        for size in 0..2 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
     }
 }
