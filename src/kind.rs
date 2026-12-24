@@ -86,7 +86,7 @@ impl Kind {
             Kind::SuspCymbal => ["Bell", "Scratch", "", "", "Edge"],
             // soft clashes are soft strokes on C; one plate struck with a stick is a Suspended Cymbal slot (owner 2026-12-23)
             Kind::Piatti => ["", "Slide (zischend)", "", "", ""],
-            // a metal beater drawn over the face, on the key of the cymbal's scratch (proposal 2026-12-24)
+            // a metal beater drawn over the face, on the key of the cymbal's scratch (owner 2026-12-24)
             Kind::Tamtam => ["", "Scratch", "", "", ""],
             Kind::Slapstick => ["Soft", "", "", "", ""],
             // a high / low pair (owner 2026-12-18): C = high, F = low; another block = another slot at another size
