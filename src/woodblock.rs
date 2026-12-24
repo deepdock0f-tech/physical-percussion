@@ -23,7 +23,7 @@ const MAPLE: f64 = 1.0e9;
 pub struct Params {
     /// D: speed of the mallet (m/s) at the highest velocity, and the exponent of its fall below
     pub speed: f64, pub speed_e: f64,
-    /// D: a stroke of a roll against a single one (speed)
+    /// D: a stroke of a roll against a single one (speed): at 7 strokes a second in each hand the head swings 5 cm at the most
     pub roll: f64,
     /// D: how much the place varies from stroke to stroke (share of the length)
     pub vary: f64,
@@ -35,7 +35,7 @@ pub struct Params {
     pub gain: f64,
 }
 impl Default for Params {
-    fn default() -> Self { Params { speed: 2.5, speed_e: 2.0, roll: 0.7, vary: 0.01, lambda: 0.3, hand: 400.0, gain: 0.0141 } }
+    fn default() -> Self { Params { speed: 2.5, speed_e: 2.0, roll: 0.45, vary: 0.01, lambda: 0.3, hand: 400.0, gain: 0.0141 } }
 }
 
 /// one block and the mallet on it
