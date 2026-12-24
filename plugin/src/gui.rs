@@ -143,7 +143,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     }
 }
 
-const KIND_NAMES: [&str; 13] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets"];
+const KIND_NAMES: [&str; 14] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -552,7 +552,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             let v = sl.mute.value(); let t = if v >= 64 { "Off".to_string() } else { format!("{} %", (64 - v) * 100 / 64) };
                             knob_t(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None, Some((t, false)), kind.default_mute() as i32)
                                 .on_hover_text("A hand or mallet pressed on the metal. 64–127: off, rings. From 63 down to 0: harder and harder, so the sound fades faster.");
-                        } else { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
+                        } else if kind.takes_hand() { knob(ui, with_cc("Mute", 11.5, false, Some(CC_DAMP)), &sl.mute, setter, 44.0, None).on_hover_text(if kind.has_muted() {
                             "A hand on the instrument. On (0–63): stops the sound, strokes are muted. Off (64–127): rings."
                         } else { "A hand on the instrument. On (0–63): stops the sound. Off (64–127): rings." }); }
                         if kind == percussion_core::kind::Kind::Castanets {

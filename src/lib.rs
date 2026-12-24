@@ -19,6 +19,8 @@
 pub mod bessel;
 pub mod castanets;
 pub mod castanets_table;
+pub mod sleigh;
+pub mod sleigh_table;
 pub mod cymbal;
 pub mod cymbal_table;
 pub mod early;

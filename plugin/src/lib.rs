@@ -31,9 +31,10 @@ pub enum KindP {
     Tambourine,
     Hammer,
     Castanets,
+    #[name = "Sleigh Bells"] SleighBells,
 }
-const KIND_P: [KindP; 13] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
-    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets];
+const KIND_P: [KindP; 14] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets, KindP::SleighBells];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -50,6 +51,7 @@ impl KindP {
             KindP::Tambourine => Some(Kind::Tambourine),
             KindP::Hammer => Some(Kind::Hammer),
             KindP::Castanets => Some(Kind::Castanets),
+            KindP::SleighBells => Some(Kind::SleighBells),
         }
     }
     fn from_kind(k: Option<Kind>) -> Self {
@@ -67,6 +69,7 @@ impl KindP {
             Some(Kind::Tambourine) => KindP::Tambourine,
             Some(Kind::Hammer) => KindP::Hammer,
             Some(Kind::Castanets) => KindP::Castanets,
+            Some(Kind::SleighBells) => KindP::SleighBells,
         }
     }
 }
