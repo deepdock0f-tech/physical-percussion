@@ -43,7 +43,7 @@ fn main() {
                 ev.push((x[0] + (i as f64 + j.max(0.0)) / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, if i == 0 { 1.0 } else { -1.0 } / x[4], art, b, pos)); } }
             _ => *(match k {
                 "loop" => &mut p.loop_loss, "steel" => &mut p.steel, "hand" => &mut p.hand, "hand_f" => &mut p.hand_f, "hand_mix" => &mut p.hand_mix, "hand_t" => &mut p.hand_t, "speed" => &mut p.speed, "speed_e" => &mut p.speed_e,
-                "angle" => &mut p.angle, "flat_angle" => &mut p.flat, "rollv" => &mut p.roll, "roll_vary" => &mut p.roll_vary, "vary" => &mut p.vary, "vary_angle" => &mut p.vary_angle, "rod" => &mut p.rod, "at" => &mut p.at, "held" => &mut p.held,
+                "angle" => &mut p.angle, "small_angle" => &mut p.small_angle, "small_spot" => &mut p.small_spot, "flat_angle" => &mut p.flat, "rollv" => &mut p.roll, "roll_vary" => &mut p.roll_vary, "vary" => &mut p.vary, "vary_angle" => &mut p.vary_angle, "rod" => &mut p.rod, "at" => &mut p.at, "held" => &mut p.held,
                 "grip" => &mut p.grip, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
         }
     }

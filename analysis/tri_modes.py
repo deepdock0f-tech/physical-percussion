@@ -50,6 +50,13 @@ SIZES = {
     # no recording: the 8" enlarged, with a rod of 12 mm (guess)
     '10in': dict(sides=(.26434, .27289, .27289), bends=(.01433, .01433), gap=.0152, tip=.003, thin=.35, d=.012, cs=5187.0),
 }
+# Modes put on the line of the recording that they belong to: (family, computed Hz, recorded Hz). The model is within about 0.5 %, but the
+# beat of two close modes hangs on their small distance: at 2.4 kHz the 6" has 9 Hz where the computation gives 1 Hz. Above 10 kHz
+# (1 % off) the pairing is a guess.
+LINES = {'6in': [(1, 1103, 1102.7), (0, 1369, 1361.2), (1, 2100, 2090.3), (0, 2167, 2152.4), (0, 2399, 2397.0), (1, 2400, 2388.4), (1, 3753, 3752.9),
+                 (0, 4321, 4329.9), (1, 4770, 4791.9), (0, 5384, 5400.7), (1, 5849, 5848.8), (1, 5912, 5913.0), (0, 6607, 6632.8), (1, 6682, 6660.3),
+                 (0, 8562, 8618.6), (1, 8636, 8647.2), (1, 10717, 10678.0), (0, 10764, 10854.0), (0, 11964, 12105.0), (1, 12729, 12664.0),
+                 (0, 14234, 14243.0), (1, 14280, 14423.0), (0, 14986, 15131.0), (1, 16324, 16366.0)]}
 RHO, NU = 7850.0, 0.29
 
 
@@ -137,7 +144,10 @@ def table(name, h=1e-3):
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]; top = s[int(np.argmax(X[:, 1]))]; grip = np.abs(s - top) < GRIP
     N = directions(); front = N @ np.array([0.0, 0.5, 0.866]) > np.cos(np.radians(40))
     out = []
-    for f, fam, u in r:
+    lines = {min((i for i in range(len(r)) if r[i][1] == k), key=lambda i: abs(r[i][0] - f)): g for k, f, g in LINES.get(name, [])}
+    assert len(lines) == len(LINES.get(name, []))
+    for i, (f, fam, u) in enumerate(r):
+        f = lines.get(i, f)
         w = (u[:, :2] * n).sum(1) if fam == 0 else u[:, 2]
         g = o = 0.0
         if 5 < f < HEARD_HZ:

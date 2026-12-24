@@ -34,6 +34,8 @@ pub struct Params {
     pub speed: f64, pub speed_e: f64,
     /// C: angle of the stroke out of the plane (rad): the usual one and the straight one (G)
     pub angle: f64, pub flat: f64,
+    /// C: the 6" as it was recorded: struck at a flatter angle (factor) and, along the side, at this much less of `position`
+    pub small_angle: f64, pub small_spot: f64,
     /// D: a stroke of a roll against a single one (speed)
     pub roll: f64,
     /// C: how much the speed varies from stroke to stroke in a roll (exponent, either way)
@@ -47,7 +49,7 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loop_loss: 0.23, steel: 0.12, hand: 5.9, hand_f: 0.34, hand_mix: 0.75, hand_t: 0.012, speed: 2.5, speed_e: 2.0, angle: 0.75, flat: 0.06, roll: 0.45, roll_vary: 0.9, vary: 0.008, vary_angle: 0.04,
+        Params { loop_loss: 0.23, steel: 0.12, hand: 5.9, hand_f: 0.34, hand_mix: 0.75, hand_t: 0.012, speed: 2.5, speed_e: 2.0, angle: 0.75, flat: 0.06, small_angle: 0.73, small_spot: 0.1, roll: 0.45, roll_vary: 0.9, vary: 0.008, vary_angle: 0.04,
             rod: 0.225, at: 0.14, held: 0.85, grip: 10.0, gain: 0.0141 }
     }
 }
@@ -100,12 +102,13 @@ pub struct Triangle {
     hc: Vec<f64>, hsw: Vec<f64>, hws: Vec<f64>, // one step of the contact
     loss: Vec<f64>, decay: Vec<f64>, finger: Vec<f64>, out: Vec<f64>,
     phi: Vec<f64>, touching: bool, rod: Rod, from: Beater, kc: f64, lambda: f64, comp: f64, d_prev: f64, force: f64, age: u32, off: u32,
-    press: f64, want: f64, count: u32, silent: bool, other: bool, rng: u64,
+    press: f64, want: f64, count: u32, silent: bool, other: bool, small: bool, rng: u64,
 }
 
 impl Triangle {
     pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, Params::default()) }
-    pub fn with(size: u8, sr: f64, p: Params) -> Self {
+    pub fn with(size: u8, sr: f64, mut p: Params) -> Self {
+        if size == 0 { p.angle *= p.small_angle; }
         // (modes, mass in kg)
         let (md, mass): (&'static [Mode], f64) = match size { 0 => (&M6, 0.323), 1 => (&M8, 0.439), _ => (&M10, 0.654) };
         let tau = std::f64::consts::TAU; let dt = 1.0 / sr;
@@ -117,7 +120,7 @@ impl Triangle {
         let n = idx.len(); let z = || vec![0.0; n];
         let mut t = Triangle { p, sr, h, over, md, n, heard, idx, q: z(), v: z(), c: z(), sw: z(), ws: z(), hc: z(), hsw: z(), hws: z(), loss: z(), decay: z(), finger: z(), out: z(),
             phi: z(), touching: false, rod: Rod::default(), from: Beater { name: "", hardness: -1.0, mass_g: 0.0, radius_mm: 0.0 }, kc: 0.0, lambda: 0.0, comp: 0.0, d_prev: 0.0, force: 0.0, age: 0, off: 0,
-            press: 0.0, want: 0.0, count: 0, silent: true, other: false, rng: 0x9E37_79B9_7F4A_7C15 };
+            press: 0.0, want: 0.0, count: 0, silent: true, other: false, small: size == 0, rng: 0x9E37_79B9_7F4A_7C15 };
         for k in 0..n {
             let m = &md[t.idx[k] as usize]; let w = tau * m.f as f64;
             let turn = |x: f64| if w > 0.0 { ((w * x).cos(), (w * x).sin() / w, (w * x).sin() * w) } else { (1.0, x, 0.0) };
@@ -221,6 +224,7 @@ impl Model for Triangle {
             let d = 0.20 - 0.12 * pos + 3.0 * shift; // the hand wanders
             match (upper, self.other) { (false, false) => Place::Base(1.0 - d), (false, true) => Place::Low(d), (true, false) => Place::TopRight(d), (true, true) => Place::TopLeft(d) }
         } else {
+            let pos = if self.small { (pos - p.small_spot * (1.0 - (2.0 * pos - 1.0).abs())).max(0.0) } else { pos }; // the ends stay where they are
             // the references: two thirds of the way from the open corner to the closed one; the upper stroke at the middle of the side
             if upper { Place::TopRight(if pos < 0.5 { 0.59 - 0.18 * pos } else { 0.50 - 0.80 * (pos - 0.5) } + shift) }
             else { Place::Base(if pos < 0.5 { 0.50 + 0.28 * pos } else { 0.64 + 0.56 * (pos - 0.5) } + shift) }
@@ -337,5 +341,11 @@ mod tests {
         t.press(0.0); t.strike(st(Art::Hit, 0.5, 0, 0.0, false)); run(&mut t, 0.5); assert!(rms(&run(&mut t, 0.1)) > 1e-4);
         t.strike(st(Art::Extra(2), 0.5, 0, 0.0, false));
         t.silence(); assert!(run(&mut t, 0.01).iter().all(|x| *x == 0.0));
+    }
+    /// the two modes of the 6" at 2.4 kHz beat as fast as in the owner's recording, not once a second (docs/TRIANGLE.md §4.1)
+    #[test]
+    fn the_small_one_beats_as_recorded() {
+        let f = |out| M6.iter().filter(|m| m.out == out && (m.f - 2393.0).abs() < 15.0).map(|m| m.f).next().unwrap();
+        assert!((f(0) - f(1) - 8.6).abs() < 0.5);
     }
 }
