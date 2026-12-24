@@ -122,7 +122,8 @@ fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P
 
 fn set<P: Param>(setter: &ParamSetter, p: &P, v: P::Plain) { setter.begin_set_parameter(p); setter.set_parameter(p, v); setter.end_set_parameter(p); }
 
-/// A new instrument in a slot: its usual size, first beater and place on the stage (docs/SPEC.md §4f).
+/// A new instrument in a slot: every setting goes to the instrument's initial value (owner 2026-12-24), so nothing of the one before it stays.
+/// The MIDI channel and the keys are the slot's, not the instrument's: `add_slot` sets those.
 fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     set(setter, &sl.kind, k);
     if let Some(kind) = k.kind() {
@@ -134,7 +135,11 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.snares, true);
         set(setter, &sl.spread, (percussion_core::castanets::DEFAULT_SPREAD * percussion_core::castanets::SPREAD_MAX * 1000.0) as f32);
         set(setter, &sl.mute, kind.default_mute() as i32);
-        set(setter, &sl.humanize, 0.3);
+        // the same for every instrument: the parameter's own default
+        for p in [&sl.gain, &sl.distance, &sl.humanize, &sl.custom_hardness, &sl.custom_mass, &sl.custom_radius] { set(setter, p, p.default_plain_value()); }
+        for p in [&sl.muffle, &sl.distance_level] { set(setter, p, p.default_plain_value()); }
+        set(setter, &sl.roll_mode, sl.roll_mode.default_plain_value());
+        set(setter, &sl.roll_div, sl.roll_div.default_plain_value());
     }
 }
 
@@ -191,10 +196,13 @@ fn free_channel(p: &PercussionParams, except: usize) -> Option<i32> {
     (1..=16).find(|&c| !(0..MAX_SLOTS).any(|k| k != except && p.slots[k].kind.value() != KindP::Off && p.slots[k].channel.value() == c))
 }
 
-/// A slot that was Off now plays `k`: the instrument's usual settings, and a MIDI channel of its own when its channel is taken.
+/// A slot that was Off now plays `k`, as if the slot had never been used: the instrument's initial settings, C1, and the slot's own
+/// MIDI channel, or a free one when that is taken.
 fn add_slot(p: &PercussionParams, setter: &ParamSetter, slot: usize, k: KindP) {
     let sl = &p.slots[slot];
     set_kind(sl, setter, k);
+    set(setter, &sl.base, sl.base.default_plain_value());
+    set(setter, &sl.channel, sl.channel.default_plain_value());
     let taken = (0..MAX_SLOTS).any(|j| j != slot && p.slots[j].kind.value() != KindP::Off && p.slots[j].channel.value() == sl.channel.value());
     if taken { if let Some(c) = free_channel(p, slot) { set(setter, &sl.channel, c); } }
 }
@@ -699,6 +707,33 @@ mod tests {
         assert!((sl.pan.value() + 0.8).abs() < 1e-6);
     }
 
+    /// An instrument put into a used slot starts from its initial values, whatever the one before it was set to.
+    #[test]
+    fn a_new_instrument_keeps_nothing_of_the_old() {
+        let fake = Fake; let setter = ParamSetter::new(&fake);
+        let values = |p: &PercussionParams| -> Vec<(String, f32)> {
+            p.param_map().into_iter().filter(|(id, _, _)| id.ends_with("_1")).map(|(id, ptr, _)| (id, unsafe { ptr.unmodulated_normalized_value() })).collect()
+        };
+        for (i, &new) in KIND_P.iter().enumerate().skip(1) {
+            let old = if new == KindP::GranCassa { KindP::Piatti } else { KindP::GranCassa };
+            // the reference: a slot that never held anything else
+            let clean = PercussionParams::default();
+            add_slot(&clean, &setter, 0, new);
+            for replace in [false, true] {
+                let p = PercussionParams::default();
+                add_slot(&p, &setter, 0, old);
+                for (id, ptr, _) in p.param_map() {
+                    // everything moved away from its default; the instrument itself and, when it is only replaced, the slot's channel and keys stay
+                    if id.ends_with("_1") && id != "kind_1" && !(replace && (id == "ch_1" || id == "base_1")) {
+                        unsafe { let v = if ptr.default_normalized_value() > 0.5 { 0.1 } else { 0.9 }; fake.raw_set_parameter_normalized(ptr, v); }
+                    }
+                }
+                if replace { set_kind(&p.slots[0], &setter, new); } else { set(&setter, &p.slots[0].kind, KindP::Off); add_slot(&p, &setter, 0, new); }
+                assert_eq!(values(&p), values(&clean), "{} (replace: {replace})", KIND_NAMES[i]);
+            }
+        }
+    }
+
     /// Duplicate goes to the first Off slot on a free MIDI channel; Add takes a free channel when the slot's own is in use.
     #[test]
     fn duplicate_and_add() {
@@ -715,9 +750,9 @@ mod tests {
         assert_eq!(b.channel.value(), 12); // 1..11 are taken
         assert!(duplicate_slot(&p, &setter, 0).is_none()); // no Off slot left
         set(&setter, &p.slots[11].kind, KindP::Off);
-        set(&setter, &p.slots[11].channel, 1);
+        set(&setter, &p.slots[1].channel, 12); // slot 12's own channel is taken: the lowest free one
         add_slot(&p, &setter, 11, KindP::Triangle);
-        assert_eq!((p.slots[11].kind.value(), p.slots[11].channel.value()), (KindP::Triangle, 12));
+        assert_eq!((p.slots[11].kind.value(), p.slots[11].channel.value()), (KindP::Triangle, 2));
     }
 
     /// GUI_SNAPSHOT=path.png: draw the editor (every slot taken; GUI_EMPTY=1: as a new plugin opens) into a PNG with a small software rasteriser,
