@@ -84,7 +84,7 @@ impl Default for Params {
 
 /// A movement along one line: pieces of fifth order (no jump in speed or force), one after the other.
 #[derive(Clone, Copy, Default)]
-struct Path { c: [f64; 6], t: f64, len: f64, next: [(f64, f64); 2], x: f64, v: f64, a: f64 }
+pub(crate) struct Path { c: [f64; 6], t: f64, len: f64, next: [(f64, f64); 2], pub(crate) x: f64, pub(crate) v: f64, a: f64 }
 impl Path {
     fn go(&mut self, to: f64, len: f64) {
         let (x, v, a, t) = (self.x, self.v, self.a, len); let d = to - x - v * t - 0.5 * a * t * t; let e = -v - a * t; let g = -a;
@@ -92,8 +92,8 @@ impl Path {
         self.t = 0.0; self.len = len;
     }
     /// now to a place in a time, then on to up to two more (time 0 = none)
-    fn play(&mut self, first: (f64, f64), next: [(f64, f64); 2], jerk: f64) { self.a += jerk * (first.0 - self.x) / first.1.powi(2); self.go(first.0, first.1); self.next = next; }
-    fn step(&mut self, dt: f64) {
+    pub(crate) fn play(&mut self, first: (f64, f64), next: [(f64, f64); 2], jerk: f64) { self.a += jerk * (first.0 - self.x) / first.1.powi(2); self.go(first.0, first.1); self.next = next; }
+    pub(crate) fn step(&mut self, dt: f64) {
         if self.len == 0.0 { return; }
         self.t += dt;
         if self.t >= self.len {
@@ -104,7 +104,7 @@ impl Path {
         let (c, t) = (&self.c, self.t); self.x = c.iter().rev().fold(0.0, |s, c| s * t + c);
         self.v = c[1] + t * (2.0 * c[2] + t * (3.0 * c[3] + t * (4.0 * c[4] + t * 5.0 * c[5]))); self.a = 2.0 * c[2] + t * (6.0 * c[3] + t * (12.0 * c[4] + t * 20.0 * c[5]));
     }
-    fn moving(&self) -> bool { self.len > 0.0 }
+    pub(crate) fn moving(&self) -> bool { self.len > 0.0 }
 }
 
 /// One ball in its bell. Place and speed against the resting room, from the middle of the bell.

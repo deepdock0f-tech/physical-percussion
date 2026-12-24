@@ -59,7 +59,7 @@
 | Woodblocks | −17 | 105 dB | D（前の推定は 104 dB。モデルの計算は 122 dB。比べる測定がなく、太鼓やシンバルを超えないように下げた。docs/WOODBLOCK.md §7） |
 | Castanets | 0 | 104 dB（C、1つ） | B/D 係数が目盛りと同じ 0.0141。閉じる速さは推定（docs/CASTANETS.md §6）。ロールは 8 m で一打よりピーク 0.9 dB 小さい |
 | Sleigh Bells | −20 | 101 dB（C。スナップ F は 104、ロール C# は 108） | D（下げる前のモデルは一打 122 dB、ロール 128 dB。揺れの大きさを録音に合わせたので絶対値の根拠はない。docs/SLEIGH_BELLS.md §7） |
-| Tambourine | −9.5 | 108 dB（手） | D |
+| Tambourine | −9 | 108 dB（一打、振る） | D（下げる前のモデルは約 117 dB。測定の資料はない。docs/TAMBOURINE.md §7） |
 | Hammer | −2.5 | 120 dB | D |
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。
@@ -83,7 +83,8 @@
 | Hammer | −8.7 / −25.5 | −11.2 / −28.0 | − | − |
 
 - Triangle と Woodblocks の「前」は仮の音、「後」は物理モデル。
-- 仮の音の楽器（Slapstick、Tambourine、Hammer）は、弱い打の下がり方が物理モデルより浅い。
+- 表の Tambourine は仮の音だったときの値（いまは物理モデル。docs/TAMBOURINE.md §7）。
+- 仮の音の楽器（Slapstick、Hammer）は、弱い打の下がり方が物理モデルより浅い。
   物理モデルに替えるときに見直す。Triangle は物理モデルになり、ベロシティ 64 の一打でも Suspended Cymbal より小さい（ピークで 5.9 dB、LUFS で 6.3）。
 
 ## 5. 新しいモデルを入れるとき

@@ -98,7 +98,8 @@ impl Kind {
             // a high / low pair (owner 2026-12-18): C = high, F = low. C is the block of the slot's size, F the next larger one
             // (proposal 2026-12-24); another block = another slot at another size
             Kind::Woodblocks => ["Next larger block", "", "", "", ""],
-            Kind::Tambourine => ["Thumb roll", "Knee / fist", "Jingles only", "", ""],
+            // C is the hand on the head, C# the shake, F# the thumb roll (proposal 2026-12-24); the fist is a beater, softer strokes are soft velocities
+            Kind::Tambourine => ["Thumb roll", "", "", "", ""],
             // single blows only (proposal 2026-12-20): no F–B articulations
             Kind::Hammer => ["", "", "", "", ""],
             // C is one hand on the thigh; the hands apart: CC23 (proposal 2026-12-24)
@@ -114,6 +115,8 @@ impl Kind {
         match (self, i) {
             (Kind::SuspCymbal, 1) => Some(("Superball", "a rubber ball rubbed over the metal; hold the key")),
             (Kind::SuspCymbal, 2) => Some(("Bow", "a string bow drawn across the edge; hold the key")),
+            // the thumb skips round the edge of the head as long as the key is held; CC11 presses it harder or softer
+            (Kind::Tambourine, 0) => Some(("Thumb roll", "the thumb rubbed round the edge of the head; hold the key")),
             _ => None,
         }
     }
@@ -148,7 +151,7 @@ impl Kind {
             Kind::Piatti => ("the two plates struck together", "the two plates rubbed together"),
             Kind::Slapstick => ("a full slap", "slaps in quick succession"),
             Kind::Woodblocks => ("the block of the slot's size", "strokes in quick alternation"),
-            Kind::Tambourine => ("on the head", "shaken"),
+            Kind::Tambourine => ("the fingertips on the head", "held up and shaken to and fro"),
             Kind::Hammer => ("on the wooden box", ""),
             Kind::Castanets => ("one hand, struck on the thigh", "down on the thigh and up again (redoble)"),
             Kind::SleighBells => ("hanging down; the other hand strikes the hand that holds it", "hanging down, turned quickly to and fro"),
@@ -174,10 +177,7 @@ impl Kind {
             (Kind::Piatti, 1) => "one edge drawn once across the other plate",
             (Kind::Slapstick, 0) => "a light slap",
             (Kind::Woodblocks, 0) => "the block one size larger (Extra large: the same one)",
-            (Kind::Tambourine, 0) => "the thumb rubbed along the head",
-            (Kind::Tambourine, 1) => "on the knee or with the fist",
-            (Kind::Tambourine, 2) => "the jingles without the head",
-            (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
+                        (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
             (Kind::Castanets, 1) => "shaken: looser, higher, with a second clap on the way back",
             (Kind::Castanets, 2) => "both shaken; CC23 sets how far apart",
             (Kind::SleighBells, 0) => "held upright, one quick twist; the roll: turned to and fro, a little softer",
@@ -235,7 +235,8 @@ impl Kind {
             Kind::Tamtam => &[b!("Soft beater", 0.21, 500.0, 69.0), b!("Hard beater", 0.45, 400.0, 45.0), b!("Stick", 0.98, 38.0, 4.0), b!("Plastic mallet", 1.0, 17.0, 14.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Triangle beater", 1.0, 25.0, 2.0)],
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
             Kind::Woodblocks => &[b!("Hard rubber mallet", 0.66, 18.0, 15.9), b!("Soft rubber mallet", 0.35, 18.0, 15.9), b!("Plastic mallet", 0.96, 16.0, 14.3), b!("Stick", 0.85, 38.0, 4.0)],
-            Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
+            // the fingertips held together: the part of the hand's mass that takes part, fitted (docs/TAMBOURINE.md §5)
+            Kind::Tambourine => &[b!("Fingertips", 0.53, 80.0, 12.0), b!("Stick", 0.9, 50.0, 5.0), b!("Fist", 0.35, 300.0, 25.0)],
             // the cups strike each other
             Kind::Castanets => &[b!("Castanets", 0.9, 40.0, 10.0)],
             // the balls in the bells
@@ -260,7 +261,7 @@ impl Kind {
             Kind::Tamtam => &[s!("28\"", 71.0, 1.0), s!("32\"", 81.0, 1.0), s!("38\"", 96.5, 1.0)],
             Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
             Kind::Woodblocks => &[s!("Tiny 5 3/4\"", 14.6, 1.0), s!("Small 6 5/8\"", 16.8, 1.0), s!("Medium 8 1/8\"", 20.6, 1.0), s!("Large 8 7/8\"", 22.5, 1.0), s!("X large 10 1/2\"", 26.7, 1.0)],
-            Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
+            Kind::Tambourine => &[s!("10\" double row", 25.4, 1.0), s!("10\" single row", 25.4, 1.0), s!("12\" single row", 30.5, 1.0)],
             Kind::Castanets => &[s!("2 7/8\"", 7.3, 1.0)],
             Kind::SleighBells => &[s!("25 bells", 3.0, 1.0)],
             // the box (or platform) struck: its longest side
@@ -296,11 +297,13 @@ impl Kind {
             // 17 dB below its computed 122 dB at 1 m: nothing measured to hold that against, and a small instrument is not to top
             // the drums and cymbals (docs/WOODBLOCK.md §7)
             Kind::Woodblocks => -17.0,
-            // placeholders: set to a peak at 1 m of 115, 108, 120 dB (estimates, class D)
-            Kind::Slapstick => -5.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
+            // placeholders: set to a peak at 1 m of 115 and 120 dB (estimates, class D)
+            Kind::Slapstick => -5.0, Kind::Hammer => -2.5,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
+            // a hard shake or stroke computes to 117 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
+            Kind::Tambourine => -9.0,
         }
     }
 
@@ -318,7 +321,9 @@ impl Kind {
             // each hand goes down and up 7 times a second (the owner's recording): four claps
             Kind::Castanets => 28.0,
             // turns a second (the owner's recording: 5.2 times to and fro)
-            Kind::SleighBells => 10.5, _ => 14.0 }
+            Kind::SleighBells => 10.5,
+            // turns a second (the owner's recordings: 17.6 and 18.6)
+            Kind::Tambourine => 17.6, _ => 14.0 }
     }
 
     pub fn default_size(self) -> u8 {
