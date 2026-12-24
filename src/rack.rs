@@ -38,6 +38,8 @@ pub const CC_POSITION: u8 = 20;
 pub const CC_BEATER: u8 = 21;
 /// snares (Snare Drum): 0..63 off, 64..127 on
 pub const CC_SNARES: u8 = 22;
+/// Castanets: how far apart the two hands are, 0 = together .. 127 = `castanets::SPREAD_MAX`
+pub const CC_SPREAD: u8 = 23;
 /// as physical-timpani's: 0..63 a hand on the instrument, 64..127 off it (for the Piatti a sustain pedal: `Kind::hand_waits`)
 pub const CC_DAMP: u8 = 64;
 
@@ -126,6 +128,11 @@ impl Rack {
                 if cc == CC_SNARES {
                     for (m, s) in self.slots.iter_mut().zip(ss) {
                         if let Some(m) = m { if s.channel as usize == ci { m.set_snares(v >= 0.5); } }
+                    }
+                }
+                if cc == CC_SPREAD {
+                    for (m, s) in self.slots.iter_mut().zip(ss) {
+                        if let Some(m) = m { if s.channel as usize == ci { m.set_spread(v); } }
                     }
                 }
                 if cc == CC_DAMP {
@@ -236,7 +243,7 @@ impl Rack {
     }
 }
 
-/// The default slots: the eleven instruments in order at their usual sizes, each on its own MIDI channel (1–11),
+/// The default slots: the twelve instruments in order at their usual sizes, each on its own MIDI channel (1–12),
 /// all on the octave C1–B1.
 pub fn default_config() -> [SlotConfig; MAX_SLOTS] {
     let mut k = [None; MAX_SLOTS];
@@ -786,5 +793,23 @@ mod tests {
         assert!(triangle < usual(Kind::Piatti) - 15.0);
         // the only instrument raised here does not clip
         for size in 0..2 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
+    }
+    /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
+    #[test]
+    fn hands_apart_cc() {
+        let k = crate::kind::ALL.iter().position(|k| *k == Kind::Castanets).unwrap();
+        let (_, rs, mut ss) = setup(); ss[k].distance = 0.0; ss[k].roll_rate = 10.0;
+        // how long the first 60 ms of both hands sound
+        let length = |cc: Option<(u8, u8)>, param: f64| {
+            let mut slots = [None; MAX_SLOTS]; slots[k] = Some((Kind::Castanets, 0)); let mut rack = Rack::new(&slots, SR); let mut ss = ss; run(&mut rack, &rs, &ss, 64);
+            if let Some((ch, v)) = cc { rack.push_event(Event { t: 0, ch, msg: Msg::Cc { cc: CC_SPREAD, value: v as f32 / 127.0 } }); run(&mut rack, &rs, &ss, 64); }
+            ss[k].spread = param; rack.push_event(Event { t: 0, ch: k as u8, msg: Msg::NoteOn { key: 29, vel: 0.8 } });
+            let (mut l, mut r) = (vec![0f32; 4800], vec![0f32; 4800]); rack.process(&rs, &ss, &mut l, &mut r);
+            let top = l.iter().fold(0f32, |m, x| m.max(x.abs())); l.iter().rposition(|x| x.abs() > 0.3 * top).unwrap() as f64 / SR * 1000.0
+        };
+        let usual = crate::castanets::DEFAULT_SPREAD;
+        assert!((15.0..28.0).contains(&length(None, usual))); assert!(length(Some((k as u8, 0)), usual) < 10.0);
+        assert!((40.0..62.0).contains(&length(Some((k as u8, 127)), usual))); assert!(length(Some((0, 127)), usual) < 28.0);
+        assert!(length(Some((k as u8, 127)), 0.0) < 10.0, "the parameter moved last");
     }
 }

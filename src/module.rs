@@ -48,6 +48,8 @@ pub struct SlotSettings {
     pub muffle: bool,
     /// the snares are on (Snare Drum). Last writer wins against the snares CC.
     pub snares: bool,
+    /// how far apart the two hands are (Castanets), 0..1 of `castanets::SPREAD_MAX`. Last writer wins against the spread CC.
+    pub spread: f64,
     /// a hand on the instrument, as CC64's value: 0..63 on it, 64..127 off it. Last writer wins against the CC.
     pub mute: u8,
     /// spread of a roll's stroke times and strengths, 0..1
@@ -58,7 +60,7 @@ pub struct SlotSettings {
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, mute: 127, humanize: 0.3, distance_level: false }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, spread: crate::castanets::DEFAULT_SPREAD, mute: 127, humanize: 0.3, distance_level: false }
     }
 }
 
@@ -112,6 +114,7 @@ pub struct Module {
     pub beater_sel: u8,
     last_beater_param: Option<u8>,
     last_snares_param: Option<bool>,
+    last_spread_param: Option<f64>,
     /// a hand lies on the instrument (from the parameter or the channel's CC64, whichever moved last; docs/SPEC.md §4h)
     pub hand: bool,
     last_mute_param: Option<u8>,
@@ -124,7 +127,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
-        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: None, down: 0, drawn: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: None, down: 0, drawn: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, last_spread_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -233,6 +236,7 @@ impl Module {
             self.last_beater_param = Some(ss.beater);
         }
         if self.last_snares_param != Some(ss.snares) { self.set_snares(ss.snares); self.last_snares_param = Some(ss.snares); }
+        if self.last_spread_param != Some(ss.spread) { self.set_spread(ss.spread); self.last_spread_param = Some(ss.spread); }
         if self.last_mute_param != Some(ss.mute) { self.set_mute(ss.mute); self.last_mute_param = Some(ss.mute); }
         if self.last_pos_param != Some(ss.position) { self.position = ss.position.clamp(0.0, 1.0); self.last_pos_param = Some(ss.position); }
     }
@@ -250,6 +254,8 @@ impl Module {
     }
     /// The snares go on or off (parameter, or the channel's CC). Other instruments ignore it.
     pub fn set_snares(&mut self, on: bool) { self.model.set_snares(on); }
+    /// How far apart the two hands are (parameter, or the channel's CC). Other instruments ignore it.
+    pub fn set_spread(&mut self, x: f64) { self.model.set_spread(x); }
     /// The channel's position CC arrived (0..1).
     pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
 
