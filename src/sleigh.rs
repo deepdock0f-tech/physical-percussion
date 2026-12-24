@@ -291,7 +291,7 @@ mod tests {
             let l: Vec<f64> = [0.1, 0.3, 0.6, 1.0].iter().map(|&v| { let mut t = Sleigh::new(SR); let mut e = 0.0;
                 for _ in 0..10 { t.strike(st(art, v)); e += energy(&run(&mut t, 0.6)); } run(&mut t, 6.0); assert!(t.is_silent(), "{art:?} {v}"); assert_eq!(t.tick(), 0.0); 10.0 * e.log10() }).collect();
             // (a slap in the middle range only lets the balls drop back: it grows with the height, not with the speed; docs/SLEIGH_BELLS.md §6)
-            assert!(l.windows(2).all(|w| w[1] > w[0] + 0.5), "{art:?} {l:?}"); assert!(l[3] - l[0] > 15.0 && l[3] - l[0] < 60.0, "{art:?} {l:?}"); println!("{art:?} {l:?}");
+            assert!(l.windows(2).all(|w| w[1] > w[0] + 0.5), "{art:?} {l:?}"); assert!(l[3] - l[0] > 15.0 && l[3] - l[0] < 60.0, "{art:?} {l:?}");
         }
     }
     /// The balls never leave their bells, however wild the playing, and the sound stays finite.
