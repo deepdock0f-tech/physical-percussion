@@ -3,6 +3,7 @@
 //!
 //!     cargo run --release --bin rack_load                 the loads, % of one core in real time
 //!     cargo run --release --bin rack_load -- play         the loads of one instrument playing (best of 3 runs)
+//!     cargo run --release --bin rack_load -- song         the loads of a score-like passage, by instrument, and its heaviest 128 samples
 //!     cargo run --release --bin rack_load -- dump DIR     raw f32 stereo output of test phrases into DIR
 use percussion_core::kind::{Kind, ALL};
 use percussion_core::module::SlotSettings;
@@ -131,6 +132,51 @@ fn playing() {
     println!("  {:44} {:14.3}", "all 12 slots, nothing played", load(&[], 4.0));
 }
 
+/// Eight bars of a march (4/4 at 120): bass drum, snare, a roll, cymbals, a tom fill, a tam-tam, a triangle.
+fn song() {
+    use Kind::*;
+    const M: usize = 128;
+    let slot = |k: Kind| ALL.iter().position(|x| *x == k).unwrap() as u8;
+    let mut ev: Vec<(f64, u8, Msg)> = vec![];
+    let mut hold = |t: f64, d: f64, k: Kind, key: u8, vel: f32| { ev.push(on(t, slot(k), key, vel)); ev.push((t + d, slot(k), Msg::NoteOff { key })); };
+    for bar in 0..8 {
+        let t = 2.0 * bar as f64;
+        hold(t, 0.2, GranCassa, 24, 0.75); hold(t + 1.0, 0.2, GranCassa, 24, 0.6);
+        if bar % 4 < 3 { for (x, v) in [(0.0, 0.7), (1.0, 0.5), (1.5, 0.45), (2.0, 0.7), (2.5, 0.4), (2.75, 0.4), (3.0, 0.6), (3.5, 0.5)] { hold(t + 0.5 * x, 0.2, Snare, 24, v); } }
+        else { hold(t, 2.0, Snare, 25, 0.6); hold(t, 2.0, SuspCymbal, 25, 0.5); }
+        if bar % 4 == 0 { hold(t, 0.2, Piatti, 24, 0.8); }
+        if bar == 4 { hold(t, 0.2, Tamtam, 24, 0.7); }
+        if bar == 5 { for j in 0..8 { hold(t + 0.25 * j as f64, 0.2, Tomtom, 24, 0.6); } }
+        if bar >= 6 { for j in 0..4 { hold(t + 0.5 * j as f64, 0.2, Triangle, 24, 0.5); } }
+    }
+    ev.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let full = default_config();
+    let load = |cfg: &[SlotConfig; MAX_SLOTS], ev: &[(f64, u8, Msg)]| {
+        let (s, rs) = (settings(cfg, 8.0), RackSettings::default());
+        let mut best = vec![f64::MAX; (18.0 * SR) as usize / M];
+        for _ in 0..5 {
+            let (mut rack, mut k, mut l, mut r) = (Rack::new(cfg, SR), 0, [0f32; M], [0f32; M]);
+            // the first block also sets every instrument up for its distance: not a part of the playing
+            rack.process(&rs, &s, &mut l, &mut r);
+            for (b, best) in best.iter_mut().enumerate() {
+                while k < ev.len() && ((ev[k].0 * SR) as usize) < (b + 1) * M { rack.push_event(Event { t: ((ev[k].0 * SR) as usize - b * M) as u32, ch: ev[k].1, msg: ev[k].2 }); k += 1; }
+                let t0 = Instant::now();
+                rack.process(&rs, &s, &mut l, &mut r);
+                *best = best.min(t0.elapsed().as_secs_f64());
+            }
+        }
+        (100.0 * best.iter().sum::<f64>() / 18.0, 100.0 * best.iter().fold(0.0f64, |a, &b| a.max(b)) * SR / M as f64)
+    };
+    println!("a passage of 18 s (% of one core): {:>10} {:>24}", "mean", "heaviest 128 samples");
+    let show = |name: &str, x: (f64, f64)| println!("  {name:32} {:10.2} {:24.1}", x.0, x.1);
+    show("all", load(&full, &ev));
+    for k in [GranCassa, Snare, Tomtom, Triangle, SuspCymbal, Piatti, Tamtam] {
+        let i = slot(k) as usize;
+        let mut cfg = [None; MAX_SLOTS]; cfg[i] = full[i];
+        show(k.name(), load(&cfg, &ev.iter().filter(|e| e.1 as usize == i).cloned().collect::<Vec<_>>()));
+    }
+}
+
 fn dump(dir: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let rs = RackSettings::default();
@@ -184,5 +230,5 @@ fn dump(dir: &str) {
 fn main() {
     flush_denormals();
     let a: Vec<String> = std::env::args().collect();
-    match a.get(1).map(String::as_str) { Some("dump") => dump(&a[2]), Some("play") => playing(), _ => loads() }
+    match a.get(1).map(String::as_str) { Some("dump") => dump(&a[2]), Some("play") => playing(), Some("song") => song(), _ => loads() }
 }

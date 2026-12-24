@@ -30,6 +30,7 @@ pub mod gran_cassa_table;
 pub mod keymap;
 pub mod kind;
 pub mod modal;
+mod simd;
 pub mod model;
 pub mod module;
 pub mod piatti;
