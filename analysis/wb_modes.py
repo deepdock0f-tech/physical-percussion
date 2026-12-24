@@ -25,8 +25,8 @@ SLOT = 0.012   # height of the slot (m), from the photograph
 WALL = 0.045   # wood left at each end of the slot (share of the length), from the photograph
 # length, width = height (inch; the maker's and shops' figures), top above the slot (mm), wood behind the slot (mm), speed of sound in
 # the slot (factor: stands for what is not known of its shape). The last three put the two lowest poles on the owner's recordings.
-SIZES = {'Tiny': (5.75, 2.0, 10.0, 6.5, 1.04), 'Small': (6.625, 2.25, 12.5, 5.0, 1.04), 'Medium': (8.125, 2.5, 12.7, 7.5, 0.90),
-         'Large': (8.875, 2.75, 12.7, 10.0, 0.90), 'Extra large': (10.5, 3.0, 12.7, 5.0, 0.96)}
+SIZES = {'Tiny': (5.75, 2.0, 10.5, 5.0, 0.95), 'Small': (6.625, 2.25, 13.6, 5.0, 1.07), 'Medium': (8.125, 2.5, 12.7, 7.5, 0.90),
+         'Large': (8.875, 2.75, 12.7, 10.0, 0.90), 'Extra large': (10.5, 3.0, 13.3, 5.0, 0.93)}
 SPOT = [0.0, .04, .08, .12, .16, .20, .24, .28, .32, .36, .40, .43, .46, .48]   # places along the top (share of the length from the middle)
 IN_FROM_FRONT = 0.016                                                            # and their distance from the front edge (m)
 TOP_HZ = 10000.0

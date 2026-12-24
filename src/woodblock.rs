@@ -181,13 +181,22 @@ mod tests {
     /// frequency of the strongest part between 500 and 3000 Hz
     fn pitch(x: &[f64]) -> f64 { (100..600).map(|i| 5.0 * i as f64).max_by(|&a, &b| line(x, a).total_cmp(&line(x, b))).unwrap() }
 
-    /// the strongest part of the owner's recordings, softer strokes (docs/WOODBLOCK.md §1), within 4 %
+    /// what still rings 6 to 22 ms after the stroke, against the owner's recordings, softer strokes (docs/WOODBLOCK.md §8), within 2 %
     #[test]
     fn sounds_at_the_recorded_pitches() {
-        for (size, f) in [(0, 1580.0), (1, 1455.0), (2, 1137.0), (3, 1020.0), (4, 791.0)] {
-            let mut t = Woodblocks::with(size, SR, still()); t.strike(st(Art::Hit, 0.53, 0, 0.5)); let p = pitch(&run(&mut t, 0.03));
-            assert!((p / f - 1.0).abs() < 0.04, "size {size}: {p} Hz, recorded {f}");
+        for (size, f) in [(0, 1633.0), (1, 1507.0), (2, 1119.0), (3, 1008.0), (4, 780.0)] {
+            let mut t = Woodblocks::with(size, SR, still()); t.strike(st(Art::Hit, 0.35, 0, 0.5)); run(&mut t, 0.006); let p = pitch(&run(&mut t, 0.016));
+            assert!((p / f - 1.0).abs() < 0.02, "size {size}: {p} Hz, recorded {f}");
         }
+    }
+    /// a soft stroke must not leave the block's own sound out: a force lasting T hardly moves what vibrates at 1.5 / T (docs/WOODBLOCK.md §8a)
+    #[test]
+    fn a_soft_stroke_still_rings() {
+        for size in 0..5 { for vel in [0.35, 0.5, 0.7, 1.0] {
+            let mut t = Woodblocks::with(size, SR, still()); t.strike(st(Art::Hit, vel, 0, 0.5)); let x = run(&mut t, 0.014);
+            let from = x.iter().position(|v| v.abs() > 0.05 * x.iter().fold(0.0, |m: f64, v| m.max(v.abs()))).unwrap(); let e = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
+            let d = 10.0 * (e(&x[from + 192..]) / e(&x[from..from + 192])).log10(); assert!(d > -8.5, "size {size} velocity {vel}: {d} dB");
+        } }
     }
     #[test]
     fn stays_finite_and_below_full_scale() {
@@ -220,7 +229,7 @@ mod tests {
     fn louder_with_velocity_and_brighter_with_a_harder_mallet() {
         let x = |v, b| { let mut t = Woodblocks::with(2, SR, still()); t.strike(st(Art::Hit, v, b, 0.5)); run(&mut t, 0.1) };
         let l: Vec<f64> = [0.1, 0.3, 0.6, 1.0].iter().map(|&v| rms(&x(v, 0))).collect(); assert!(l.windows(2).all(|w| w[1] > 1.5 * w[0]), "{l:?}");
-        let high = |b| { let x = x(0.6, b); let d: Vec<f64> = x.windows(2).map(|w| w[1] - w[0]).collect(); rms(&d) / rms(&x) };
+        let high = |b| { let x = x(0.6, b); let sum = |a: usize, b: usize| (a..b).map(|i| line(&x, 50.0 * i as f64).powi(2)).sum::<f64>(); sum(40, 160) / sum(10, 40) }; // above 2 kHz against below
         assert!(high(1) < high(0) && high(0) < high(2), "{} {} {}", high(1), high(0), high(2));
     }
     /// F is the next larger, lower block; the largest has none

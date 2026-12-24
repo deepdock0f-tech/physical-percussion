@@ -215,7 +215,7 @@ impl Kind {
             Kind::Piatti => &[b!("Plates", 0.8, 1500.0, 40.0)],
             Kind::Tamtam => &[b!("Soft beater", 0.21, 500.0, 69.0), b!("Hard beater", 0.45, 400.0, 45.0), b!("Stick", 0.98, 38.0, 4.0), b!("Plastic mallet", 1.0, 17.0, 14.0), b!("Timpani mallet", 0.70, 26.0, 20.0), b!("Triangle beater", 1.0, 25.0, 2.0)],
             Kind::Slapstick => &[b!("Slapstick", 0.9, 200.0, 50.0)],
-            Kind::Woodblocks => &[b!("Hard rubber mallet", 0.62, 24.0, 15.9), b!("Soft rubber mallet", 0.35, 24.0, 15.9), b!("Plastic mallet", 0.96, 16.0, 14.3), b!("Stick", 0.85, 38.0, 4.0)],
+            Kind::Woodblocks => &[b!("Hard rubber mallet", 0.66, 18.0, 15.9), b!("Soft rubber mallet", 0.35, 18.0, 15.9), b!("Plastic mallet", 0.96, 16.0, 14.3), b!("Stick", 0.85, 38.0, 4.0)],
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
@@ -268,7 +268,7 @@ impl Kind {
             Kind::Piatti => 3.0,
             // computed: 101 dB at 1 m
             Kind::Triangle => 0.0,
-            // 17 dB below its computed 121 dB at 1 m: nothing measured to hold that against, and a small instrument is not to top
+            // 17 dB below its computed 122 dB at 1 m: nothing measured to hold that against, and a small instrument is not to top
             // the drums and cymbals (docs/WOODBLOCK.md §7)
             Kind::Woodblocks => -17.0,
             // placeholders: set to a peak at 1 m of 115, 108, 120 dB (estimates, class D)
