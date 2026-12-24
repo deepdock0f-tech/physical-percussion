@@ -251,6 +251,23 @@ impl Kind {
         }
     }
 
+    /// The instrument's level next to the others (dB), on top of what its model puts out: with every slot's Level at 0 dB
+    /// the instruments stand in their natural proportions (docs/LEVELS.md, measured with `level_measure`). The models
+    /// that compute the sound pressure at 1 m (Pa) share one scale here, 0.0141 per Pa (131 dB = full scale).
+    pub fn balance_db(self) -> f64 {
+        match self {
+            // the anchor (matched to physical-timpani by the owner): 10 dB above its computed pressure
+            Kind::GranCassa => 0.0,
+            Kind::Snare => -3.0, Kind::Tomtom => -6.5, Kind::SuspCymbal => -3.5, Kind::Tamtam => 0.0,
+            // 6.5 dB above its computed pressure (measured clashes are about as loud as a snare drum); more would
+            // clip the 20" pair at velocity 127
+            Kind::Piatti => 3.0,
+            // placeholders: set to a peak at 1 m of 101 (computed by the model to come), 115, 104, 108, 120 dB
+            // (estimates, class D)
+            Kind::Triangle => -25.0, Kind::Slapstick => -5.0, Kind::Woodblocks => -16.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
+        }
+    }
+
     /// The strike position a new slot starts at (docs/SPEC.md §4b): the Snare Drum's is Auto (the top of the range:
     /// the spot follows the dynamics, owner 2026-12-22), the others' the usual spot.
     pub fn default_position(self) -> f64 {
