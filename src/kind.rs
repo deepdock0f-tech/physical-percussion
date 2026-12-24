@@ -18,6 +18,8 @@ pub enum Kind {
     Hammer,
     /// concert castanets on handles, one in each hand
     Castanets,
+    /// 25 round bells on a stick
+    SleighBells,
 }
 
 /// A beater: a preset of hardness (0 soft – 1 hard), mass and contact radius. "Custom" sets the three directly.
@@ -49,10 +51,10 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 12] = [
+pub const ALL: [Kind; 13] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
-    Kind::Hammer, Kind::Castanets,
+    Kind::Hammer, Kind::Castanets, Kind::SleighBells,
 ];
 
 impl Kind {
@@ -70,6 +72,7 @@ impl Kind {
             Kind::Tambourine => "Tambourine",
             Kind::Hammer => "Hammer",
             Kind::Castanets => "Castanets",
+            Kind::SleighBells => "Sleigh Bells",
         }
     }
 
@@ -100,6 +103,8 @@ impl Kind {
             Kind::Hammer => ["", "", "", "", ""],
             // C is one hand on the thigh; the hands apart: CC23 (proposal 2026-12-24)
             Kind::Castanets => ["Both hands, thigh", "One hand, air", "Both hands, air", "", ""],
+            // C is the slap on the hand that holds it, C# the shake (proposal 2026-12-24)
+            Kind::SleighBells => ["Snap", "Swing down", "", "", ""],
         }
     }
 
@@ -146,6 +151,7 @@ impl Kind {
             Kind::Tambourine => ("on the head", "shaken"),
             Kind::Hammer => ("on the wooden box", ""),
             Kind::Castanets => ("one hand, struck on the thigh", "down on the thigh and up again (redoble)"),
+            Kind::SleighBells => ("hanging down; the other hand strikes the hand that holds it", "hanging down, turned quickly to and fro"),
         }
     }
 
@@ -174,6 +180,8 @@ impl Kind {
             (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
             (Kind::Castanets, 1) => "shaken: looser, higher, with a second clap on the way back",
             (Kind::Castanets, 2) => "both shaken; CC23 sets how far apart",
+            (Kind::SleighBells, 0) => "held upright, one quick twist; the roll: turned to and fro, a little softer",
+            (Kind::SleighBells, 1) => "swung down and held still",
             _ => "",
         }
     }
@@ -198,6 +206,8 @@ impl Kind {
             // the slide is one movement across the plate
             (Kind::Piatti, 1) => false,
             (Kind::Tamtam, 1) => false,
+            // one movement down
+            (Kind::SleighBells, 1) => false,
             (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
         }
     }
@@ -206,7 +216,7 @@ impl Kind {
     /// are taken or already lie on it (the snare's stick on stick and closed rimshot, the plates, the tambourine) or
     /// where the hand would stop what is played (scrapes).
     pub fn extra_takes_hand(self, i: u8) -> bool {
-        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1) | (Kind::Castanets, 0))
+        matches!((self, i), (Kind::GranCassa, 0) | (Kind::Snare, 0 | 3) | (Kind::Tomtom, 0 | 1) | (Kind::SuspCymbal, 0 | 4) | (Kind::Tamtam, 1) | (Kind::Triangle, 0 | 1) | (Kind::Castanets, 0) | (Kind::SleighBells, 0 | 1))
     }
 
     /// The beaters this instrument can be played with (the slot's beater parameter / CC21). The first is the default.
@@ -228,6 +238,8 @@ impl Kind {
             Kind::Tambourine => &[b!("Hand", 0.3, 300.0, 25.0), b!("Stick", 0.9, 50.0, 5.0)],
             // the cups strike each other
             Kind::Castanets => &[b!("Castanets", 0.9, 40.0, 10.0)],
+            // the balls in the bells
+            Kind::SleighBells => &[b!("Sleigh bells", 0.9, 2.1, 4.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
         }
@@ -250,6 +262,7 @@ impl Kind {
             Kind::Woodblocks => &[s!("Tiny 5 3/4\"", 14.6, 1.0), s!("Small 6 5/8\"", 16.8, 1.0), s!("Medium 8 1/8\"", 20.6, 1.0), s!("Large 8 7/8\"", 22.5, 1.0), s!("X large 10 1/2\"", 26.7, 1.0)],
             Kind::Tambourine => &[s!("10\"", 25.4, 1.0)],
             Kind::Castanets => &[s!("2 7/8\"", 7.3, 1.0)],
+            Kind::SleighBells => &[s!("25 bells", 3.0, 1.0)],
             // the box (or platform) struck: its longest side
             Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
         }
@@ -263,7 +276,7 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4,
         }
     }
 
@@ -286,6 +299,8 @@ impl Kind {
             // placeholders: set to a peak at 1 m of 115, 108, 120 dB (estimates, class D)
             Kind::Slapstick => -5.0, Kind::Tambourine => -9.5, Kind::Hammer => -2.5,
             Kind::Castanets => 0.0,
+            // the snap and the shake peak at about 107 dB at 1 m, the slap at 95 (estimate, class D; docs/SLEIGH_BELLS.md)
+            Kind::SleighBells => -18.0,
         }
     }
 
@@ -301,7 +316,9 @@ impl Kind {
     pub fn default_roll_rate(self) -> f64 {
         match self { Kind::Snare | Kind::Tamtam => 8.0,
             // each hand goes down and up 7 times a second (the owner's recording): four claps
-            Kind::Castanets => 28.0, _ => 14.0 }
+            Kind::Castanets => 28.0,
+            // turns a second (the owner's recording: 5.2 times to and fro)
+            Kind::SleighBells => 10.5, _ => 14.0 }
     }
 
     pub fn default_size(self) -> u8 {

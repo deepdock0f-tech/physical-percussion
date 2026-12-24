@@ -88,8 +88,8 @@ fn loads() {
         let (_, e) = play(&mut rack, &rs, &|_| s, &[], 3.0);
         println!("  {name:18} {:6.2} {:6.2} {:6.3}   {stop}", 100.0 * c[0], median(&d), median(&e));
     };
-    for (i, k) in ALL.iter().enumerate() { show(k.name(), &[on(0.0, i as u8, 24, 100.0 / 127.0)]); }
-    show("all at once", &(0..ALL.len()).map(|i| on(0.0, i as u8, 24, 100.0 / 127.0)).collect::<Vec<_>>());
+    for (i, k) in ALL.iter().take(MAX_SLOTS).enumerate() { show(k.name(), &[on(0.0, i as u8, 24, 100.0 / 127.0)]); }
+    show("all at once", &(0..MAX_SLOTS).map(|i| on(0.0, i as u8, 24, 100.0 / 127.0)).collect::<Vec<_>>());
 }
 
 /// One instrument playing alone, 2 s from its first stroke: strokes every 0.5 s, or a roll held all the time. The best
@@ -128,7 +128,7 @@ fn dump(dir: &str) {
     };
     // ONLY=name: that instrument alone
     let only = std::env::var("ONLY").unwrap_or_default();
-    std::thread::scope(|sc| for (i, kind) in ALL.iter().enumerate().filter(|(_, k)| k.name().contains(&only)) { let (rs, save) = (&rs, &save); sc.spawn(move || {
+    std::thread::scope(|sc| for (i, kind) in ALL.iter().take(MAX_SLOTS).enumerate().filter(|(_, k)| k.name().contains(&only)) { let (rs, save) = (&rs, &save); sc.spawn(move || {
         flush_denormals();
         let ch = i as u8;
         // strokes on every key in use, a fast run, rolls (the second with the hand on) with CC11 moving, a damp, silence, and

@@ -243,11 +243,11 @@ impl Rack {
     }
 }
 
-/// The default slots: the twelve instruments in order at their usual sizes, each on its own MIDI channel (1–12),
+/// The default slots: the first twelve instruments in order at their usual sizes, each on its own MIDI channel (1–12),
 /// all on the octave C1–B1.
 pub fn default_config() -> [SlotConfig; MAX_SLOTS] {
     let mut k = [None; MAX_SLOTS];
-    for (i, kind) in crate::kind::ALL.iter().enumerate() { k[i] = Some((*kind, kind.default_size())); }
+    for (i, kind) in crate::kind::ALL.iter().take(MAX_SLOTS).enumerate() { k[i] = Some((*kind, kind.default_size())); }
     k
 }
 
@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn free_keys_are_silent() {
         let (mut rack, rs, ss) = setup();
-        for i in 0..crate::kind::ALL.len() { for key in [26u8, 27, 28] {
+        for i in 0..MAX_SLOTS { for key in [26u8, 27, 28] {
             if crate::kind::ALL[i] == crate::kind::Kind::SuspCymbal && key != 28 { continue; }
             rack.push_event(Event { t: 0, ch: i as u8, msg: Msg::NoteOn { key, vel: 1.0 } });
             assert_eq!(run(&mut rack, &rs, &ss, 2400), 0.0, "slot {i} key {key}");
@@ -506,7 +506,7 @@ mod tests {
     fn hand_by_cc64() {
         let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
         // strokes with the hand are muted where muting means something, and only there
-        for (i, k) in crate::kind::ALL.iter().enumerate() {
+        for (i, k) in crate::kind::ALL.iter().take(MAX_SLOTS).enumerate() {
             let ch = i as u8;
             let free = take(ch, 9600, &|r, _| note(r, 0, ch, 24));
             let hand = take(ch, 9600, &|r, _| { cc(r, ch, 64, 63); note(r, 0, ch, 24) });
@@ -695,7 +695,7 @@ mod tests {
     /// Every instrument falls asleep after a stroke, only once its reflections are over, and then sounds again.
     #[test]
     fn silent_slots_sleep_after_their_reflections() {
-        for i in 0..crate::kind::ALL.len() {
+        for i in 0..MAX_SLOTS {
             let mut cfg = [None; MAX_SLOTS]; cfg[i] = default_config()[i];
             let (_, rs, mut ss) = setup();
             let mut rack = Rack::new(&cfg, SR);
@@ -793,6 +793,21 @@ mod tests {
         assert!(triangle < usual(Kind::Piatti) - 15.0);
         // the only instrument raised here does not clip
         for size in 0..2 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
+    }
+    /// The Sleigh Bells in a slot: C, F, G and the rolls C#, F# sound, the other keys do not; nothing clips at 127, with the roll at
+    /// its quickest; a key's sound ends by itself, and at once with the hand (CC64).
+    #[test]
+    fn sleigh_bells_in_a_slot() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::SleighBells, 0)); let (rs, mut ss) = settings(); ss[0].roll_rate = Kind::SleighBells.default_roll_rate(); ss[0].distance = 0.0;
+        for key in 0..12u8 {
+            let mut rack = Rack::new(&cfg, SR); cc(&mut rack, 0, 11, 127); if key == 1 { cc(&mut rack, 0, 19, 127); }
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, 48000);
+            assert!(if [0, 1, 5, 6, 7].contains(&key) { p > 0.01 && p < 0.5 } else { p == 0.0 }, "key {key}: {p}");
+            if p == 0.0 { continue; }
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 24 + key } });
+            let hand = key == 1; if hand { cc(&mut rack, 0, 64, 0); run(&mut rack, &rs, &ss, 24000); }
+            for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "key {key} goes on");
+        }
     }
     /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
     #[test]
