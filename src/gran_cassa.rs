@@ -356,7 +356,28 @@ struct Mallet {
     f: f64,
 }
 
+/// How much of each mode a beater meets (`w`, by mode), worked out before its stroke, a little in every sample: for a
+/// Tomtom that is 0.6 ms of work, a quarter of a block of 128 samples, that would all fall into the moment of the blow.
+/// The next stroke is taken to be like the last one, with the spot that the player's scatter gives it; if it is another
+/// one after all, this is thrown away and worked out in the stroke, with the same result.
+struct Ahead {
+    /// r/a and θ of the spot, the beater's contact radius; None: nothing to do
+    key: Option<Spot>,
+    /// the modes' own values at the spot, the same in the order of frequency (what `mix_row` reads), the mixed values
+    own: Vec<f64>, by_f: Vec<f32>, w: Vec<f64>,
+    /// the steps done: modes looked up, then rows mixed
+    own_done: usize, mixed: usize,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Spot { r: f64, th: f64, r_c: f64 }
+/// Samples between a stroke and the work on the next one (its own contact is over by then), and the work done per sample
+const AHEAD_AFTER: u32 = 480;
+const AHEAD_MODES: usize = 32;
+const AHEAD_COEFS: usize = 1024;
+
 pub struct GranCassa {
+    /// for the next stroke: a rimshot needs two spots. `ahead_in`: samples until the work on them goes on
+    ahead: [Ahead; 2], ahead_in: u32,
     pub p: Params,
     /// which drum (Gran Cassa or Tomtom): the instrument-specific keys F / G
     kind: Kind,
@@ -598,6 +619,7 @@ impl GranCassa {
             (rc - p.listener_r, p.listener_r / rc)
         } else { (l * cth, 1.0) };
         let mut gc = GranCassa {
+            ahead: std::array::from_fn(|_| Ahead { key: None, own: vec![], by_f: vec![], w: vec![], own_done: 0, mixed: 0 }), ahead_in: 0,
             p, kind: spec.kind, sr, dt: 1.0 / sr, radius: a, depth: l,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
             gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_from: vec![], by_f: vec![], mixed: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0, eff1: vec![],
@@ -723,6 +745,10 @@ impl GranCassa {
         idx.sort_by(|&x, &y| gc.w0[x].partial_cmp(&gc.w0[y]).unwrap());
         for (k, &i) in idx.iter().take(SY).enumerate() { gc.sy_i[k] = i; }
         gc.sy_on = idx.len() >= SY;
+        // the first stroke: a plain one with the first beater
+        for a in &mut gc.ahead { a.own = vec![0.0; n]; a.by_f = vec![0.0; n]; a.w = vec![0.0; n]; }
+        gc.expect(&Stroke { art: Art::Hit, vel: 0.5, in_roll: false, roll_interval: 0.0, position: spec.kind.default_position(), beater: spec.kind.beaters()[0], muffle: false, hand: false });
+        while gc.work_ahead() {}
         gc
     }
 
@@ -791,7 +817,6 @@ impl GranCassa {
         (self.rng >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// Launches one mallet at (r/a, θ) with speed v (m/s), touching the head after `delay` samples.
     /// Mode mixing by the irregular part of the tension (docs §6.4): sparse c_nm between modes of the same head that are
     /// within ±12 % in frequency, then the radiation gains are mixed here and the strike's weights in `launch`.
     fn build_mixing(&mut self) {
@@ -1098,24 +1123,12 @@ impl GranCassa {
     /// How much of each mode the beater in `slot` meets at its place, and the head's give there; returns the head's
     /// displacement there.
     fn weigh(&mut self, slot: usize) -> f64 {
-        let n = self.m.len();
-        let (c, r, th) = (self.mallets[slot].c, self.mallets[slot].r, self.mallets[slot].th);
+        let spot = Spot { r: self.mallets[slot].r, th: self.mallets[slot].th, r_c: self.mallets[slot].c.r_c };
+        let k = self.ahead.iter().position(|a| a.key == Some(spot)).unwrap_or_else(|| { self.aim(0, spot); 0 });
+        while self.prepare(k, usize::MAX, usize::MAX) {}
         let mut w = std::mem::take(&mut self.mallets[slot].w);
         let (mut wh, mut g_w) = (0.0, 0.0);
-        if self.hf_rc != c.r_c {
-            for (h, k) in self.hf.iter_mut().zip(&self.keff) { *h = hertz_filter(k * c.r_c); }
-            self.hf_rc = c.r_c;
-        }
-        // neighbours in the list mostly share the angular order
-        let (mut mm, mut sc) = (u16::MAX, (0.0, 0.0));
-        for i in 0..n {
-            let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
-            if self.m[i] != mm { mm = self.m[i]; sc = (mm as f64 * th).sin_cos(); }
-            self.wtmp[i] = rv * if self.is_sin[i] { sc.0 } else { sc.1 } * self.hf[i];
-        }
-        if self.mix_c.is_empty() { self.gtmp.copy_from_slice(&self.wtmp); } else { Self::mix(&self.wtmp, &mut self.gtmp, &self.by_f, &mut self.mixed, &self.mix_start, &self.mix_from, &self.mix_c, &self.mix_d); }
-        for i in 0..n {
-            let x = self.gtmp[i];
+        for (i, &x) in self.ahead[k].w.iter().enumerate() {
             w[i] = x as f32;
             wh += x * self.q[i] as f64;
             g_w += self.b[i] * x * x;
@@ -1126,25 +1139,82 @@ impl GranCassa {
         wh
     }
 
+    fn aim(&mut self, k: usize, spot: Spot) { let a = &mut self.ahead[k]; a.key = Some(spot); a.own_done = 0; a.mixed = 0; }
+
+    /// Goes on with `ahead[k]`: at most about so many modes looked up, or so many coefficients of the mixing used; false when done.
+    fn prepare(&mut self, k: usize, modes: usize, coefs: usize) -> bool {
+        let n = self.m.len();
+        let a = &mut self.ahead[k];
+        let Some(Spot { r, th, r_c }) = a.key else { return false };
+        if a.own_done < n {
+            if self.hf_rc != r_c {
+                for (h, k) in self.hf.iter_mut().zip(&self.keff) { *h = hertz_filter(k * r_c); }
+                self.hf_rc = r_c;
+            }
+            // neighbours in the list mostly share the angular order
+            let (mut mm, mut sc) = (u16::MAX, (0.0, 0.0));
+            let to = n.min(a.own_done.saturating_add(modes));
+            for i in a.own_done..to {
+                let rv = interp(&self.radial[i * NR..(i + 1) * NR], r);
+                if self.m[i] != mm { mm = self.m[i]; sc = (mm as f64 * th).sin_cos(); }
+                a.own[i] = rv * if self.is_sin[i] { sc.0 } else { sc.1 } * self.hf[i];
+            }
+            a.own_done = to;
+            if to == n { if self.mix_c.is_empty() { a.w.copy_from_slice(&a.own); a.mixed = n; } else { for (t, &i) in a.by_f.iter_mut().zip(&self.by_f) { *t = a.own[i as usize] as f32; } } }
+            return a.mixed < n;
+        }
+        let mut left = coefs;
+        while a.mixed < n && left > 0 {
+            let i = a.mixed;
+            let row = &self.mix_c[self.mix_start[i]..self.mix_start[i + 1]];
+            a.w[i] = self.mix_d[i] * a.own[i] + dot32(row, &a.by_f[self.mix_from[i]..self.mix_from[i] + row.len()]);
+            a.mixed += 1;
+            left = left.saturating_sub(row.len().max(1));
+        }
+        a.mixed < n
+    }
+    fn work_ahead(&mut self) -> bool { (0..2).any(|k| self.prepare(k, AHEAD_MODES, AHEAD_COEFS)) }
+
+    /// The spot (r/a, θ) of a stroke, by the hand that plays it and its scatter.
+    fn spot(&self, position: f64, hand: bool, (j1, j2): (f64, f64)) -> (f64, f64) {
+        ((position_to_r(position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95),
+            if hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2)
+    }
+    /// The next stroke will probably be like `s`: sets its spots as the work to do ahead.
+    fn expect(&mut self, s: &Stroke) {
+        for a in &mut self.ahead { a.key = None; }
+        self.ahead_in = AHEAD_AFTER;
+        // a Rute's twigs fall where they like, most of them later than the stroke
+        if s.beater.name == "Rute" { return; }
+        let rng = self.rng;
+        let j = (self.rand() - 0.5, self.rand() - 0.5);
+        self.rng = rng;
+        let (r, th) = self.spot(s.position, !self.hand, j);
+        let r_c = Contact::from_beater(&s.beater).r_c;
+        let edge = Spot { r: self.p.rim_couple_r, th, r_c };
+        match (self.kind == Kind::Tomtom, s.art) {
+            (true, Art::Extra(0)) => { self.aim(0, Spot { r: self.p.rimshot_r, th, r_c }); self.aim(1, edge); }
+            (true, Art::Extra(1)) | (false, Art::Extra(0)) => self.aim(0, edge),
+            _ => self.aim(0, Spot { r, th, r_c }),
+        }
+    }
+
     /// The part of a blow on the hoop that reaches the head at its edge.
     fn to_rim(&mut self, slot: usize) {
         let (k, g) = (self.p.rim_couple, self.p.rim_piston);
         for (w, p) in self.mallets[slot].w.iter_mut().zip(&self.pist) { *w = (*w as f64 * k + g * p) as f32; }
     }
-}
 
-impl Model for GranCassa {
-    fn set_distance(&mut self, d: f64) { self.set_listener_distance(d); }
-    fn strike(&mut self, s: Stroke) {
+    /// Plays a stroke. The caller then sets the work for the next one (`expect`).
+    fn play(&mut self, s: Stroke) {
         // articulation: the hand on the head stays for muted strokes, leaves for the others; a strike ends a damp
         let mute = s.art == Art::Muted || s.hand;
         if mute != self.mute || s.muffle != self.p.muffle || self.damped {
             self.mute = mute; self.p.muffle = s.muffle; self.damped = false; self.update_coeffs(true);
         }
         self.hand = !self.hand;
-        let (j1, j2) = (self.rand() - 0.5, self.rand() - 0.5);
-        let r = (position_to_r(s.position, self.p.r_usual) + 2.0 * self.p.strike_jitter * j1).clamp(0.0, 0.95);
-        let th = if self.hand { self.p.hand_dth } else { -self.p.hand_dth } + 5.0 * self.p.strike_jitter * j2;
+        let j = (self.rand() - 0.5, self.rand() - 0.5);
+        let (r, th) = self.spot(s.position, self.hand, j);
         let v = vel_to_speed(s.vel);
         // above ff (4.39 m/s, velocity 110) the table's rise to its fff speed is scaled down to end at max_speed, so
         // 110..120 still gets louder
@@ -1235,6 +1305,11 @@ impl Model for GranCassa {
             if rim { self.set_gain(slot, self.p.rim_stick_level * self.p.rim_level); }
         }
     }
+}
+
+impl Model for GranCassa {
+    fn set_distance(&mut self, d: f64) { self.set_listener_distance(d); }
+    fn strike(&mut self, s: Stroke) { self.play(s); self.expect(&s); }
 
     fn damp(&mut self) {
         if !self.damped { self.damped = true; self.update_coeffs(true); }
@@ -1256,6 +1331,7 @@ impl Model for GranCassa {
 
     fn tick(&mut self) -> f64 {
         if self.sleeping { return 0.0; }
+        if self.ahead_in > 0 { self.ahead_in -= 1; } else { self.work_ahead(); }
         let dt = self.dt;
         // 1) resonators with the Berger tension of each head (explicit: the strain energies were summed from q^n in the
         //    previous sample's output loop). A': the explicit tension term may not take a mode past the scheme's
@@ -1479,6 +1555,32 @@ mod tests {
             if b == 0 { assert!(r > last, "felt velocity {v}: rms {r} not above {last}"); last = r; }
             // it rings and decays
             assert!(rms(&x[(1.5 * SR) as usize..]) < r);
+        }
+    }
+
+    /// A repeated stroke finds its work done ahead, and the sound is the same to the bit when nothing was done ahead.
+    #[test]
+    fn work_done_ahead_changes_nothing() {
+        for tom in [false, true] {
+            let new = || if tom { crate::tomtom::new(2, SR) } else { GranCassa::new(2, SR) };
+            let beaters = if tom { Kind::Tomtom.beaters() } else { Kind::GranCassa.beaters() };
+            let (mut a, mut b) = (new(), new());
+            let plain = |a: &GranCassa| a.ahead[0].key.is_some() && a.ahead.iter().all(|x| x.key.is_none() || x.mixed == x.w.len());
+            assert!(plain(&a));
+            // three alike, another art, another beater and spot, and one too soon for the work to be done
+            for (k, (beater, pos, art, gap)) in [(0, 0.5, Art::Hit, 3000), (0, 0.5, Art::Hit, 3000), (0, 0.5, Art::Hit, 3000), (0, 0.5, Art::Extra(0), 3000),
+                (0, 0.5, Art::Extra(0), 3000), (1, 0.8, Art::Hit, 700), (1, 0.8, Art::Hit, 3000)].into_iter().enumerate() {
+                let s = Stroke { beater: beaters[beater], ..stroke(0.5 + 0.05 * k as f64, 0, pos, art) };
+                for x in &mut b.ahead { x.key = None; }
+                a.strike(s); b.strike(s);
+                for i in 0..gap { b.ahead_in = u32::MAX; let (x, y) = (a.tick(), b.tick()); assert!(x == y, "tom {tom}, stroke {k}, sample {i}: {x} {y}"); }
+                assert!(gap < 3000 || plain(&a), "tom {tom}, stroke {k}: not done");
+            }
+            // the spot was guessed right
+            let next = a.ahead[0].key;
+            a.strike(Stroke { beater: beaters[1], ..stroke(0.9, 0, 0.8, Art::Hit) });
+            let m = a.mallets.iter().find(|m| m.active && next == Some(Spot { r: m.r, th: m.th, r_c: m.c.r_c }));
+            assert!(m.is_some());
         }
     }
 

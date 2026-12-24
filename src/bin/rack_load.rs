@@ -155,6 +155,8 @@ fn song() {
         let mut best = vec![f64::MAX; (18.0 * SR) as usize / M];
         for _ in 0..5 {
             let (mut rack, mut k, mut l, mut r) = (Rack::new(cfg, SR), 0, [0f32; M], [0f32; M]);
+            // the first block also sets every instrument up for its distance: not a part of the playing
+            rack.process(&rs, &s, &mut l, &mut r);
             for (b, best) in best.iter_mut().enumerate() {
                 while k < ev.len() && ((ev[k].0 * SR) as usize) < (b + 1) * M { rack.push_event(Event { t: ((ev[k].0 * SR) as usize - b * M) as u32, ch: ev[k].1, msg: ev[k].2 }); k += 1; }
                 let t0 = Instant::now();
