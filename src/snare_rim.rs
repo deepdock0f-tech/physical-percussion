@@ -20,7 +20,7 @@
 
 use crate::gran_cassa::LOOK;
 use crate::keymap::Art;
-use crate::modal::{contact_force, dot, push, Runs, CHUNK};
+use crate::modal::{contact_force, dot32, push, Coeffs, Runs, CHUNK};
 use crate::snare_rim_table::{BodyMode, STICK, STICK_MODES};
 use std::f64::consts::PI;
 
@@ -107,7 +107,7 @@ struct Rod {
     /// modes ring / contacts are computed
     on: bool, touch: bool,
     head: bool, hoop: bool, cross: bool,
-    w: Vec<f64>, g_w: f64,
+    w: Vec<f32>, g_w: f64,
     q: [f64; NM], q1: [f64; NM], q2: [f64; NM], a1: [f64; NM], a2: [f64; NM], b: [f64; NM],
     p_head: [f64; NM], p_hoop: [f64; NM], p_hand: [f64; NM],
     gap_hoop: f64, d_head: f64, d_hoop: f64,
@@ -314,7 +314,7 @@ impl Rim {
 
     /// Starts a stroke. `fill(w)` writes the head's shape at the tip and returns (compliance, displacement inwards) there.
     /// `v`: the plain stroke's speed (m/s); (`k`, `alpha`, `lambda`): the tip's contact on the head; `u`: a random −1..1
-    pub fn strike(&mut self, art: Art, v: f64, r_tip: f64, radius: f64, k: f64, alpha: f64, lambda: f64, u: f64, fill: &mut dyn FnMut(&mut [f64]) -> (f64, f64)) {
+    pub fn strike(&mut self, art: Art, v: f64, r_tip: f64, radius: f64, k: f64, alpha: f64, lambda: f64, u: f64, fill: &mut dyn FnMut(&mut [f32]) -> (f64, f64)) {
         let p = self.p;
         let slot = self.rods.iter().position(|r| !r.on).unwrap_or_else(|| (0..RODS).max_by_key(|&i| self.rods[i].age).unwrap());
         let (cross, shot, two) = (art == Art::Extra(1), art == Art::Extra(0), art == Art::Extra(2));
@@ -398,9 +398,11 @@ impl Rim {
         self.any = true;
     }
 
-    /// One sample. `q`, `b`: the drum's modes (after their free step) and their force input. Returns the stick's force on
-    /// the head (N) and the pressure (Pa at 1 m) of the stick and the hoop.
-    pub fn tick(&mut self, q: &mut [f64], b: &[f64]) -> (f64, f64) {
+    /// One sample. `q`, `v`, `c`: the drum's modes (after their free step), `modal::step`. Returns the stick's force on
+    /// the head (N), the pressure (Pa at 1 m) of the stick and the hoop, and what the blows on the modes add to the two sums of
+    /// the heads' sound.
+    pub fn tick(&mut self, q: &mut [f32], v: &mut [f32], c: &Coeffs) -> (f64, f64, (f64, f64)) {
+        let mut heard = (0.0, 0.0);
         let dt = self.dt;
         let mut out = 0.0;
         let mut f_head = 0.0;
@@ -433,7 +435,7 @@ impl Rim {
                     c11 += r.b[i] * r.p_head[i] * r.p_head[i]; c12 += r.b[i] * r.p_head[i] * r.p_hoop[i]; c22 += r.b[i] * r.p_hoop[i] * r.p_hoop[i];
                 }
                 // the head's outward displacement is positive in the drum's modes; the stick pushes it inwards
-                let mut d1 = if r.head { yt - self.p.push * dot(q, &r.w) } else { -1.0 };
+                let mut d1 = if r.head { yt - self.p.push * dot32(q, &r.w) } else { -1.0 };
                 let mut d2 = yh - r.gap_hoop - hoop_u;
                 let (mut f1, mut f2) = (0.0, 0.0);
                 if r.two {
@@ -474,7 +476,7 @@ impl Rim {
                 r.d_hoop = d2 - c12 * f1 - c22 * f2;
                 if f1 > 0.0 || f2 > 0.0 {
                     for i in 0..NM { r.q[i] -= r.b[i] * (r.p_head[i] * f1 + r.p_hoop[i] * f2); }
-                    if f1 > 0.0 { push(q, b, &r.w, self.p.push * f1); }
+                    if f1 > 0.0 { let (sb, sc) = push(q, v, c, &r.w, self.p.push * f1); heard.0 += sb; heard.1 += sc; }
                     f_head += f1; self.bodies[r.body].force += f2;
                     if f2 > 0.0 || !r.cross { r.struck = true; }
                     r.free_for = 0;
@@ -502,14 +504,18 @@ impl Rim {
             if !h.on { continue; }
             out += h.now.y;
             // the shell's motion as a whole takes the heads' edges along: along the axis (order 0) and as a tilt (order 1)
-            for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) { q[i as usize] += self.p.push * b[i as usize] * f * if m & 1 == 0 { h.now.x0 } else { h.now.x1 }; }
+            for (&(i, m), &f) in self.edge_idx.iter().zip(&self.edge) {
+                let i = i as usize;
+                let d = (self.p.push * c.b[i] as f64 * f * if m & 1 == 0 { h.now.x0 } else { h.now.x1 }) as f32;
+                q[i] += d; v[i] += d; heard.0 += (c.gb[i] * d) as f64; heard.1 += (c.gc[i] * d) as f64;
+            }
             h.since += 1;
             if h.since >= LOOK && !any {
                 h.since = 0;
                 if h.bank.rest() { h.on = false; h.bank.reset(); }
             }
         }
-        (f_head, out)
+        (f_head, out, heard)
     }
 }
 
