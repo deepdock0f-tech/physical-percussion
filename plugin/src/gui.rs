@@ -123,8 +123,8 @@ fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P
 fn set<P: Param>(setter: &ParamSetter, p: &P, v: P::Plain) { setter.begin_set_parameter(p); setter.set_parameter(p, v); setter.end_set_parameter(p); }
 
 /// A new instrument in a slot: every setting goes to the instrument's initial value (owner 2026-12-24), so nothing of the one before it stays.
-/// The MIDI channel and the keys are the slot's, not the instrument's: `add_slot` sets those. Only between key switches and a tuned
-/// instrument the keys go to their usual place, as the same key means something else there.
+/// The MIDI channel and the keys are the slot's, not the instrument's: `add_slot` sets those. Only to and from the
+/// bell plates the keys go to their usual place, as the same key means something else there.
 fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     let old = sl.kind.value().kind();
     set(setter, &sl.kind, k);
@@ -146,7 +146,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     }
 }
 
-const KIND_NAMES: [&str; 15] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Bell Plates"];
+const KIND_NAMES: [&str; 16] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Almglocken", "Bell Plates"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -199,7 +199,7 @@ fn free_channel(p: &PercussionParams, except: usize) -> Option<i32> {
     (1..=16).find(|&c| !(0..MAX_SLOTS).any(|k| k != except && p.slots[k].kind.value() != KindP::Off && p.slots[k].channel.value() == c))
 }
 
-/// A slot that was Off now plays `k`, as if the slot had never been used: the instrument's initial settings, C1 (a tuned instrument: its lowest note), and the slot's own
+/// A slot that was Off now plays `k`, as if the slot had never been used: the instrument's initial settings, C1 (the bell plates: C2), and the slot's own
 /// MIDI channel, or a free one when that is taken.
 fn add_slot(p: &PercussionParams, setter: &ParamSetter, slot: usize, k: KindP) {
     let sl = &p.slots[slot];
@@ -232,7 +232,7 @@ fn keys_text(base: i32, span: u8) -> String { format!("{} – {}", note_name(bas
 /// The slot's key switches: its octave as an upright keyboard at the left, as in a piano roll (B at the top), and on each
 /// key's row the note, the stroke's name and a few words on it. Free keys are dim.
 fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
-    if kind.is_tuned() { return tuned_keys(ui, kind, base); }
+    if kind == percussion_core::kind::Kind::BellPlates { return plate_keys(ui, kind, base); }
     const ROW: f32 = 27.0;
     const KEY_W: f32 = 110.0;
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0 * ROW), Sense::hover());
@@ -243,6 +243,7 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
     // name and description of each key ("" = free)
     let (hit, roll) = kind.hit_about();
     let row = |off: usize| -> (String, String) {
+        if kind == percussion_core::kind::Kind::Almglocken { let (w, f) = percussion_core::almglocken::bell(off); return (format!("{w:.0} cm bell"), format!("lowest tone about {f:.0} Hz")); }
         match off {
             0 => ("Hit".into(), hit.into()),
             1 if kind.has_roll() => ("Roll".into(), roll.into()),
@@ -284,8 +285,8 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
     }
 }
 
-/// The keys of a tuned instrument: a keyboard lying down, with the names of its Cs, and what a key does.
-fn tuned_keys(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
+/// The keys of the bell plates: a keyboard lying down, with the names of its Cs, and what a key does.
+fn plate_keys(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
     let notes: Vec<i32> = (0..kind.span() as i32).map(|o| base + o).filter(|n| (0..=127).contains(n)).collect();
     let black = |n: i32| matches!(n % 12, 1 | 3 | 6 | 8 | 10);
     ui.label(RichText::new(format!("{}: {}", keys_text(base, kind.span()), kind.hit_about().0)).size(13.0));
