@@ -1,6 +1,6 @@
 //! The slapstick alone: strokes to a WAV, and its load. Not part of the plugin.
 //!
-//!     cargo run --release --bin slap_measure -- out.wav secs=4 c=time,velocity ... roll=start,length,first velocity,last,strokes per second sr=48000 name=value (`slapstick::Params`)
+//!     cargo run --release --bin slap_measure -- out.wav secs=4 c=time,velocity ... sr=48000 name=value (`slapstick::Params`)
 use percussion_core::keymap::Art;
 use percussion_core::kind::Kind;
 use percussion_core::model::{Model, Stroke};
@@ -28,14 +28,13 @@ fn main() {
     flush_denormals();
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut p = Params::default(); let (mut secs, mut sr) = (4.0, 48000.0);
-    // time, velocity, later stroke of a roll, time to the next one
-    let mut ev: Vec<(f64, f64, bool, f64)> = vec![];
+    // time, velocity
+    let mut ev: Vec<(f64, f64)> = vec![];
     for kv in &a[1..] {
         let (k, v) = kv.split_once('=').unwrap(); let x: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect();
         match k {
             "secs" => secs = x[0], "sr" => sr = x[0],
-            "c" => ev.push((x[0], x[1] / 127.0, false, 0.0)),
-            "roll" => { let n = (x[1] * x[4]) as usize; for i in 0..n { let u = i as f64 / n as f64; ev.push((x[0] + i as f64 / x[4], (x[2] + (x[3] - x[2]) * u) / 127.0, i > 0, 1.0 / x[4])); } }
+            "c" => ev.push((x[0], x[1] / 127.0)),
             _ => *p.named(k).unwrap_or_else(|| panic!("{k}?")) = x[0],
         }
     }
@@ -44,7 +43,7 @@ fn main() {
     let (mut i, mut o) = (0, Vec::with_capacity(n)); let t0 = std::time::Instant::now(); let (mut part, mut slow) = (t0, 0f64);
     for s in 0..n {
         if s % 64 == 0 && s > 0 { let t = std::time::Instant::now(); slow = slow.max((t - part).as_secs_f64()); part = t; }
-        while i < ev.len() && ev[i].0 * sr <= s as f64 { let e = ev[i]; t.strike(Stroke { art: Art::Hit, vel: e.1, in_roll: e.2, roll_interval: e.3, position: 0.5, beater: Kind::Slapstick.beaters()[0], muffle: false, hand: false }); i += 1; }
+        while i < ev.len() && ev[i].0 * sr <= s as f64 { let e = ev[i]; t.strike(Stroke { art: Art::Hit, vel: e.1, in_roll: false, roll_interval: 0.0, position: 0.5, beater: Kind::Slapstick.beaters()[0], muffle: false, hand: false }); i += 1; }
         o.push(t.tick() as f32);
     }
     let peak = o.iter().fold(0f32, |m, x| m.max(x.abs())) as f64;

@@ -100,7 +100,8 @@ impl Kind {
             Kind::Piatti => ["", "Slide (zischend)", "", "", ""],
             // a metal beater drawn over the face, on the key of the cymbal's scratch (owner 2026-12-24)
             Kind::Tamtam => ["", "Scratch", "", "", ""],
-            Kind::Slapstick => ["Soft", "", "", "", ""],
+            // C alone: soft slaps are soft velocities, and nobody plays a roll on it (owner 2026-12-25)
+            Kind::Slapstick => ["", "", "", "", ""],
             // a high / low pair (owner 2026-12-18): C = high, F = low. C is the block of the slot's size, F the next larger one
             // (proposal 2026-12-24); another block = another slot at another size
             Kind::Woodblocks => ["Next larger block", "", "", "", ""],
@@ -159,7 +160,7 @@ impl Kind {
             Kind::SuspCymbal => ("the slot's beater", "strokes in quick alternation"),
             Kind::Snare => ("the stick on the head", "buzz roll: the sticks bounce"),
             Kind::Piatti => ("the two plates struck together", "the two plates rubbed together"),
-            Kind::Slapstick => ("the two boards clapped together", "slaps in quick succession"),
+            Kind::Slapstick => ("the two boards clapped together", ""),
             Kind::Woodblocks => ("the block of the slot's size", "strokes in quick alternation"),
             Kind::Tambourine => ("the fingertips on the head", "held up and shaken to and fro"),
             Kind::Hammer => ("on the wooden box", ""),
@@ -187,7 +188,6 @@ impl Kind {
             (Kind::Triangle, 0) => "the side near the loop; the roll in the upper corner",
             (Kind::Triangle, 1) => "the bottom side, struck in its plane: thinner",
             (Kind::Piatti, 1) => "one edge drawn once across the other plate",
-            (Kind::Slapstick, 0) => "the same, clapped more slowly",
             (Kind::Woodblocks, 0) => "the block one size larger (Extra large: the same one)",
                         (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
             (Kind::Castanets, 1) => "shaken: looser, higher, with a second clap on the way back",
@@ -319,8 +319,11 @@ impl Kind {
             // 17 dB below its computed 122 dB at 1 m: nothing measured to hold that against, and a small instrument is not to top
             // the drums and cymbals (docs/WOODBLOCK.md §7)
             Kind::Woodblocks => -17.0,
-            // placeholders: set to a peak at 1 m of 115 and 120 dB (estimates, class D)
-            Kind::Slapstick => -16.0, Kind::Hammer => -2.5,
+            // computed: 135 dB at 1 m at velocity 127, up to 139 by chance. As loud as fits under full scale from a close microphone:
+            // it is over in a few ms, and still sounds softer than its peak (docs/LEVELS.md)
+            Kind::Slapstick => -11.0,
+            // placeholder: set to a peak at 1 m of 120 dB (estimate, class D)
+            Kind::Hammer => -2.5,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
@@ -368,7 +371,7 @@ impl Kind {
 
     /// Whether the plain stroke has a roll (C#). If not, that black key is silent.
     pub fn has_roll(self) -> bool {
-        !matches!(self, Kind::Hammer | Kind::Almglocken | Kind::BellPlates) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell, and bell plates are struck singly (owner 2026-12-25)
+        !matches!(self, Kind::Hammer | Kind::Almglocken | Kind::BellPlates | Kind::Slapstick) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell, and bell plates and the slapstick are struck singly (owner 2026-12-25)
     }
 
     /// How many keys the slot takes, from its base note up. The bell plates have three octaves (owner 2026-12-25).
