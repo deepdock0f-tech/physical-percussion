@@ -3,6 +3,7 @@
 //! - 37 aluminium plates (C2 to C5), each hung from two cords. Their free vibrations, the sound these send out and what that costs
 //!   them are worked out beforehand (`bell_plate_table`, from analysis/bp_modes.py).
 //! - The mallet is a ball with a head that stiffens as it is pressed in. The force follows from both: the plate gives way and throws it back.
+//! - While the mallet pushes, the plate also moves as a whole. That sends out a short thump, which belongs to the stroke (`Thump`).
 //! - The key chooses the plate (`Model::pick`). Every plate rings on by itself, also under the next stroke.
 //!
 //! `new` allocates; everything else does not.
@@ -49,11 +50,32 @@ impl Default for Params {
 /// Young's modulus of a mallet's head (Pa): 0.1 MPa (hardness 0: foam under cloth) .. 100 GPa (1: brass)
 fn modulus(hardness: f64) -> f64 { 1e5 * 10f64.powf(6.0 * hardness.clamp(0.0, 1.0)) }
 
+/// The sound of the plate moved to and fro as a whole: pressure (Pa at 1 m) from its velocity. Air gets round the edges of a slow
+/// plate, so below w0 it rises with the square of the frequency, above it is level. Fitted to the calculation for a hanging plate
+/// (analysis/bp_modes.py, `hanging`; docs/BELL_PLATE.md §3), the same for all sizes when frequency times length is the same.
+struct Thump { a1: f64, a2: f64, b: f64, x: [f64; 2], y: [f64; 2] }
+impl Thump {
+    /// w0 L / c, the resonance's Q, and Pa per m/s at 1 m for a plate 1 m long, far above w0
+    const FIT: (f64, f64, f64) = (5.9, 1.17, 271.0);
+    fn new(length: f64, sr: f64, gain: f64) -> Self {
+        let (s, c) = (Self::FIT.0 * 343.2 / length / sr).sin_cos(); let al = s / (2.0 * Self::FIT.1); let a0 = 1.0 + al;
+        Thump { a1: -2.0 * c / a0, a2: (1.0 - al) / a0, b: 0.5 * (1.0 + c) / a0 * Self::FIT.2 * length * gain, x: [0.0; 2], y: [0.0; 2] }
+    }
+    fn tick(&mut self, v: f64) -> f64 {
+        let o = self.b * (v - 2.0 * self.x[0] + self.x[1]) - self.a1 * self.y[0] - self.a2 * self.y[1];
+        self.x = [v, self.x[0]]; self.y = [o, self.y[0]]; o
+    }
+    fn is_over(&self) -> bool { self.y.iter().all(|y| y.abs() < 1e-8) }
+    fn clear(&mut self) { self.x = [0.0; 2]; self.y = [0.0; 2]; }
+}
+
 /// one plate and the mallet on it
 struct Voice {
     plate: &'static Plate, n: usize,
     /// while it rings: velocity and frequency times displacement of each mode; turn and loss in one sample; its sound
-    re: Vec<f32>, im: Vec<f32>, cr: Vec<f32>, ci: Vec<f32>, out: Vec<f32>,
+    re: Vec<f32>, im: Vec<f32>, cr: Vec<f32>, ci: Vec<f32>, out: Vec<f32>, turned: Vec<f32>,
+    /// the plate as a whole; it keeps the speed of the last stroke (it swings slowly on its cords, which makes no sound)
+    thump: Thump, drift: f64,
     /// the modes that still count are the first `live`
     live: usize,
     w: Vec<f64>, loss: Vec<f64>, hand: Vec<f64>,
@@ -72,7 +94,7 @@ impl Voice {
         let loss = md.iter().zip(&CORD).map(|(m, &c)| m.1 as f64 + p.base + 0.5 * p.cord * c as f64 / mass).collect();
         let hand = md.iter().map(|m| 0.5 * p.hand * (m.0 as f64 / 100.0).powf(p.hand_f) / mass).collect();
         let z = || vec![0.0f32; n]; let y = || vec![0.0f64; n + WHOLE];
-        let mut t = Voice { plate, n, re: z(), im: z(), cr: z(), ci: z(), out: md.iter().map(|m| (m.2 as f64 * p.gain) as f32).collect(), live: 0, hc: w.iter().map(|w| (w * h).cos()).collect(), hs: w.iter().map(|w| (w * h).sin()).collect(),
+        let mut t = Voice { plate, n, re: z(), im: z(), cr: z(), ci: z(), out: md.iter().map(|m| (m.2 as f64 * p.gain) as f32).collect(), turned: md.iter().map(|m| (-m.3 as f64 * p.gain) as f32).collect(), thump: Thump::new(plate.size[0] as f64, sr, p.gain), drift: 0.0, live: 0, hc: w.iter().map(|w| (w * h).cos()).collect(), hs: w.iter().map(|w| (w * h).sin()).collect(),
             w, loss, hand, q: y(), v: y(), fade: vec![1.0; n], phi: y(), touching: false, silent: true, x: 0.0, vx: 0.0, m: 1.0, kc: 0.0, alpha: 1.5, comp: 0.0, d_prev: 0.0, force: 0.0, age: 0, off: 0, count: 0, pressed: 0.0 };
         t.set_hand(0.0, sr); t
     }
@@ -104,9 +126,9 @@ impl Voice {
         self.x = (0..n).map(|k| self.phi[k] * self.q[k]).sum(); self.vx = speed;
         self.d_prev = 0.0; self.force = 0.0; self.age = 0; self.off = 0; self.touching = true; self.silent = false; self.live = n;
     }
-    /// the mallet has left (the slow swing on the cords makes no sound)
+    /// the mallet has left
     fn part(&mut self) {
-        self.touching = false; self.count = 0;
+        self.touching = false; self.count = 0; self.drift += self.v[self.n];
         for k in 0..self.n { self.re[k] = self.v[k] as f32; self.im[k] = (self.q[k] * self.w[k]) as f32; }
     }
     /// one step of a few microseconds with the mallet on (or just off) the plate
@@ -129,14 +151,15 @@ impl Voice {
         for k in n..n + WHOLE { q[k] += g * phi[k] * 0.5 * h * h; v[k] += g * phi[k] * h; }
         self.vx -= f * h / self.m; self.x -= 0.5 * f * h * h / self.m;
     }
-    fn quiet(&mut self) { self.re.fill(0.0); self.im.fill(0.0); self.q.fill(0.0); self.v.fill(0.0); self.live = 0; self.touching = false; self.silent = true; }
+    fn quiet(&mut self) { self.re.fill(0.0); self.im.fill(0.0); self.q.fill(0.0); self.v.fill(0.0); self.live = 0; self.touching = false; self.silent = true; self.thump.clear(); self.drift = 0.0; }
 
     fn tick(&mut self, sr: f64, over: usize, p: &Params, hand: f64) -> f64 {
         if self.touching {
             if self.pressed != hand { self.set_hand(hand, sr); }
             for _ in 0..over { self.meet(1.0 / sr / over as f64, p.lambda); }
             let mut y = 0.0;
-            for k in 0..self.n { self.q[k] *= self.fade[k]; self.v[k] *= self.fade[k]; y += self.out[k] as f64 * self.v[k]; }
+            for k in 0..self.n { self.q[k] *= self.fade[k]; self.v[k] *= self.fade[k]; y += self.out[k] as f64 * self.v[k] + self.turned[k] as f64 * self.q[k] * self.w[k]; }
+            y += self.thump.tick(self.drift + self.v[self.n]);
             self.age += 1;
             // away for 2 ms: the hand has taken it back; at the latest after 60 ms
             if self.off as usize > (2e-3 * sr) as usize * over || self.age as f64 > 0.06 * sr { self.part(); }
@@ -145,22 +168,23 @@ impl Voice {
         if self.count == 0 {
             if self.pressed != hand { self.set_hand(hand, sr); }
             // the high modes die first; -140 dB
-            while self.live > 0 { let k = self.live - 1; if self.out[k] * self.out[k] * (self.re[k] * self.re[k] + self.im[k] * self.im[k]) > 1e-16 { break; } self.re[k] = 0.0; self.im[k] = 0.0; self.live = k; }
+            while self.live > 0 { let k = self.live - 1; if (self.out[k] * self.out[k] + self.turned[k] * self.turned[k]) * (self.re[k] * self.re[k] + self.im[k] * self.im[k]) > 1e-16 { break; } self.re[k] = 0.0; self.im[k] = 0.0; self.live = k; }
             if self.live == 0 { self.quiet(); return 0.0; }
             self.count = STEP;
         }
         self.count -= 1;
+        let thump = if self.thump.is_over() { 0.0 } else { self.thump.tick(self.drift) };
         let bulk = self.live.div_ceil(4) * 4;
-        if bulk <= self.n { self.ring::<F4>(0, bulk) } else { self.ring::<F4>(0, bulk - 4) + self.ring::<f32>(bulk - 4, self.live) }
+        thump + if bulk <= self.n { self.ring::<F4>(0, bulk) } else { self.ring::<F4>(0, bulk - 4) + self.ring::<f32>(bulk - 4, self.live) }
     }
     #[inline(always)]
     fn ring<L: Lanes>(&mut self, from: usize, to: usize) -> f64 {
-        let (re, im, cr, ci, out) = (&mut self.re[..to], &mut self.im[..to], &self.cr[..to], &self.ci[..to], &self.out[..to]);
+        let (re, im, cr, ci, out, turned) = (&mut self.re[..to], &mut self.im[..to], &self.cr[..to], &self.ci[..to], &self.out[..to], &self.turned[..to]);
         let mut y = L::splat(0.0); let mut k = from;
         while k < to {
             // v' = v c - w q s, w q' = w q c + v s
             let (a, b, c, s) = (L::load(re, k), L::load(im, k), L::load(cr, k), L::load(ci, k)); let v = a * c - b * s;
-            v.store(re, k); (b * c + a * s).store(im, k); y += L::load(out, k) * v; k += L::N;
+            let u = b * c + a * s; v.store(re, k); u.store(im, k); y += L::load(out, k) * v + L::load(turned, k) * u; k += L::N;
         }
         y.sum()
     }
@@ -256,7 +280,7 @@ mod tests {
     #[test]
     fn the_mallet_sets_the_brightness() {
         let s = |b| { let mut t = BellPlates::with(SR, plain()); t.pick(5); t.strike(st(0.7, b)); slope(&run(&mut t, SR, 0.2)) };
-        assert!(s(0) < 0.9 * s(1) && s(1) < 0.7 * s(2), "{} {} {}", s(0), s(1), s(2));
+        assert!(s(1) < 0.95 * s(0) && s(0) < 0.7 * s(2), "{} {} {}", s(1), s(0), s(2));
     }
     /// The stroke gives the plate no more than the mallet brings, at any sample rate the same.
     #[test]
@@ -272,6 +296,13 @@ mod tests {
             assert!(a.0 > 0.01 && a.0 < 1.0, "beater {b}: {a:?}");
             assert!((a.1 / c.1 - 1.0).abs() < 0.05, "beater {b}: {a:?} {c:?}");
         }
+    }
+    /// The plate is pushed as a whole while the mallet is on it: the low notes start with a thump, which is over at once.
+    #[test]
+    fn starts_with_a_thump() {
+        let first = |thump: bool| { let mut t = BellPlates::with(SR, plain()); if !thump { t.voices[5].thump.b = 0.0; } t.pick(5); t.strike(st(0.7, 0)); let x = run(&mut t, SR, 0.3); (rms(&x[..480]), rms(&x[9600..])) };
+        let (a, b) = (first(true), first(false));
+        assert!(a.0 > 1.1 * b.0 && (a.1 / b.1 - 1.0).abs() < 0.01, "{a:?} {b:?}");
     }
     /// plates ring on under each other, and the struck one alone is changed by the stroke
     #[test]

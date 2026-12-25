@@ -251,7 +251,7 @@ impl Kind {
             // the balls in the bells
             Kind::SleighBells => &[b!("Sleigh bells", 0.9, 2.1, 4.0)],
             // fitted to the owner's recordings (docs/BELL_PLATE.md §5)
-            Kind::BellPlates => &[b!("Covered disc", 0.48, 1500.0, 60.0), b!("Rubber hammer", 0.52, 600.0, 35.0), b!("Hard hammer", 0.80, 200.0, 20.0), b!("Small mallet", 0.58, 70.0, 15.0)],
+            Kind::BellPlates => &[b!("Rubber hammer", 0.52, 600.0, 35.0), b!("Covered disc", 0.48, 1500.0, 60.0), b!("Hard hammer", 0.80, 200.0, 20.0), b!("Small mallet", 0.58, 70.0, 15.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
         }
@@ -314,7 +314,7 @@ impl Kind {
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
-            Kind::BellPlates => 0.0,
+            Kind::BellPlates => -3.0,
             // a hard shake or stroke computes to 108 to 112 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
             Kind::Tambourine => -2.0,
         }
