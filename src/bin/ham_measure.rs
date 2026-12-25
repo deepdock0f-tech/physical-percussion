@@ -7,7 +7,26 @@ use percussion_core::keymap::Art;
 use percussion_core::kind::{Beater, Kind};
 use percussion_core::model::{Model, Stroke};
 
+/// Denormals to zero, as in the plugin (see rack_load.rs).
+fn flush_denormals() {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let mut csr = 0u32;
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut csr);
+        csr |= 1 << 15;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &csr);
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut fpcr: u64;
+        std::arch::asm!("mrs {}, fpcr", out(reg) fpcr);
+        fpcr |= 1 << 24;
+        std::arch::asm!("msr fpcr, {}", in(reg) fpcr);
+    }
+}
+
 fn main() {
+    flush_denormals();
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut p = Params::default(); let (mut size, mut secs, mut pos, mut sr, mut trace) = (0u8, 2.0, 0.5, 48000.0, false);
     let mut b: Beater = Kind::Hammer.beaters()[0];
@@ -21,8 +40,8 @@ fn main() {
             "hit" => ev.push((x[0], x[1] / 127.0, b, pos)), "damp" => ev.push((x[0], -1.0, b, pos)),
             _ => *(match k {
                 "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "vary" => &mut p.vary, "crown" => &mut p.crown, "wood" => &mut p.wood, "lambda" => &mut p.lambda, "hands" => &mut p.hands,
-                "seat_k" => &mut p.seat_k, "seat_loss" => &mut p.seat_loss, "catch" => &mut p.catch, "eta_box" => &mut p.eta_box, "eta_block" => &mut p.eta_block, "floor_z" => &mut p.floor_z, "floor_k" => &mut p.floor_k,
-                "floor_m" => &mut p.floor_m, "hand" => &mut p.hand, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
+                "seat_k" => &mut p.seat_k, "seat_loss" => &mut p.seat_loss, "catch" => &mut p.catch, "eta_box" => &mut p.eta_box, "eta_block" => &mut p.eta_block, "edge_k" => &mut p.edge_k, "edge_loss" => &mut p.edge_loss,
+                "eta_deck" => &mut p.eta_deck, "hand" => &mut p.hand, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

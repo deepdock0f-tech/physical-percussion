@@ -323,7 +323,7 @@ impl Kind {
             // a placeholder: set to a peak at 1 m of 115 dB (an estimate, class D)
             Kind::Slapstick => -5.0,
             // computed: 147 dB peak at 1 m, but only for a millisecond; as loud as leaves the heaviest blow unclipped (docs/HAMMER.md §7)
-            Kind::Hammer => -18.5,
+            Kind::Hammer => -19.5,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,

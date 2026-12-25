@@ -31,6 +31,8 @@ SETS = [
     dict(name="BLOCK", box=(0.64, 0.60, 0.70), top=0.065, board=BOARD, wall=0.018, block=(0.48, 0.38, 0.09), mesh=0.037),
     dict(name="LARGE", box=(1.22, 0.91, 1.07), top=0.036, board=PLY, wall=0.024, block=None, mesh=0.056),
 ]
+# the stage: one field of decking between its beams, width, depth (m), bending stiffness (N m), weight (kg/m2); where the box stands (share)
+DECK = dict(size=(2.4, 1.8), b=2.5e5, m=60.0, at=(0.42, 0.45), fmax=400.0)
 NX, NY = 4, 3      # places where the block touches the top
 SPOTS = [(0.0, 0.0), (0.10, 0.06), (0.35, 0.30), (0.62, 0.55)]   # struck places, share of half the length / depth of what is struck
 DIRS = [(az, el) for az in (-35, 0, 35) for el in (5, 20)]       # listeners
@@ -166,6 +168,20 @@ def bem(a):
         out.append(row)
     return np.array(out)
 
+def deck():
+    """the stage floor under the box: a plate held along its edges, in a wider floor. Frequencies, motion under the box, sound (Rayleigh)"""
+    (W, L), out = DECK["size"], []; x, y = (np.arange(48) + 0.5) / 48, (np.arange(36) + 0.5) / 36; dA = W * L / len(x) / len(y); a, b = DECK["at"]
+    for i in range(1, 30):
+        for j in range(1, 30):
+            f = np.pi / 2 * np.sqrt(DECK["b"] / DECK["m"]) * ((i / W)**2 + (j / L)**2)
+            if f > DECK["fmax"]: continue
+            s = np.outer(np.sin(i*np.pi*x), np.sin(j*np.pi*y)) * 2 / np.sqrt(DECK["m"] * W * L); k = 2*np.pi*f/C; p = []
+            for az, el in DIRS:
+                u = np.cos(np.radians(el)) * np.array([np.sin(np.radians(az)), np.cos(np.radians(az))]); X, Y = np.meshgrid((x - a)*W, (y - b)*L, indexing="ij")
+                p.append(RHO / 2 / np.pi * (s * np.exp(1j*k*(X*u[0] + Y*u[1]))).sum() * dA)
+            p = np.array(p); out.append((f, np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[2])), np.sin(i*np.pi*a) * np.sin(j*np.pi*b) * 2 / np.sqrt(DECK["m"] * W * L)))
+    out.sort(key=lambda o: o[0]); return np.array([o[0] for o in out]), np.array([o[1] for o in out]), np.array([o[2] for o in out])
+
 def solve(S, pool):
     B = kept(S); P, n, A = surface(B); W, D, H = S["box"]; rng = np.random.default_rng(1); inside = (rng.random((60, 3)) - [0.5, 0.5, 0]) * [W, D, H] * 0.9 + [0, 0, 0.03]
     vel = np.array([(e[4] * e[1][2]) @ B["U"][e[0], :3].mean(0) for e in B["el"]]); bl = S["block"]; res = dict(B=B)
@@ -215,4 +231,5 @@ if __name__ == "__main__":
             f = r["B"]["f"]; none = np.zeros((NX*NY, len(f)))
             if S["block"]: table("BOX", f, r["p"], np.zeros((len(SPOTS), len(f))), r["under"], r["B"]["base"]); table("BLOCK", r["fb"], r["pb"], r["struck"], r["seat"], np.zeros(len(r["fb"])))
             else: table(S["name"], f, r["p"], r["struck"], none, r["B"]["base"])
+        f, p, at = deck(); table("DECK", f, p, np.zeros((len(SPOTS), len(f))), np.zeros((NX*NY, len(f))), at)
         open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src/hammer_table.rs"), "w").write("\n".join(o) + "\n")

@@ -181,7 +181,9 @@ impl Rack {
             let dist = raw.max(early::REF_DIST);
             let pan = s.pan.clamp(-1.0, 1.0);
             let is_snare = self.slots[j].as_ref().map_or(false, |m| m.kind == crate::kind::Kind::Snare);
-            self.early.set_scatter(j, rs.snare_scatter && is_snare);
+            // so does the hammer's crack, or the mirrored ones come one by one (docs/HAMMER.md §9)
+            let is_hammer = self.slots[j].as_ref().map_or(false, |m| m.kind == crate::kind::Kind::Hammer);
+            self.early.set_scatter(j, rs.snare_scatter && is_snare || is_hammer);
             self.early.update(j, raw.max(early::CLOSE_D), pan);
             let r = if close { 0.0 } else { 1.0 };
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
