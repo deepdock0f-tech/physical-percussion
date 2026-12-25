@@ -181,7 +181,9 @@ impl Rack {
             let dist = raw.max(early::REF_DIST);
             let pan = s.pan.clamp(-1.0, 1.0);
             let is_snare = self.slots[j].as_ref().map_or(false, |m| m.kind == crate::kind::Kind::Snare);
-            self.early.set_scatter(j, rs.snare_scatter && is_snare);
+            // so does the hammer's crack, or the mirrored ones come one by one (docs/HAMMER.md §9)
+            let is_hammer = self.slots[j].as_ref().map_or(false, |m| m.kind == crate::kind::Kind::Hammer);
+            self.early.set_scatter(j, rs.snare_scatter && is_snare || is_hammer);
             self.early.update(j, raw.max(early::CLOSE_D), pan);
             let r = if close { 0.0 } else { 1.0 };
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
@@ -688,7 +690,7 @@ mod tests {
         for (key, sounds) in [(24u8, true), (25, false), (26, false), (27, false), (29, false), (30, false), (35, false)] {
             let (mut rack, rs, mut ss) = setup();
             ss[10].distance = 0.0;
-            for b in 0..2u8 {
+            for b in 0..3u8 {
                 ss[10].beater = b;
                 rack.push_event(Event { t: 0, ch: 10, msg: Msg::NoteOn { key, vel: 1.0 } });
                 let pk = run(&mut rack, &rs, &ss, 9600);
@@ -725,7 +727,7 @@ mod tests {
             let (rs, mut ss) = settings(); ss[0].base = Kind::BellPlates.default_base(); ss[0].beater = b;
             let mut rack = Rack::new(&cfg, SR); let mut pk = 0f64;
             for i in 0..12u8 { rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 36 + (i * 5) % 13, vel: 1.0 } }); pk = pk.max(run(&mut rack, &rs, &ss, 24000)); }
-            println!("beater {b}: {:.1} dBFS", 20.0 * pk.log10());
+           
             assert!(pk < 1.0, "beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
         }
     }

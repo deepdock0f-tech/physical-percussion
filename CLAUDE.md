@@ -12,7 +12,7 @@
 
 ## 一番大事なこと
 - **あなたは音を聴けない。** 音色の良し悪しは、測定と持ち主の A/B 試聴の両方で判断する。どちらもないまま「良くなった」「リアルになった」と書かない
-- Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates 以外の今の音（`src/placeholder.rs`）は仮のもの。物理モデルだと書かない
+- Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates・Hammer 以外の今の音（`src/placeholder.rs`）は仮のもの。物理モデルだと書かない
 - 音色を変えるときは physical-timpani の PHYSICS.md §9 の手順に従う（基準を保存 → 根拠を説明できる変更を1つ → 前後の差を見せる → 持ち主が選ぶまで既定にしない）
 - git で1変更1コミット
 
@@ -21,7 +21,7 @@
 - `src/keymap.rs` — 1オクターブの鍵の割り当て（白鍵 = 単打、黒鍵 = ロール）
 - `src/model.rs` — 楽器モデルの共通の形（`Model`: strike / damp / silence / tick）と `build`
 - `src/modal.rs` — 太鼓に共通のモードの計算（単精度、SIMD は `src/simd.rs`）、消えたモードを止める仕組み、撥の接触の解き方。計算の重さの記録は **docs/CPU.md**（測定は `src/bin/rack_load.rs`）
-- `src/placeholder.rs` — 仮の音（Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates 以外）
+- `src/placeholder.rs` — 仮の音（Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates・Hammer 以外）
 - `src/gran_cassa.rs` — Gran Cassa の物理モデル。`src/gran_cassa_table.rs` は `analysis/gc_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/GRAN_CASSA.md**
 - `src/tomtom.rs` — Tomtom。Gran Cassa の計算（`gran_cassa::Spec`）に、`src/tomtom_table.rs`（`analysis/tom_modes.py` が生成）と値を渡すだけ。説明は **docs/TOMTOM.md**。測定は `src/bin/tom_measure.rs`
 - `src/bin/gc_measure.rs` — Gran Cassa の測定と WAV（`cargo run --release --bin gc_measure -- --wav DIR`）
@@ -36,6 +36,7 @@
 - `src/tambourine.rs` — Tambourine の物理モデル（ジングルを1枚ずつ動かす。振る動きの `Path` は `sleigh.rs` のもの）。`src/tambourine_table.rs` は `analysis/tamb_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/TAMBOURINE.md**、測定は `src/bin/tamb_measure.rs`
 - `src/almglocken.rs` — Almglocken（牛の鈴 12 個、鍵ごとに1個）の物理モデル（鐘と舌の揺れを1つずつ動かす）。`src/almglocken_table.rs` は `analysis/alm_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/ALMGLOCKEN.md**、測定は `src/bin/alm_measure.rs`
 - `src/bell_plate.rs` — Bell Plates の物理モデル（C2〜C5 の 37 枚、鍵 = 音の高さ）。`src/bell_plate_table.rs` は `analysis/bp_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/BELL_PLATE.md**、測定は `src/bin/bp_measure.rs`
+- `src/hammer.rs` — Hammer（マーラーのハンマー）の物理モデル。`src/hammer_table.rs` は `analysis/ham_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/HAMMER.md**、測定は `src/bin/ham_measure.rs`
 - `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ

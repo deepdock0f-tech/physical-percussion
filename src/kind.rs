@@ -260,8 +260,9 @@ impl Kind {
             Kind::Almglocken => &[b!("Clappers", 1.0, 130.0, 16.0)],
             // fitted to the owner's recordings (docs/BELL_PLATE.md §5)
             Kind::BellPlates => &[b!("Rubber hammer", 0.52, 600.0, 35.0), b!("Covered disc", 0.48, 1500.0, 60.0), b!("Hard hammer", 0.80, 200.0, 20.0), b!("Small mallet", 0.58, 70.0, 15.0)],
-            // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
-            Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
+            // hornbeam, 14.5 x 28 cm, 5 kg with the handle (of which 0.8 kg does not take part); the same with leather and felt round
+            // the head, for the "dumpf" blow Mahler asks for; and the 20 to 22 pounds of the American orchestras (docs/HAMMER.md §2)
+            Kind::Hammer => &[b!("Wooden hammer 5 kg", 1.0, 4200.0, 72.5), b!("Padded hammer", 0.6, 4400.0, 80.0), b!("Wooden hammer 9 kg", 1.0, 8200.0, 90.0)],
         }
     }
 
@@ -286,8 +287,8 @@ impl Kind {
             // width of the largest bell
             Kind::Almglocken => &[s!("12 bells", 20.0, 1.0)],
             Kind::BellPlates => &[s!("C2 – C5", 88.0, 1.0)],
-            // the box (or platform) struck: its longest side
-            Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
+            // what is struck: a thick block lying on a box (the owner's pictures), or the top of a large box itself (Boston)
+            Kind::Hammer => &[s!("Block on a box", 64.0, 1.0), s!("Large box", 122.0, 1.0)],
         }
     }
     /// The usual size (the default, and the size the placeholder's numbers are for).
@@ -319,8 +320,10 @@ impl Kind {
             // 17 dB below its computed 122 dB at 1 m: nothing measured to hold that against, and a small instrument is not to top
             // the drums and cymbals (docs/WOODBLOCK.md §7)
             Kind::Woodblocks => -17.0,
-            // placeholders: set to a peak at 1 m of 115 and 120 dB (estimates, class D)
-            Kind::Slapstick => -5.0, Kind::Hammer => -2.5,
+            // a placeholder: set to a peak at 1 m of 115 dB (an estimate, class D)
+            Kind::Slapstick => -5.0,
+            // computed: 155 dB peak at 1 m on the large box, held at 143.5; as loud as leaves the heaviest blow unclipped (docs/HAMMER.md §7)
+            Kind::Hammer => -17.0,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
@@ -353,7 +356,7 @@ impl Kind {
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Hammer => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, _ => 0 }
     }
     /// The indices of the sizes from small to large, as a list shows them. (A size added later stands at the end of
     /// `sizes`, so that the index a project has saved keeps its meaning.)

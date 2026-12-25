@@ -14,6 +14,7 @@
 //! - `triangle` (+ `triangle_table`): the triangle's physical model (docs/TRIANGLE.md)
 //! - `tambourine` (+ `tambourine_table`): the tambourine's physical model (docs/TAMBOURINE.md)
 //! - `bell_plate` (+ `bell_plate_table`): the bell plates' physical model (docs/BELL_PLATE.md)
+//! - `hammer` (+ `hammer_table`): Mahler's hammer, a physical model (docs/HAMMER.md)
 //! - `woodblock` (+ `woodblock_table`): the woodblocks' physical model (docs/WOODBLOCK.md)
 //! - `almglocken` (+ `almglocken_table`): a herd of cow bells, a physical model (docs/ALMGLOCKEN.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
@@ -33,6 +34,8 @@ pub mod cymbal_table;
 pub mod early;
 pub mod gran_cassa;
 pub mod gran_cassa_table;
+pub mod hammer;
+pub mod hammer_table;
 pub mod keymap;
 pub mod kind;
 pub mod modal;
