@@ -51,6 +51,8 @@ pub struct Params {
     pub eta_box: f64, pub eta_block: f64,
     /// D: stiffness between the box's lower edge and the floor (N/m), its loss (N s/m per N/m), loss factor of the floor
     pub edge_k: f64, pub edge_loss: f64, pub eta_deck: f64,
+    /// C: sound pressure at 1 m (Pa) above which the microphone gives way (docs/HAMMER.md §10); 0 = never
+    pub overload: f64,
     /// D: loss under a hand (1/s)
     pub hand: f64,
     /// level only: output per Pa at 1 m (docs/LEVELS.md)
@@ -58,8 +60,8 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, crown: 2.0, wood: 1.0e9, lambda: 0.33, hands: 60.0, catch: 0.01, seat_k: 2.0e8, seat_loss: 1e-5,
-            eta_box: 0.04, eta_block: 0.02, edge_k: 1.0e7, edge_loss: 2e-3, eta_deck: 0.3, hand: 60.0, gain: 0.0141 }
+        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, crown: 25.0, wood: 1.0e9, lambda: 0.4, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
+            eta_box: 0.05, eta_block: 0.018, edge_k: 4.0e6, edge_loss: 1e-3, eta_deck: 0.2, overload: 120.0, hand: 60.0, gain: 0.0141 }
     }
 }
 
@@ -75,8 +77,6 @@ pub struct Hammer {
     seat: Vec<Vec<f32>>, base: Vec<f32>, spots: Vec<Vec<f32>>, struck: Vec<f32>,
     // sound: from q, from v, and directly from each force (the sum of p · row)
     hq: Vec<f32>, hv: Vec<f32>, pa: Vec<f32>, seat_p: Vec<f64>, base_p: f64, struck_p: f64,
-    /// weight on the floor
-    floor_w: f64,
     seat_d: [f64; SEATS],
     // mallet: height, speed, mass, first length vibration of the head
     x: f64, u: f64, m: f64, kc: f64, d0: f64, ring: (f64, f64), rw: f64, rg: f64, rs: f64,
@@ -108,14 +108,11 @@ impl Hammer {
         let seat: Vec<Vec<f32>> = if b.is_empty() { vec![] } else { (0..SEATS).map(|c| row(&|m, part| if part == Part::Block { -m.seat[c] } else { m.seat[c] })).collect() };
         let base = row(&|m, part| if part == Part::Deck { -m.base } else { m.base });
         let spots: Vec<Vec<f32>> = (0..SPOTS.len()).map(|c| row(&|m, _| m.struck[c])).collect();
-        // the first mode of the table is the box moving as a whole, that of the block the block
-        let mass = |t: &[Mode], s: &dyn Fn(&Mode) -> f64| t.first().map_or(0.0, |m| 1.0 / s(m).powi(2));
-        let (box_kg, block_kg) = (mass(a, &|m| m.base), mass(b, &|m| m.seat[0]));
         Hammer {
             fine: turn(h), coarse: turn(2.0 * h), q: vec![0.0; n], v: vec![0.0; n],
             hq: row(&|m, _| -m.p[0] * w(m).powi(2)), hv: row(&|m, b| -2.0 * loss(m, b) * m.p[0] - m.p[1] * w(m)),
             seat_p: seat.iter().map(|r| dot32(r, &pa)).collect(), base_p: dot32(&base, &pa), struck_p: 0.0, pa,
-            floor_w: (box_kg + block_kg) * G, struck: spots[0].clone(), seat, base, spots,
+            struck: spots[0].clone(), seat, base, spots,
             seat_d: [0.0; SEATS], x: 0.0, u: 0.0, m: 1.0, kc: 0.0, d0: 0.0, ring: (0.0, 0.0), rw: 1.0, rg: 0.0, rs: 0.0,
             blow: 0.0, present: false, silent: true, age: 0.0, held: 1.0, holding: false, count: 0, rng: 0x9E37_79B9_7F4A_7C15, p, sr, over, h,
         }
@@ -150,8 +147,8 @@ impl Hammer {
             let d = dot32(r, &self.q); let rate = (d - self.seat_d[c]) / h; self.seat_d[c] = d;
             f[c] = self.p.seat_k * (d + self.p.seat_loss * rate);
         }
-        // the box presses on the floor with its weight at rest (counted from there) and can lift off
-        let floor = (-self.p.edge_k * (dot32(&self.base, &self.q) + self.p.edge_loss * dot32(&self.base, &self.v))).max(-self.floor_w);
+        // the box rests on the floor and stays on it: with its own weight alone it would hop and land again 0.1 s later, which the recording does not show (docs/HAMMER.md §10)
+        let floor = -self.p.edge_k * (dot32(&self.base, &self.q) + self.p.edge_loss * dot32(&self.base, &self.v));
         let mut blow = 0.0;
         if self.present {
             let (rx, rv) = self.ring; let end = self.x - self.rs * rx;
@@ -184,7 +181,7 @@ impl Model for Hammer {
     fn strike(&mut self, s: Stroke) {
         let speed = self.p.speed * s.vel.clamp(0.0, 1.0).powf(self.p.speed_e); if speed <= 0.0 { return; }
         // 0 the middle, 0.5 the usual place, a little beside it, 1 near a corner
-        let place = s.position * 2.0 / 3.0 + self.p.vary * self.rnd(); self.hit(&s.beater, place, speed);
+        let place = s.position * 0.85 + self.p.vary * self.rnd(); self.hit(&s.beater, place, speed);
     }
     fn damp(&mut self) { self.holding = true; }
     fn silence(&mut self) { self.quiet(); }
@@ -201,7 +198,9 @@ impl Model for Hammer {
             if !self.present && self.v.iter().map(|v| v * v).sum::<f32>() < 1e-7 { self.quiet(); return 0.0; }
         }
         if self.holding { self.held *= (-self.p.hand / self.sr).exp(); if self.held < 1e-6 { self.quiet(); return 0.0; } }
-        self.p.gain * self.held * y / n as f64
+        let y = y / n as f64; let c = self.p.overload;
+        // straight up to about half of `overload`, never above it
+        self.p.gain * self.held * if c > 0.0 { y / (1.0 + (y / c).powi(4)).sqrt().sqrt() } else { y }
     }
 }
 
@@ -212,7 +211,8 @@ mod tests {
     use crate::kind::Kind;
     const SR: f64 = 48000.0;
     fn st(vel: f64, b: usize, pos: f64) -> Stroke { Stroke { art: Art::Hit, vel, in_roll: false, roll_interval: 0.0, position: pos, beater: Kind::Hammer.beaters()[b], muffle: false, hand: false } }
-    fn still() -> Params { Params { vary: 0.0, ..Params::default() } }
+    /// no variation, and the sound as it leaves the hammer, without the microphone's limit
+    fn still() -> Params { Params { vary: 0.0, overload: 0.0, ..Params::default() } }
     fn run(t: &mut Hammer, secs: f64) -> Vec<f64> { (0..(secs * t.sr) as usize).map(|_| t.tick()).collect() }
     fn energy(x: &[f64]) -> f64 { x.iter().map(|v| v * v).sum() }
     /// energy between two frequencies, by lines 1 / length apart
@@ -267,6 +267,25 @@ mod tests {
         for size in 0..2 {
             let mut t = Hammer::with(size, SR, still()); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.1);
             let l = 10.0 * (band(&x[960..2880], 50.0, 1000.0) / band(&x[..960], 50.0, 1000.0)).log10(); assert!(l > -14.0, "size {size}: {l:.1} dB");
+        }
+    }
+    /// one blow is one sound: no second landing of the box (the owner's second audition, docs/HAMMER.md §9)
+    #[test]
+    fn does_not_strike_twice() {
+        for size in 0..2 { for b in 0..3 {
+            let mut t = Hammer::with(size, SR, still()); t.strike(st(1.0, b, 0.5)); let x = run(&mut t, 0.4);
+            let l: Vec<f64> = x.chunks(960).map(|c| c.iter().fold(0.0f64, |a, v| a.max(v.abs()))).collect();
+            assert!(l[2..].windows(2).all(|w| w[1] < 1.4 * w[0]), "size {size} beater {b}: {l:?}");
+        } }
+    }
+    /// the crack stays within reach of the body, and never above the limit
+    #[test]
+    fn the_crack_does_not_cover_the_body() {
+        let p = Params { vary: 0.0, ..Params::default() };
+        for size in 0..2 {
+            let mut t = Hammer::with(size, SR, p); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.1);
+            let top = x.iter().fold(0.0f64, |a, v| a.max(v.abs())); assert!(top <= p.overload * p.gain);
+            let crest = 20.0 * (top / (energy(&x) / x.len() as f64).sqrt()).log10(); assert!(crest < 15.0, "size {size}: {crest:.1} dB");
         }
     }
     #[test]

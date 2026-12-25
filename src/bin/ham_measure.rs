@@ -41,7 +41,7 @@ fn main() {
             _ => *(match k {
                 "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "vary" => &mut p.vary, "crown" => &mut p.crown, "wood" => &mut p.wood, "lambda" => &mut p.lambda, "hands" => &mut p.hands,
                 "seat_k" => &mut p.seat_k, "seat_loss" => &mut p.seat_loss, "catch" => &mut p.catch, "eta_box" => &mut p.eta_box, "eta_block" => &mut p.eta_block, "edge_k" => &mut p.edge_k, "edge_loss" => &mut p.edge_loss,
-                "eta_deck" => &mut p.eta_deck, "hand" => &mut p.hand, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
+                "overload" => &mut p.overload, "eta_deck" => &mut p.eta_deck, "hand" => &mut p.hand, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

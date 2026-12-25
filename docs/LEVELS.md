@@ -61,7 +61,7 @@
 | Sleigh Bells | −20 | 101 dB（C。スナップ F は 104、ロール C# は 108） | D（下げる前のモデルは一打 122 dB、ロール 128 dB。揺れの大きさを録音に合わせたので絶対値の根拠はない。docs/SLEIGH_BELLS.md §7） |
 | Tambourine | −2 | 106〜110 dB（振る、一打） | D（下げる前のモデルは 108〜112 dB。測定の資料はない。docs/TAMBOURINE.md §7） |
 | Almglocken | −13 | 103〜115 dB（鐘ごとに違う。平均 109） | D（下げる前のモデルは 116〜128 dB。docs/ALMGLOCKEN.md §6） |
-| Hammer | −19.5 | 127.5 dB（木の台、5 kg。計算では 147 dB） | D（ピークは約 1 ms だけ。いちばん強い組み合わせが割れない大きさ。400 ms の音の大きさは Gran Cassa より約 10 LU 小さい。docs/HAMMER.md §7） |
+| Hammer | −11 | 127.5 dB（木の台、5 kg。計算では 149 dB、135.6 dB で頭打ち） | D（いちばん強い組み合わせが割れない大きさ。木の台の 400 ms の音の大きさは、127 で Gran Cassa より約 4 LU 小さい。docs/HAMMER.md §7・§10） |
 | Bell Plates | −3 | 121 dB（C2、ゴムの槌。硬い槌は 128.5 dB） | B/D 計算より 3 dB 下げた（硬い槌の強打を続けたときの余裕のため。今は 0 dBFS まで 4 dB）。撥の速さと重さは推定で、比べる測定はない（docs/BELL_PLATE.md §6） |
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。
