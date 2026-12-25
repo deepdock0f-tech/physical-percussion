@@ -12,6 +12,7 @@
 //! - `piatti` (+ `piatti_table`): two such plates that meet (docs/PIATTI.md)
 //! - `tamtam` (+ `tamtam_table`): the Tam-tam's physical model on the cymbal's plate (docs/TAMTAM.md)
 //! - `triangle` (+ `triangle_table`): the triangle's physical model (docs/TRIANGLE.md)
+//! - `tambourine` (+ `tambourine_table`): the tambourine's physical model (docs/TAMBOURINE.md)
 //! - `woodblock` (+ `woodblock_table`): the woodblocks' physical model (docs/WOODBLOCK.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
@@ -41,6 +42,8 @@ pub mod snare_rim;
 pub mod snare_rim_table;
 pub mod snare_table;
 pub mod snare_free_table;
+pub mod tambourine;
+pub mod tambourine_table;
 pub mod tamtam;
 pub mod tamtam_table;
 pub mod tomtom;

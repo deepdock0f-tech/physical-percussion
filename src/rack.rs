@@ -666,13 +666,20 @@ mod tests {
     }
 
     #[test]
-    fn tambourine_thumb_roll_only_on_black_key() {
-        let (mut rack, rs, ss) = setup();
-        rack.push_event(Event { t: 0, ch: 9, msg: Msg::NoteOn { key: 29, vel: 0.8 } }); // F1: silent
-        assert_eq!(run(&mut rack, &rs, &ss, 4800), 0.0);
-        rack.push_event(Event { t: 0, ch: 9, msg: Msg::NoteOn { key: 30, vel: 0.8 } }); // F#1: thumb roll
-        run(&mut rack, &rs, &ss, 4800);
-        assert!(rack.slots[9].as_ref().unwrap().is_rolling());
+    fn tambourine_in_a_slot() {
+        for size in 0..3u8 {
+            let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::Tambourine, size)); let (rs, mut ss) = settings(); ss[0].roll_rate = Kind::Tambourine.default_roll_rate(); ss[0].distance = 0.0;
+            for key in 0..12u8 { for beater in 0..if key == 0 { 3 } else { 1 } {
+                let mut rack = Rack::new(&cfg, SR); ss[0].beater = beater; cc(&mut rack, 0, 11, 127);
+                rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, 24000);
+                assert!(if [0, 1, 6, 9].contains(&key) { p > 0.005 && p < 0.9 } else { p == 0.0 }, "size {size} key {key} beater {beater}: {p}");
+                if p == 0.0 { continue; }
+                // the rolls last as long as their key
+                let on = run(&mut rack, &rs, &ss, 24000); assert!(key == 0 || key == 9 || on > 0.3 * p, "size {size} key {key}: {on} after {p}");
+                rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 24 + key } });
+                for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "size {size} key {key} goes on");
+            } }
+        }
     }
 
     /// The hammer (slot 11, channel 11): C sounds, every other key is silent; no clipping at 127.
