@@ -321,7 +321,7 @@ impl Kind {
             Kind::Woodblocks => -17.0,
             // computed: 136 dB at 1 m at velocity 127, up to 141 by chance. As loud as fits under full scale from a close microphone:
             // it is over in a few ms, and still sounds softer than its peak (docs/LEVELS.md)
-            Kind::Slapstick => -14.5,
+            Kind::Slapstick => -15.5,
             // placeholder: set to a peak at 1 m of 120 dB (estimate, class D)
             Kind::Hammer => -2.5,
             Kind::Castanets => 0.0,

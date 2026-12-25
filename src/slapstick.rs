@@ -1,7 +1,8 @@
 //! The slapstick (whip, frusta): a physical model. docs/SLAPSTICK.md has the reasoning, the sources and the class of every value.
 //!
-//! - Two boards of birch plywood, hinged at one end, are clapped together. Both do the same, so the plane where they meet is a wall
-//!   of symmetry: one board above a wall is worked out. Its vibrations are in `slapstick_table` (from analysis/slap_modes.py).
+//! - Two boards of birch plywood, hinged at one end, are clapped together. What they do alike (towards or away from each other) sets the gap,
+//!   the air and the contact, as if each had a wall there. They differ a little, so that closed they also bend together. The vibrations are
+//!   in `slapstick_table` (from analysis/slap_modes.py). A swung board is slightly bent, so the faces meet within a short time, not at once.
 //! - The air between them has to get out, along both long edges, at the tip and through the hole in each board. It is worked out
 //!   cell by cell with its mass, its friction and its springiness; it brakes the board, bends it and is blown out ever faster.
 //! - The boards then touch, cell by cell (they are not quite flat), part a little and settle.
@@ -43,6 +44,8 @@ const LOSSY: f64 = 150.0;
 const START: f64 = 0.006;
 /// the hands hold the boards shut at least this hard (N), or they would spring open and close again after a soft slap
 const REST: f64 = 25.0;
+/// Even the lowest velocity closes the boards as if this much of the highest had been played: slower, the air would stop them for a while.
+const SOFTEST: f64 = 0.11;
 /// how far a cell is pressed in at the force `Params::k` (m)
 const NEAR: f64 = 1e-5;
 /// longest way across a board (samples at 192 kHz, with room to spare)
@@ -66,12 +69,18 @@ pub struct Params {
     pub rough: f64,
     /// C: how the gap differs from place to place (m): one long edge first, both long edges (negative: the middle first), and by chance at every stroke, smooth over the whole board
     pub twist: f64, pub cup: f64, pub uneven: f64,
+    /// C: how far the tip of a swung board is ahead of its middle when the boards meet, as the
+    /// hands at the handles slow down before it does (m, at the highest velocity), and the exponent of the speed for it below
+    pub bend: f64, pub bend_e: f64,
     /// 1: with the hole
     pub vent: f64,
     /// C: friction of the turbulent air on the wood (Fanning's factor: smooth walls 0.005 to 0.01, rough ones 0.01 to 0.02)
     pub drag: f64,
     /// C: where the listener is, seen from the board: 0, 0 straight above its face; towards the long edge, towards the tip (shares of the distance)
     pub side: f64, pub up: f64,
+    /// C: how much the two boards differ: the one is this much thicker (so heavier and stiffer) than their mean, the other thinner, and each of
+    /// their vibrations is off by up to as much again, as the plywood differs (share)
+    pub odd: f64,
     /// how much one stroke differs from the next, 0 = not at all
     pub vary: f64,
     /// level only: output per Pa at 1 m (docs/LEVELS.md)
@@ -79,23 +88,26 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 11.0, speed_e: 1.3, start: 0.0015, press: 369.0, hand: 43.0, loss: 0.0132, k: 4.17, k_e: 3.27, k_loss: 0.596, rough: 0.2936e-3, twist: 0.0044e-3, cup: -0.0274e-3, uneven: 0.095e-3, vent: 1.0, drag: 0.0295, side: -0.24, up: -0.21, vary: 1.0, gain: 0.0141 }
+        Params { speed: 14.0, speed_e: 1.09, start: 0.0015, press: 300.0, hand: 121.0, loss: 0.01, k: 0.0252, k_e: 7.4, k_loss: 0.035, rough: 0.256e-3, twist: 0.0, cup: 0.041e-3, uneven: 0.05e-3, bend: 3.2e-3, bend_e: 0.72, vent: 1.0, drag: 0.0188, side: -0.05, up: 0.40, odd: 0.03, vary: 1.0, gain: 0.0141 }
     }
 }
 
 impl Params {
     /// a value by its name, for the measuring program
     pub fn named(&mut self, k: &str) -> Option<&mut f64> {
-        Some(match k { "speed" => &mut self.speed, "speed_e" => &mut self.speed_e, "start" => &mut self.start, "press" => &mut self.press, "hand" => &mut self.hand, "loss" => &mut self.loss, "k" => &mut self.k, "k_e" => &mut self.k_e, "k_loss" => &mut self.k_loss, "rough" => &mut self.rough, "twist" => &mut self.twist, "cup" => &mut self.cup, "uneven" => &mut self.uneven, "vent" => &mut self.vent, "drag" => &mut self.drag, "side" => &mut self.side, "up" => &mut self.up, "vary" => &mut self.vary, "gain" => &mut self.gain, _ => return None })
+        Some(match k { "speed" => &mut self.speed, "speed_e" => &mut self.speed_e, "start" => &mut self.start, "press" => &mut self.press, "hand" => &mut self.hand, "loss" => &mut self.loss, "k" => &mut self.k, "k_e" => &mut self.k_e, "k_loss" => &mut self.k_loss, "rough" => &mut self.rough, "twist" => &mut self.twist, "cup" => &mut self.cup, "uneven" => &mut self.uneven, "bend" => &mut self.bend, "bend_e" => &mut self.bend_e, "vent" => &mut self.vent, "drag" => &mut self.drag, "side" => &mut self.side, "up" => &mut self.up, "odd" => &mut self.odd, "vary" => &mut self.vary, "gain" => &mut self.gain, _ => return None })
     }
 }
 
 pub struct Slapstick {
     p: Params, sr: f64, h: f64, over: usize, rng: u64,
     /// of one step: what is left of a vibration's displacement and speed, and what each gives the other
-    turn: [[f32; 4]; N],
-    /// the vibrations: displacement (away from the wall), speed
-    q: [f32; N], v: [f32; N],
+    turn: [[[f32; 4]; N]; 2],
+    /// the vibrations of each board: displacement (away from the other), speed; what a force does to the board by its weight
+    q: [[f32; N]; 2], v: [[f32; N]; 2], light: [f32; 2],
+    /// speed of the outer face by which the closed boards move together (the one out, the other in), one sample ago; the same after the sound
+    /// has got round the edges
+    both: [f64; OUT], round: [f64; OUT],
     /// the cells of the board: where each touches, displacement, speed
     bump: [f64; CELLS], z: [f64; CELLS], vel: [f64; CELLS],
     /// the air in the cells: mass (kg/m²), pressure (Pa); its speed (m/s) between them across and along the board and in the hole
@@ -142,11 +154,12 @@ impl Slapstick {
         let mid = |i: usize, s: f64| (i as f64 + 0.5) * s;
         let hole: [f64; CELLS] = std::array::from_fn(|c| if HOLES.contains(&(c / NY)) && (c % NY == NY / 2 || c % NY == NY / 2 - 1) { p.vent * std::f64::consts::PI * HOLE * HOLE / 16.0 } else { 0.0 });
         Slapstick { p, sr, h, over, rng: 0x9E37_79B9_7F4A_7C15,
-            turn: std::array::from_fn(|i| {
-                let m = &MODES[i]; let w = std::f64::consts::TAU * m.f; let g = m.g + 0.5 * p.loss * w + 0.5 * p.hand * m.hand * m.hand; let r = (-g * h).exp(); let (s, c) = (w * h).sin_cos();
+            turn: [1.0, -1.0].map(|side| { let mut seed = 0x2545_F491_4F6C_DD1Du64; std::array::from_fn(|i| {
+                seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; let off = (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
+                let m = &MODES[i]; let w = std::f64::consts::TAU * m.f * (1.0 + side * p.odd * (1.0 + off)); let g = m.g + 0.5 * p.loss * w + 0.5 * p.hand * m.hand * m.hand; let r = (-g * h).exp(); let (s, c) = (w * h).sin_cos();
                 if w == 0.0 { [1.0, h as f32, 0.0, r as f32] } else { [(r * c) as f32, (r * s / w) as f32, (-r * s * w) as f32, (r * c) as f32] }
-            }),
-            q: [0.0; N], v: [0.0; N], bump: [0.0; CELLS], z: [0.0; CELLS], vel: [0.0; CELLS], was: [0.0; OUT], mass: [0.0; CELLS], pr: [0.0; CELLS], uy: [0.0; NX * (NY + 1)], ux: [0.0; (NX + 1) * NY], uh: [0.0; CELLS], ue: [0.0; CELLS], deep: std::array::from_fn(|c| hole[c] / (DX * DY) * HOLE_DEEP),
+            }) }),
+            q: [[0.0; N]; 2], v: [[0.0; N]; 2], light: [1.0, -1.0].map(|side| (1.0 / (1.0 + side * p.odd)) as f32), both: [0.0; OUT], round: [0.0; OUT], bump: [0.0; CELLS], z: [0.0; CELLS], vel: [0.0; CELLS], was: [0.0; OUT], mass: [0.0; CELLS], pr: [0.0; CELLS], uy: [0.0; NX * (NY + 1)], ux: [0.0; (NX + 1) * NY], uh: [0.0; CELLS], ue: [0.0; CELLS], deep: std::array::from_fn(|c| hole[c] / (DX * DY) * HOLE_DEEP),
             hole,
             firm: NEAR * (STIFF * NEAR / p.k_e / p.k).powf(1.0 / (p.k_e - 1.0)),
             face: std::array::from_fn(|c| d(mid(c / NY, DX / FINE as f64), mid(c % NY, DY))), holes: std::array::from_fn(|c| d(mid(c / NY, DX), mid(c % NY, DY))), front: std::array::from_fn(|i| d(mid(i, DX), WIDTH)), back: std::array::from_fn(|i| d(mid(i, DX), 0.0)), tip: std::array::from_fn(|j| d(LENGTH, mid(j, DY))),
@@ -154,11 +167,15 @@ impl Slapstick {
     }
     fn rnd(&mut self) -> f64 { let r = &mut self.rng; *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; self.p.vary * ((*r >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) }
     fn send(later: &mut [f64; LATER], at: usize, d: (usize, f64), x: f64) { let i = at + d.0; later[i % LATER] += x * (1.0 - d.1); later[(i + 1) % LATER] += x * d.1; }
+    /// what the boards do alike (each away from the other): displacement, or speed
+    fn mean(&self, speed: bool) -> [f32; N] { let x = if speed { &self.v } else { &self.q }; std::array::from_fn(|i| 0.5 * (x[0][i] + x[1][i])) }
+    /// speed of the places of the outer face as the boards move together
+    fn together(&self) -> [f64; OUT] { Self::places::<{ OUT / 2 }, { OUT / 8 }, OUT>(&std::array::from_fn(|i| 0.5 * (self.v[0][i] - self.v[1][i])), |m| &m.out) }
     /// the board's shape from its vibrations: the even ones and the twisting ones each on half the cells, then both halves
     fn shape(q: &[f32; N]) -> [f64; CELLS] { Self::places::<HALF, { HALF / 4 }, CELLS>(q, |m| &m.w) }
     /// speed of the places of the outer face; what all of a cell's do together is that of the cell, from which the air's flow was worked out
     fn outer(&self) -> [f64; OUT] {
-        let mut x = Self::places::<{ OUT / 2 }, { OUT / 8 }, OUT>(&self.v, |m| &m.out);
+        let mut x = Self::places::<{ OUT / 2 }, { OUT / 8 }, OUT>(&self.mean(true), |m| &m.out);
         for c in 0..CELLS { let at = |k: usize| (c / NY * FINE + k) * NY + c % NY; let d = self.vel[c] - (0..FINE).map(|k| x[at(k)]).sum::<f64>() / FINE as f64; for k in 0..FINE { x[at(k)] += d; } }
         x
     }
@@ -177,7 +194,12 @@ impl Slapstick {
     fn slap(&mut self, omega: f64) {
         let p = self.p; let m0 = MODES[0].w[HALF - 1] as f64 / (LENGTH - 0.5 * DX); // turning by 1 rad = 1 / m0 of the mode
         self.press = (p.press * (omega / p.speed).powi(2)).max(REST);
-        self.q = [0.0; N]; self.v = [0.0; N]; self.v[0] = (-omega / m0) as f32; self.q[0] = ((omega * p.start).max(START) / m0) as f32;
+        self.q = [[0.0; N]; 2]; self.v = [[0.0; N]; 2];
+        for b in 0..2 { self.v[b][0] = (-omega / m0) as f32; self.q[b][0] = ((omega * p.start).max(START) / m0) as f32; }
+        // bent in the shape of its slowest vibration
+        let bend = p.bend * (omega / p.speed).powf(p.bend_e) * (1.0 + 0.05 * self.rnd());
+        for q in &mut self.q { q[1] = (-bend / MODES[1].w[HALF - 1] as f64) as f32; q[0] += (bend.abs() / m0 / LENGTH) as f32; }
+        self.both = [0.0; OUT]; self.round = [0.0; OUT];
         let twist = p.twist * (1.0 + 0.5 * self.rnd());
         // the boards are stiff and flat: they meet a little askew and warped, never bumpy
         let (tilt, lift, turn, bow) = (self.rnd(), self.rnd(), self.rnd(), self.rnd());
@@ -186,7 +208,7 @@ impl Slapstick {
             self.bump[i * NY + j] = twist * x * 0.5 * (1.0 + y) + p.cup * y * y + p.uneven * (0.5 * (tilt * y + turn * y * (2.0 * x - 1.0) + bow * (2.0 * x - 1.0).powi(2)) + 0.25 * lift * (2.0 * x - 1.0));
         } }
         let top = self.bump.iter().fold(f64::MIN, |a, b| a.max(*b)); for b in &mut self.bump { *b -= top; }
-        self.z = Self::shape(&self.q); self.vel = Self::shape(&self.v); self.was = self.outer(); self.pr = [0.0; CELLS];
+        self.z = Self::shape(&self.mean(false)); self.vel = Self::shape(&self.mean(true)); self.was = self.outer(); self.pr = [0.0; CELLS];
         // the air already flows out (without weight on it there would be a jolt at the start)
         let g: [f64; CELLS] = std::array::from_fn(|c| self.z[c] - self.bump[c] + p.rough);
         let (uy, ux) = spread(&g, &std::array::from_fn(|c| -self.vel[c]), &mut self.pr); self.uy = uy; self.ux = ux;
@@ -243,8 +265,8 @@ impl Slapstick {
     /// one step of everything
     fn step(&mut self) {
         let (h, p) = (self.h, self.p);
-        for ((q, v), t) in self.q.iter_mut().zip(&mut self.v).zip(&self.turn) { (*q, *v) = (*q * t[0] + *v * t[1], *q * t[2] + *v * t[3]); }
-        let z = Self::shape(&self.q); for c in 0..CELLS { self.vel[c] = (z[c] - self.z[c]) / h; } self.z = z; self.air();
+        for b in 0..2 { for ((q, v), t) in self.q[b].iter_mut().zip(&mut self.v[b]).zip(&self.turn[b]) { (*q, *v) = (*q * t[0] + *v * t[1], *q * t[2] + *v * t[3]); } }
+        let z = Self::shape(&self.mean(false)); for c in 0..CELLS { self.vel[c] = (z[c] - self.z[c]) / h; } self.z = z; self.air();
         let mut f = [0.0; CELLS]; self.ease = (self.ease + h / 0.0005).min(1.0); let a = DX * DY * self.ease * self.ease * (3.0 - 2.0 * self.ease);
         for c in 0..CELLS {
             f[c] = self.pr[c] * a; let d = self.bump[c] - self.z[c]; if d <= 0.0 { continue; } self.hit = true;
@@ -255,9 +277,10 @@ impl Slapstick {
         let (mut e, mut o) = ([0f32; HALF], [0f32; HALF]);
         for i in 0..NX { for j in 0..NY / 2 { let c = i * NY / 2 + j; let (l, r) = (f[i * NY + j], f[i * NY + NY - 1 - j]); e[c] = (l + r) as f32; o[c] = (l - r) as f32; } }
         let press = if self.hit { self.press as f32 } else { 0.0 }; let h = h as f32;
-        for (i, (m, v)) in MODES.iter().zip(&mut self.v).enumerate() {
+        let [va, vb] = &mut self.v; let light = self.light;
+        for (i, (m, (va, vb))) in MODES.iter().zip(va.iter_mut().zip(vb)).enumerate() {
             let f = if i < EVEN { &e } else { &o }; let mut l = F4::splat(0.0); for k in 0..HALF / 4 { l += F4::load(&m.w, 4 * k) * F4::load(f, 4 * k); }
-            *v += h * (l.sum() as f32 - press * m.hand as f32);
+            let f = h * (l.sum() as f32 - press * m.hand as f32); *va += f * light[0]; *vb += f * light[1];
         }
     }
     /// one sample: what the faces and the openings send out goes into `later`
@@ -271,13 +294,21 @@ impl Slapstick {
         for i in 0..NX { Self::send(l, at, self.front[i], u * DX * (self.qf[i] - old.0[i])); Self::send(l, at, self.back[i], u * DX * (self.qb[i] - old.1[i])); }
         for j in 0..NY { Self::send(l, at, self.tip[j], u * DY * (self.qt[j] - old.2[j])); }
         self.was = now;
+        // Closed, the boards also bend together: one face goes out as the other comes in. Of that the listener hears what does not get
+        // round the edges, half the width away.
+        let now = self.together(); let l = &mut self.later; let k = 1.0 / (1.0 + C / (0.5 * WIDTH) / self.sr);
+        for c in 0..OUT { let y = k * (self.round[c] + now[c] - self.both[c]); Self::send(l, at, self.face[c], u * DX * DY / FINE as f64 * (y - self.round[c])); self.round[c] = y; }
+        self.both = now;
     }
 }
 
+/// share of the hardest swing for a velocity
+fn swing(vel: f64) -> f64 { SOFTEST + (1.0 - SOFTEST) * vel.clamp(0.0, 1.0) }
+
 impl Model for Slapstick {
     fn strike(&mut self, s: Stroke) {
-        let w = self.p.speed * s.vel.clamp(0.0, 1.0).powf(self.p.speed_e) * (1.0 + 0.04 * self.rnd());
-        if w > 0.0 { self.slap(w); }
+        let w = self.p.speed * swing(s.vel).powf(self.p.speed_e) * (1.0 + 0.02 * self.rnd());
+        if s.vel > 0.0 { self.slap(w); }
     }
     /// 60 dB in 10 ms
     fn damp(&mut self) { self.hold = 0.001f64.powf(100.0 / self.sr); }
@@ -333,7 +364,7 @@ mod tests {
     #[test]
     fn radiates_less_than_the_boards_bring() {
         for vel in [0.2, 0.6, 1.0] {
-            let p = still(); let x = slap(p, SR, st(vel)); let w = p.speed * vel.powf(p.speed_e);
+            let p = still(); let x = slap(p, SR, st(vel)); let w = p.speed * swing(vel).powf(p.speed_e);
             let out = std::f64::consts::TAU * energy(&x) / (p.gain * p.gain) / SR / 413.0;
             // unit modal mass: turning by 1 rad = LENGTH / w at the tip
             let v = w * (LENGTH - 0.5 * DX) / MODES[0].w[HALF - 1] as f64; assert!(out < 0.5 * v * v, "{vel}: {out} of {} J", 0.5 * v * v);
@@ -356,7 +387,7 @@ mod tests {
     fn stays_finite_and_falls_silent() {
         for sr in [44100.0, 48000.0, 96000.0, 192000.0] {
             let mut t = Slapstick::new(sr); let every = (sr / 30.0) as usize;
-            for i in 0..(0.5 * sr) as usize { if i % every == 0 { t.strike(st(1.0)); } let y = t.tick(); assert!(y.is_finite() && y.abs() < 6.0, "{sr}: {y}"); }
+            for i in 0..(0.5 * sr) as usize { if i % every == 0 { t.strike(st(1.0)); } let y = t.tick(); assert!(y.is_finite() && y.abs() < 8.0, "{sr}: {y}"); }
             for _ in 0..(0.2 * sr) as usize { t.tick(); } assert!(t.is_silent(), "{sr}");
         }
     }
