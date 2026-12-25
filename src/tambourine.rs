@@ -103,7 +103,7 @@ impl Default for Params {
     fn default() -> Self {
         Params { play: 0.0022, slots: 0.405, back: 1.0, back_wood: 0.656, slow: 0.0297, press_s: 0.00124, drag: 2.01, touch: 0.000149, touch_wood: 0.000164, loss: 6.31, loss_khz: 0.496, lying: 1.65, apart: 0.022, spread: 0.025,
             air: 4200.0, air_loss: 2500.0, air_level: 1.3, choke: 0.0727, jingles: 0.0, level: LEVEL, head: -7.0, head_loss: 7.71, head_damp: 0.00516, hold: 42.5, hold_damp: 0.563, hand: 0.0429, lean: 45.0, speed: 8.44, soft: 1.2,
-            shake: 0.75, push: 0.02, nod: 0.55, elbow: 0.0, soft_shake: 1.0, uneven: 0.15, thumb: 41.3, thumb_uneven: 0.207, thumb_force: 10.8, thumb_t: 0.0109, thumb_rub: 1.27, soft_thumb: 1.0, slip: 0.688, knock: 1.3, knock_t: 0.012, arm: 0.3, soft_knock: 1.0, palm: 165.0, palm_hold: 93.3, bend_damp: 0.0252, bend: 1.47, leak: 2.15, pin: 0.2, odd: 0.129, pad: 0.00196, gain: 0.0141 }
+            shake: 0.75, push: 0.02, nod: 0.55, elbow: 0.0, soft_shake: 1.0, uneven: 0.15, thumb: 41.3, thumb_uneven: 0.207, thumb_force: 11.1, thumb_t: 0.0109, thumb_rub: 0.68, soft_thumb: 1.1, slip: 0.688, knock: 1.3, knock_t: 0.012, arm: 0.3, soft_knock: 1.0, palm: 165.0, palm_hold: 93.3, bend_damp: 0.0252, bend: 1.47, leak: 2.15, pin: 0.2, odd: 0.129, pad: 0.00196, gain: 0.0141 }
     }
 }
 
@@ -205,8 +205,8 @@ impl Tambourine {
         let (s, c) = (std::f64::consts::TAU * p.air * body.pitch / sr).sin_cos(); let q = (-p.air_loss / sr).exp(); t.ac = (q * c) as f32; t.asn = (q * s) as f32;
         // the pair's edge sends out what is squeezed from between the jingles: a source of flow, area x speed
         t.air = (p.gain * p.air_level * 1.2 * std::f64::consts::PI * JINGLE_R.powi(2) * std::f64::consts::TAU * p.air / (2.0 * std::f64::consts::TAU)) as f32;
-        // way: the whole weight; tilts: a ring about the grip
-        let m = body.mass + 2.0 * body.pairs as f64 * JINGLE_MASS * 0.3 + p.hand; t.heavy = [m, 0.75 * m, 0.5 * m];
+        // way: the whole weight; tilts: a ring about the grip, for a force at the rim (moment of inertia / radius)
+        let m = body.mass + 2.0 * body.pairs as f64 * JINGLE_MASS * 0.3 + p.hand; let r = body.radius; t.heavy = [m, 0.75 * m * r, 0.5 * m * r];
         for d in 0..2 * body.pairs { t.at_wood[d] = [t.pattern(d, 1.0, 0.0), t.pattern(d, -1.0, 0.0)]; }
         t.lean = p.lean.to_radians().cos(); t.rest(); t.losses(); t
     }
