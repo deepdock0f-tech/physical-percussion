@@ -61,7 +61,7 @@ fn main() {
             "hit" => ev.push((x[0], x[1] / 127.0, x[2] as u8, b, pos)), "cc64" => ev.push((x[0], -2.0 - x[1], 0, b, pos)),
             _ => *(match k {
                 "cord" => &mut p.cord, "base" => &mut p.base, "hand" => &mut p.hand, "hand_f" => &mut p.hand_f, "hand_t" => &mut p.hand_t, "speed" => &mut p.speed, "speed_e" => &mut p.speed_e,
-                "vary" => &mut p.vary, "alpha" => &mut p.alpha, "lambda" => &mut p.lambda, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
+                "vary" => &mut p.vary, "alpha" => &mut p.alpha, "lambda" => &mut p.lambda, "thump" => &mut p.thump, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
         }
     }
     ev.sort_by(|a, b| a.0.total_cmp(&b.0));

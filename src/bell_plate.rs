@@ -38,13 +38,15 @@ pub struct Params {
     pub vary: f64,
     /// C: how the head stiffens as it is pressed in (exponent; 1.5 would be Hertz's ball, which sounds too hard at the first moment)
     pub alpha: f64,
+    /// C: the thump of the stroke, as a multiple of what the plate alone would send out (docs/BELL_PLATE.md §8)
+    pub thump: f64,
     /// D: loss in the mallet's head (s/m)
     pub lambda: f64,
     /// level only: output per Pa at 1 m (docs/LEVELS.md)
     pub gain: f64,
 }
 impl Default for Params {
-    fn default() -> Self { Params { cord: 8.7, base: 0.06, hand: 150.0, hand_f: 0.3, hand_t: 0.05, speed: 3.5, speed_e: 1.6, vary: 0.02, alpha: 2.3, lambda: 0.25, gain: 0.0141 } }
+    fn default() -> Self { Params { cord: 8.7, base: 0.06, hand: 150.0, hand_f: 0.3, hand_t: 0.05, speed: 3.5, speed_e: 1.6, vary: 0.02, alpha: 2.3, thump: 2.5, lambda: 0.25, gain: 0.0141 } }
 }
 
 /// Young's modulus of a mallet's head (Pa): 0.1 MPa (hardness 0: foam under cloth) .. 100 GPa (1: brass)
@@ -94,7 +96,7 @@ impl Voice {
         let loss = md.iter().zip(&CORD).map(|(m, &c)| m.1 as f64 + p.base + 0.5 * p.cord * c as f64 / mass).collect();
         let hand = md.iter().map(|m| 0.5 * p.hand * (m.0 as f64 / 100.0).powf(p.hand_f) / mass).collect();
         let z = || vec![0.0f32; n]; let y = || vec![0.0f64; n + WHOLE];
-        let mut t = Voice { plate, n, re: z(), im: z(), cr: z(), ci: z(), out: md.iter().map(|m| (m.2 as f64 * p.gain) as f32).collect(), turned: md.iter().map(|m| (-m.3 as f64 * p.gain) as f32).collect(), thump: Thump::new(plate.size[0] as f64, sr, p.gain), drift: 0.0, live: 0, hc: w.iter().map(|w| (w * h).cos()).collect(), hs: w.iter().map(|w| (w * h).sin()).collect(),
+        let mut t = Voice { plate, n, re: z(), im: z(), cr: z(), ci: z(), out: md.iter().map(|m| (m.2 as f64 * p.gain) as f32).collect(), turned: md.iter().map(|m| (-m.3 as f64 * p.gain) as f32).collect(), thump: Thump::new(plate.size[0] as f64, sr, p.gain * p.thump), drift: 0.0, live: 0, hc: w.iter().map(|w| (w * h).cos()).collect(), hs: w.iter().map(|w| (w * h).sin()).collect(),
             w, loss, hand, q: y(), v: y(), fade: vec![1.0; n], phi: y(), touching: false, silent: true, x: 0.0, vx: 0.0, m: 1.0, kc: 0.0, alpha: 1.5, comp: 0.0, d_prev: 0.0, force: 0.0, age: 0, off: 0, count: 0, pressed: 0.0 };
         t.set_hand(0.0, sr); t
     }
@@ -157,8 +159,10 @@ impl Voice {
         if self.touching {
             if self.pressed != hand { self.set_hand(hand, sr); }
             for _ in 0..over { self.meet(1.0 / sr / over as f64, p.lambda); }
-            let mut y = 0.0;
-            for k in 0..self.n { self.q[k] *= self.fade[k]; self.v[k] *= self.fade[k]; y += self.out[k] as f64 * self.v[k] + self.turned[k] as f64 * self.q[k] * self.w[k]; }
+            // The part of the sound a quarter turn behind goes with the acceleration. While the mallet pushes, that is not the displacement: a plate
+            // merely held bent makes no sound.
+            let push = self.force / self.plate.mass as f64; let mut y = 0.0;
+            for k in 0..self.n { self.q[k] *= self.fade[k]; self.v[k] *= self.fade[k]; y += self.out[k] as f64 * self.v[k] + self.turned[k] as f64 * (self.q[k] * self.w[k] - push * self.phi[k] / self.w[k]); }
             y += self.thump.tick(self.drift + self.v[self.n]);
             self.age += 1;
             // away for 2 ms: the hand has taken it back; at the latest after 60 ms
@@ -303,6 +307,17 @@ mod tests {
         let first = |thump: bool| { let mut t = BellPlates::with(SR, plain()); if !thump { t.voices[5].thump.b = 0.0; } t.pick(5); t.strike(st(0.7, 0)); let x = run(&mut t, SR, 0.3); (rms(&x[..480]), rms(&x[9600..])) };
         let (a, b) = (first(true), first(false));
         assert!(a.0 > 1.1 * b.0 && (a.1 / b.1 - 1.0).abs() < 0.01, "{a:?} {b:?}");
+    }
+    /// No plate's stroke jumps out beside its neighbours' (owner 2026-12-25: G#2 with the disc did, while the push itself made a sound).
+    #[test]
+    fn strokes_are_alike_from_key_to_key() {
+        for b in 0..4 {
+            let peak: Vec<f64> = (0..PLATES as u8).map(|n| {
+                let mut t = BellPlates::with(SR, plain()); t.pick(n); t.strike(st(0.7, b)); let x = run(&mut t, SR, 0.5);
+                20.0 * (x[..1440].iter().fold(0.0, |m: f64, v| m.max(v.abs())) / rms(&x[9600..])).log10()
+            }).collect();
+            for (n, w) in peak.windows(2).enumerate() { assert!((w[1] - w[0]).abs() < 3.5, "beater {b}, plates {n} and {}: {w:.1?} dB", n + 1); }
+        }
     }
     /// plates ring on under each other, and the struck one alone is changed by the stroke
     #[test]
