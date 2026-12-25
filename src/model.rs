@@ -70,7 +70,7 @@ pub trait Model: Send {
 }
 
 /// Builds the model of an instrument (allocates; call outside the audio thread).
-/// The physical models replace the placeholder one instrument at a time.
+/// Every instrument has its physical model now; nothing uses `placeholder` any more.
 pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
     match kind {
         Kind::GranCassa => Box::new(crate::gran_cassa::GranCassa::new(size, sr)),
@@ -82,11 +82,11 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Triangle => Box::new(crate::triangle::Triangle::new(size, sr)),
         Kind::Woodblocks => Box::new(crate::woodblock::Woodblocks::new(size, sr)),
         Kind::Slapstick => Box::new(crate::slapstick::Slapstick::new(sr)),
+        Kind::Hammer => Box::new(crate::hammer::Hammer::new(size, sr)),
         Kind::Castanets => Box::new(crate::castanets::Castanets::new(sr)),
         Kind::BellPlates => Box::new(crate::bell_plate::BellPlates::new(sr)),
         Kind::SleighBells => Box::new(crate::sleigh::Sleigh::new(sr)),
         Kind::Almglocken => Box::new(crate::almglocken::Almglocken::new(sr)),
         Kind::Tambourine => Box::new(crate::tambourine::Tambourine::new(size, sr)),
-        _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }
 }
