@@ -173,6 +173,7 @@ impl Module {
         if self.strokes != before { self.down |= 1 << key; } // not a free key
     }
     fn key_down(&mut self, key: u8, offset: u8, vel: f64, ss: &SlotSettings, ch: &ChannelState, tempo: f64) {
+        if self.kind.is_tuned() { self.model.pick(offset); self.stroke(Art::Hit, vel, false, 0.0, ss); return; }
         match keymap::key_action(offset) {
             // a white key whose articulation is a roll only (tambourine thumb roll) is silent
             KeyAction::Play { art: Art::Extra(i), roll: false } if !self.kind.extra_has_single(i) => {}

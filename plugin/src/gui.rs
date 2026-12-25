@@ -123,10 +123,13 @@ fn knob_t<P: Param>(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, p: &P
 fn set<P: Param>(setter: &ParamSetter, p: &P, v: P::Plain) { setter.begin_set_parameter(p); setter.set_parameter(p, v); setter.end_set_parameter(p); }
 
 /// A new instrument in a slot: every setting goes to the instrument's initial value (owner 2026-12-24), so nothing of the one before it stays.
-/// The MIDI channel and the keys are the slot's, not the instrument's: `add_slot` sets those.
+/// The MIDI channel and the keys are the slot's, not the instrument's: `add_slot` sets those. Only between key switches and a tuned
+/// instrument the keys go to their usual place, as the same key means something else there.
 fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
+    let old = sl.kind.value().kind();
     set(setter, &sl.kind, k);
     if let Some(kind) = k.kind() {
+        if old.is_some_and(|o| o.default_base() != kind.default_base()) { set(setter, &sl.base, kind.default_base() as i32); }
         set(setter, &sl.size, kind.default_size() as i32);
         set(setter, &sl.beater, 0);
         set(setter, &sl.pan, kind.default_pan() as f32);
@@ -143,7 +146,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     }
 }
 
-const KIND_NAMES: [&str; 14] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells"];
+const KIND_NAMES: [&str; 15] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Bell Plates"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -196,12 +199,12 @@ fn free_channel(p: &PercussionParams, except: usize) -> Option<i32> {
     (1..=16).find(|&c| !(0..MAX_SLOTS).any(|k| k != except && p.slots[k].kind.value() != KindP::Off && p.slots[k].channel.value() == c))
 }
 
-/// A slot that was Off now plays `k`, as if the slot had never been used: the instrument's initial settings, C1, and the slot's own
+/// A slot that was Off now plays `k`, as if the slot had never been used: the instrument's initial settings, C1 (a tuned instrument: its lowest note), and the slot's own
 /// MIDI channel, or a free one when that is taken.
 fn add_slot(p: &PercussionParams, setter: &ParamSetter, slot: usize, k: KindP) {
     let sl = &p.slots[slot];
     set_kind(sl, setter, k);
-    set(setter, &sl.base, sl.base.default_plain_value());
+    set(setter, &sl.base, k.kind().map_or(sl.base.default_plain_value(), |k| k.default_base() as i32));
     set(setter, &sl.channel, sl.channel.default_plain_value());
     let taken = (0..MAX_SLOTS).any(|j| j != slot && p.slots[j].kind.value() != KindP::Off && p.slots[j].channel.value() == sl.channel.value());
     if taken { if let Some(c) = free_channel(p, slot) { set(setter, &sl.channel, c); } }
@@ -224,11 +227,12 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
     Some(to)
 }
 
-fn keys_text(base: i32) -> String { format!("{} – {}", note_name(base.clamp(0, 116) as u8), note_name((base + 11).clamp(11, 127) as u8)) }
+fn keys_text(base: i32, span: u8) -> String { format!("{} – {}", note_name(base.clamp(0, 116) as u8), note_name((base + span as i32 - 1).clamp(11, 127) as u8)) }
 
 /// The slot's key switches: its octave as an upright keyboard at the left, as in a piano roll (B at the top), and on each
 /// key's row the note, the stroke's name and a few words on it. Free keys are dim.
 fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
+    if kind.is_tuned() { return tuned_keys(ui, kind, base); }
     const ROW: f32 = 27.0;
     const KEY_W: f32 = 110.0;
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0 * ROW), Sense::hover());
@@ -278,6 +282,26 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
         put(x + 46.0, if used { &name } else { "free" }, if used { 14.0 } else { 11.5 }, if used { Color32::from_rgb(238, 232, 224) } else { dim });
         put(x + 220.0, &about, 12.0, Color32::from_rgb(170, 160, 148));
     }
+}
+
+/// The keys of a tuned instrument: a keyboard lying down, with the names of its Cs, and what a key does.
+fn tuned_keys(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
+    let notes: Vec<i32> = (0..kind.span() as i32).map(|o| base + o).filter(|n| (0..=127).contains(n)).collect();
+    let black = |n: i32| matches!(n % 12, 1 | 3 | 6 | 8 | 10);
+    ui.label(RichText::new(format!("{}: {}", keys_text(base, kind.span()), kind.hit_about().0)).size(13.0));
+    ui.add_space(8.0);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 130.0), Sense::hover());
+    let painter = ui.painter_at(r);
+    let w = r.width() / notes.iter().filter(|&&n| !black(n)).count().max(1) as f32;
+    let edge = Stroke::new(1.0, Color32::from_rgb(24, 20, 17));
+    let mut x = r.left(); let mut blacks = vec![];
+    for &n in &notes {
+        if black(n) { blacks.push(x); continue; }
+        painter.rect(egui::Rect::from_min_size(Pos2::new(x, r.top()), Vec2::new(w, 105.0)), 2.0, Color32::from_rgb(222, 214, 202), edge, egui::StrokeKind::Inside);
+        if n % 12 == 0 { painter.text(Pos2::new(x + 0.5 * w, r.top() + 109.0), egui::Align2::CENTER_TOP, note_name(n as u8), egui::FontId::proportional(11.5), ACCENT); }
+        x += w;
+    }
+    for x in blacks { painter.rect(egui::Rect::from_min_size(Pos2::new((x - 0.3 * w).max(r.left()), r.top()), Vec2::new(0.6 * w, 66.0)), 2.0, Color32::from_rgb(20, 17, 15), edge, egui::StrokeKind::Inside); }
 }
 
 /// A control's name with the number of the CC that moves it after it.
@@ -375,7 +399,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                 }
                 painter.text(r.left_center() + Vec2::new(10.0, 0.0), egui::Align2::LEFT_CENTER, format!("{:02}", k + 1), egui::FontId::proportional(12.0), Color32::from_rgb(150, 140, 128));
                 painter.text(r.left_top() + Vec2::new(38.0, 5.0), egui::Align2::LEFT_TOP, KIND_NAMES[sl.kind.value() as usize], egui::FontId::proportional(14.5), Color32::from_rgb(238, 232, 224));
-                painter.text(r.left_top() + Vec2::new(38.0, 25.0), egui::Align2::LEFT_TOP, format!("MIDI Ch {} · {}", sl.channel.value(), keys_text(sl.base.value())),
+                painter.text(r.left_top() + Vec2::new(38.0, 25.0), egui::Align2::LEFT_TOP, format!("MIDI Ch {} · {}", sl.channel.value(), keys_text(sl.base.value(), sl.kind.value().kind().map_or(12, |k| k.span()))),
                     egui::FontId::proportional(10.5), Color32::from_rgb(150, 140, 128));
                 if resp.clicked() { sel = k; }
             }
@@ -434,7 +458,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         else { ui.add_space(3.0); ui.label(kind.size(0).name); }
                     });
                     col(ui, "MIDI channel", &mut |ui| { int_combo(ui, ("ch", sel), &sl.channel, setter, cw - 8.0, 1..=16, &|v| v.to_string()); });
-                    col(ui, "Keys", &mut |ui| { int_combo(ui, ("base", sel), &sl.base, setter, cw - 8.0, 0..=116, &keys_text); });
+                    col(ui, "Keys", &mut |ui| { int_combo(ui, ("base", sel), &sl.base, setter, cw - 8.0, 0..=116, &|b| keys_text(b, kind.span())); });
                 });
             });
             ui.add_space(8.0);
@@ -485,6 +509,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         }
                     });
                     divider(ui);
+                    if !kind.is_tuned() {
                     ui.horizontal(|ui| {
                         ui.label(with_cc("Roll speed", 13.5, true, Some(CC_ROLL_SPEED)));
                         if kind.has_roll() {
@@ -510,6 +535,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         }
                     });
                     divider(ui);
+                    }
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         KNOB_CELL.with(|c| c.set(84.0));
@@ -519,7 +545,8 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         } else {
                             knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, None, kind.default_position() as f32);
                         }
-                        if sl.roll_mode.value() == crate::RollModeP::Sync {
+                        if kind.is_tuned() {} // no rolls
+                        else if sl.roll_mode.value() == crate::RollModeP::Sync {
                             let t = format!("{} (sync)", DIV_NAMES[sl.roll_div.value() as usize]);
                             knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, Some((t, false)), kind.default_roll_rate() as f32);
                         } else {

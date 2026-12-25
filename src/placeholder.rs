@@ -24,6 +24,7 @@ fn recipe(kind: Kind) -> Recipe {
         Kind::Tamtam => Recipe { modes: &[(62.0, 15.0, 0.5), (97.0, 14.0, 0.4), (143.0, 12.0, 0.4), (211.0, 10.0, 0.3), (305.0, 9.0, 0.3), (447.0, 8.0, 0.2), (650.0, 6.0, 0.2), (930.0, 5.0, 0.2)], noise: 0.05, noise_t60: 0.5, noise_lp: 0.3 },
         Kind::Slapstick => Recipe { modes: &[(900.0, 0.06, 0.5), (2300.0, 0.04, 0.3)], noise: 0.9, noise_t60: 0.08, noise_lp: 0.8 },
         Kind::SleighBells => Recipe { modes: &[(2600.0, 0.3, 0.4), (6850.0, 0.3, 0.4)], noise: 0.3, noise_t60: 0.3, noise_lp: 0.9 },
+        Kind::BellPlates => Recipe { modes: &[(2600.0, 0.3, 0.4), (6850.0, 0.3, 0.4)], noise: 0.3, noise_t60: 0.3, noise_lp: 0.9 },
         Kind::Castanets => Recipe { modes: &[(1700.0, 0.02, 1.0), (4900.0, 0.02, 0.4)], noise: 0.1, noise_t60: 0.01, noise_lp: 0.8 },
         Kind::Woodblocks => Recipe { modes: &[(1000.0, 0.15, 1.0), (2700.0, 0.1, 0.4)], noise: 0.1, noise_t60: 0.01, noise_lp: 0.8 },
         // a dull, short, non-metallic thud of wood on wood (Mahler: "dumpf ... nicht metallischem Charakter")
