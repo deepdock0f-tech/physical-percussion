@@ -322,8 +322,8 @@ impl Kind {
             Kind::Woodblocks => -17.0,
             // a placeholder: set to a peak at 1 m of 115 dB (an estimate, class D)
             Kind::Slapstick => -5.0,
-            // computed: 150 dB peak at 1 m on the large box, held at 146; as loud as leaves the heaviest blow unclipped (docs/HAMMER.md §7)
-            Kind::Hammer => -18.0,
+            // computed: 146.5 dB peak at 1 m on the large box; set so that the heaviest blow stays unclipped (docs/HAMMER.md §7)
+            Kind::Hammer => -23.0,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,

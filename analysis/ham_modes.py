@@ -36,7 +36,9 @@ DECK = dict(size=(2.4, 1.8), b=2.5e5, m=60.0, at=(0.42, 0.45), fmax=400.0)
 NX, NY = 4, 3      # places where the block touches the top
 SPOTS = [(0.0, 0.0), (0.10, 0.06), (0.35, 0.30), (0.62, 0.55)]   # struck places, share of half the length / depth of what is struck
 PATCH = [(-0.05, 0.0), (0.05, 0.0), (0.0, -0.05), (0.0, 0.05)]   # where the mallet's face (radius 72.5 mm) bears, from its middle (m): the four quarters
-DIRS = [(az, el) for az in (-35, 0, 35) for el in (5, 20)]       # listeners
+# directions (azimuth, elevation, degrees) spread evenly over the half space, the audience first: most of what is heard in a hall has left the box
+# elsewhere than towards the listener. Towards the audience alone, bending waves just above 490 Hz, which leave along the top, would stand out
+DIRS = [(0.0, 10.0)] + [((137.508 * k) % 360.0, float(np.degrees(np.arcsin((k + 0.5) / 20)))) for k in range(20)]
 
 TOP_FMAX, TOP_G, FACE = 10000.0, 0.6e9, 0.045   # the struck top above FMAX: highest frequency, shear across its layers (Pa, D), radius that is pressed at a blow (m)
 
@@ -197,7 +199,7 @@ def deck():
             for az, el in DIRS:
                 u = np.cos(np.radians(el)) * np.array([np.sin(np.radians(az)), np.cos(np.radians(az))]); X, Y = np.meshgrid((x - a)*W, (y - b)*L, indexing="ij")
                 p.append(RHO / 2 / np.pi * (s * np.exp(1j*k*(X*u[0] + Y*u[1]))).sum() * dA)
-            p = np.array(p); out.append((f, np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[2])), np.sin(i*np.pi*a) * np.sin(j*np.pi*b) * 2 / np.sqrt(DECK["m"] * W * L)))
+            p = np.array(p); out.append((f, np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[0])), np.sin(i*np.pi*a) * np.sin(j*np.pi*b) * 2 / np.sqrt(DECK["m"] * W * L)))
     out.sort(key=lambda o: o[0]); return np.array([o[0] for o in out]), np.array([o[1] for o in out]), np.array([o[2] for o in out])
 
 def solve(S, pool):
@@ -214,7 +216,7 @@ def solve(S, pool):
                    struck=np.array([[np.concatenate([rigid(u, v), z(u, v, 1.0)]) for a, c in PATCH for u, v in [(x + 2*a/bl[0], y + 2*c/bl[1])]] for x, y in SPOTS]))
     else: res.update(struck=np.array([[on_top(S, B, x*W/2 + a, y*D/2 + c) for a, c in PATCH] for x, y in SPOTS]))
     lim = C / 5.0 / np.sqrt(A.max()); F = np.concatenate([[30], np.geomspace(60, lim, 44)]); cache = os.environ.get("HAM_CACHE")  # the boundary elements depend on the outside shape alone
-    cache = cache and "%s/bem_%s_%dx%g.npy" % (cache, S["name"], len(P), W)
+    cache = cache and "%s/bem_%s_%dx%g_%d.npy" % (cache, S["name"], len(P), W, len(DIRS))
     if cache and os.path.exists(cache): T = np.load(cache)
     else:
         T = np.array(list(pool.map(bem, [(f, P, n, A, inside) for f in F])))
@@ -225,7 +227,7 @@ def solve(S, pool):
         for q in range(len(f)):
             fq = min(max(f[q], 30), lim); i = np.clip(np.searchsorted(F, fq) - 1, 0, len(F)-2); a = (fq - F[i]) / (F[i+1] - F[i])
             p = (1-a) * (T[i] @ v[:, q]) + a * (T[i+1] @ v[:, q])
-            out.append(np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[2])))
+            out.append(np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[0])))
         return np.array(out)
     res["p"] = heard(B["f"], vel)
     if bl: res["pb"] = heard(res["fb"], vb)
