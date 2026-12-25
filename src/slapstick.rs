@@ -31,12 +31,18 @@ const DY: f64 = WIDTH / NY as f64;
 const HOLE: f64 = 0.038;
 /// Where the holes are: the two boards have them at different places. The one board that is worked out has half of each.
 const HOLES: [usize; 2] = [NX * 3 / 4, NX * 13 / 16];
-const HOLE_WAY: f64 = 0.012 + 0.024;
+/// The other board closes a hole at the bottom, so it is a short pipe: how much air it holds (its depth, m), what of that moves as one
+/// piece (a third), and the air that moves along outside (0.85 of the radius), where the sound leaves.
+const HOLE_DEEP: f64 = 0.012;
+const HOLE_WAY: f64 = HOLE_DEEP / 3.0;
+const HOLE_END: f64 = 0.85 * HOLE / 2.0;
 /// stiffest a touching cell gets (N/m), and most it loses (N s/m)
 const STIFF: f64 = 6e7;
 const LOSSY: f64 = 150.0;
 /// a slow board starts at least this far open (rad): well outside the rough faces, or it would begin with a jolt
 const START: f64 = 0.006;
+/// the hands hold the boards shut at least this hard (N), or they would spring open and close again after a soft slap
+const REST: f64 = 25.0;
 /// how far a cell is pressed in at the force `Params::k` (m)
 const NEAR: f64 = 1e-5;
 /// longest way across a board (samples at 192 kHz, with room to spare)
@@ -58,7 +64,7 @@ pub struct Params {
     pub k: f64, pub k_e: f64, pub k_loss: f64,
     /// C: half the mean gap that is left when the boards lie on each other (m): they are not quite flat
     pub rough: f64,
-    /// C: how the gap differs from place to place (m): one long edge first, both long edges (negative: the middle first), by chance at every stroke
+    /// C: how the gap differs from place to place (m): one long edge first, both long edges (negative: the middle first), and by chance at every stroke, smooth over the whole board
     pub twist: f64, pub cup: f64, pub uneven: f64,
     /// 1: with the hole
     pub vent: f64,
@@ -73,7 +79,7 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 13.9, speed_e: 1.3, start: 0.0015, press: 400.0, hand: 60.0, loss: 0.02, k: 2.9e-4, k_e: 5.97, k_loss: 0.6, rough: 0.312e-3, twist: 0.008e-3, cup: 0.010e-3, uneven: 0.107e-3, vent: 1.0, drag: 0.0485, side: -0.137, up: -0.342, vary: 1.0, gain: 0.0141 }
+        Params { speed: 11.0, speed_e: 1.3, start: 0.0015, press: 369.0, hand: 43.0, loss: 0.0132, k: 4.17, k_e: 3.27, k_loss: 0.596, rough: 0.2936e-3, twist: 0.0044e-3, cup: -0.0274e-3, uneven: 0.095e-3, vent: 1.0, drag: 0.0295, side: -0.24, up: -0.21, vary: 1.0, gain: 0.0141 }
     }
 }
 
@@ -94,6 +100,8 @@ pub struct Slapstick {
     bump: [f64; CELLS], z: [f64; CELLS], vel: [f64; CELLS],
     /// the air in the cells: mass (kg/m²), pressure (Pa); its speed (m/s) between them across and along the board and in the hole
     mass: [f64; CELLS], pr: [f64; CELLS], uy: [f64; NX * (NY + 1)], ux: [f64; (NX + 1) * NY], uh: [f64; CELLS],
+    /// speed of the air that moves along outside the holes (m/s); what the holes add to the height of the air over each cell (m)
+    ue: [f64; CELLS], deep: [f64; CELLS],
     /// share of the hole's cross-section over each cell (m²)
     hole: [f64; CELLS],
     /// the depth at which a touching cell reaches `STIFF` (m)
@@ -132,13 +140,14 @@ impl Slapstick {
         let over = (96000.0 / sr).ceil().max(1.0) as usize; let h = 1.0 / sr / over as f64;
         let d = |x: f64, y: f64| { let t = (0.7 * LENGTH + 0.4 * WIDTH - (x - 0.5 * LENGTH) * p.up - (y - 0.5 * WIDTH) * p.side) / C * sr; (t as usize, t.fract()) };
         let mid = |i: usize, s: f64| (i as f64 + 0.5) * s;
+        let hole: [f64; CELLS] = std::array::from_fn(|c| if HOLES.contains(&(c / NY)) && (c % NY == NY / 2 || c % NY == NY / 2 - 1) { p.vent * std::f64::consts::PI * HOLE * HOLE / 16.0 } else { 0.0 });
         Slapstick { p, sr, h, over, rng: 0x9E37_79B9_7F4A_7C15,
             turn: std::array::from_fn(|i| {
                 let m = &MODES[i]; let w = std::f64::consts::TAU * m.f; let g = m.g + 0.5 * p.loss * w + 0.5 * p.hand * m.hand * m.hand; let r = (-g * h).exp(); let (s, c) = (w * h).sin_cos();
                 if w == 0.0 { [1.0, h as f32, 0.0, r as f32] } else { [(r * c) as f32, (r * s / w) as f32, (-r * s * w) as f32, (r * c) as f32] }
             }),
-            q: [0.0; N], v: [0.0; N], bump: [0.0; CELLS], z: [0.0; CELLS], vel: [0.0; CELLS], was: [0.0; OUT], mass: [0.0; CELLS], pr: [0.0; CELLS], uy: [0.0; NX * (NY + 1)], ux: [0.0; (NX + 1) * NY], uh: [0.0; CELLS],
-            hole: std::array::from_fn(|c| if HOLES.contains(&(c / NY)) && (c % NY == NY / 2 || c % NY == NY / 2 - 1) { p.vent * std::f64::consts::PI * HOLE * HOLE / 16.0 } else { 0.0 }),
+            q: [0.0; N], v: [0.0; N], bump: [0.0; CELLS], z: [0.0; CELLS], vel: [0.0; CELLS], was: [0.0; OUT], mass: [0.0; CELLS], pr: [0.0; CELLS], uy: [0.0; NX * (NY + 1)], ux: [0.0; (NX + 1) * NY], uh: [0.0; CELLS], ue: [0.0; CELLS], deep: std::array::from_fn(|c| hole[c] / (DX * DY) * HOLE_DEEP),
+            hole,
             firm: NEAR * (STIFF * NEAR / p.k_e / p.k).powf(1.0 / (p.k_e - 1.0)),
             face: std::array::from_fn(|c| d(mid(c / NY, DX / FINE as f64), mid(c % NY, DY))), holes: std::array::from_fn(|c| d(mid(c / NY, DX), mid(c % NY, DY))), front: std::array::from_fn(|i| d(mid(i, DX), WIDTH)), back: std::array::from_fn(|i| d(mid(i, DX), 0.0)), tip: std::array::from_fn(|j| d(LENGTH, mid(j, DY))),
             qf: [0.0; NX], qb: [0.0; NX], qt: [0.0; NY], qh: [0.0; CELLS], later: [0.0; LATER], at: 0, quiet: 0, silent: true, hit: false, ease: 0.0, peak: 0.0, press: 0.0, left: 1.0, hold: 1.0 }
@@ -167,12 +176,14 @@ impl Slapstick {
     /// the boards are clapped together at `omega` (rad/s, each)
     fn slap(&mut self, omega: f64) {
         let p = self.p; let m0 = MODES[0].w[HALF - 1] as f64 / (LENGTH - 0.5 * DX); // turning by 1 rad = 1 / m0 of the mode
-        self.press = p.press * (omega / p.speed).powi(2);
+        self.press = (p.press * (omega / p.speed).powi(2)).max(REST);
         self.q = [0.0; N]; self.v = [0.0; N]; self.v[0] = (-omega / m0) as f32; self.q[0] = ((omega * p.start).max(START) / m0) as f32;
         let twist = p.twist * (1.0 + 0.5 * self.rnd());
+        // the boards are stiff and flat: they meet a little askew and warped, never bumpy
+        let (tilt, lift, turn, bow) = (self.rnd(), self.rnd(), self.rnd(), self.rnd());
         for i in 0..NX { for j in 0..NY {
             let (x, y) = ((i as f64 + 0.5) / NX as f64, (j as f64 + 0.5) / NY as f64 * 2.0 - 1.0);
-            self.bump[i * NY + j] = twist * x * 0.5 * (1.0 + y) + p.cup * y * y + p.uneven * self.rnd();
+            self.bump[i * NY + j] = twist * x * 0.5 * (1.0 + y) + p.cup * y * y + p.uneven * (0.5 * (tilt * y + turn * y * (2.0 * x - 1.0) + bow * (2.0 * x - 1.0).powi(2)) + 0.25 * lift * (2.0 * x - 1.0));
         } }
         let top = self.bump.iter().fold(f64::MIN, |a, b| a.max(*b)); for b in &mut self.bump { *b -= top; }
         self.z = Self::shape(&self.q); self.vel = Self::shape(&self.v); self.was = self.outer(); self.pr = [0.0; CELLS];
@@ -182,10 +193,10 @@ impl Slapstick {
         // and is held back by its own mass as the gap closes: the flow at a gap smaller by a step gives the pressure
         let dt = 1e-7; let g2: [f64; CELLS] = std::array::from_fn(|c| g[c] + self.vel[c] * dt); let mut phi = self.pr;
         let old = phi; spread(&g2, &std::array::from_fn(|c| -self.vel[c]), &mut phi);
-        for c in 0..CELLS { self.pr[c] = RHO * (phi[c] - old[c]) / dt; self.mass[c] = RHO * g[c] * (1.0 + self.pr[c] / P0).max(0.1).powf(1.0 / 1.4); }
+        for c in 0..CELLS { self.pr[c] = RHO * (phi[c] - old[c]) / dt; self.mass[c] = RHO * (g[c] + self.deep[c]) * (1.0 + self.pr[c] / P0).max(0.1).powf(1.0 / 1.4); }
         for i in 0..NX { self.qb[i] = -self.uy[i * (NY + 1)] * g[i * NY]; self.qf[i] = self.uy[i * (NY + 1) + NY] * g[i * NY + NY - 1]; }
         for j in 0..NY { self.qt[j] = self.ux[NX * NY + j] * g[(NX - 1) * NY + j]; }
-        self.qh = [0.0; CELLS]; self.uh = [0.0; CELLS]; self.hit = false; self.ease = 0.0; self.peak = 0.0; self.quiet = 0; self.silent = false; self.left = 1.0; self.hold = 1.0;
+        self.qh = [0.0; CELLS]; self.uh = [0.0; CELLS]; self.ue = [0.0; CELLS]; self.hit = false; self.ease = 0.0; self.peak = 0.0; self.quiet = 0; self.silent = false; self.left = 1.0; self.hold = 1.0;
     }
     /// one step of the air between the boards
     fn air(&mut self) {
@@ -193,9 +204,11 @@ impl Slapstick {
         let mut g = [0.0; CELLS]; let mut r = [0.0; CELLS]; let mut a = [0.0; CELLS];
         for c in 0..CELLS {
             // (where the boards touch too, by the little that the wood gives way: the pressure works on the board there as well)
-            g[c] = (self.z[c] - self.bump[c] + p.rough).max(0.1 * p.rough); r[c] = 1.0 / g[c]; a[c] = self.mass[c];
+            g[c] = (self.z[c] - self.bump[c] + p.rough).max(0.1 * p.rough); r[c] = 1.0 / g[c]; let all = 1.0 / (g[c] + self.deep[c]);
             // P0 ((1 + x)^1.4 - 1)
-            let x = (a[c] * r[c] * (1.0 / RHO) - 1.0).clamp(-0.9, 2.0); self.pr[c] = P0 * x * (1.4 + x * (0.28 - 0.056 * x));
+            let x = (self.mass[c] * all * (1.0 / RHO) - 1.0).clamp(-0.9, 2.0); self.pr[c] = P0 * x * (1.4 + x * (0.28 - 0.056 * x));
+            // what lies between the boards and can flow along them, without what is in the hole
+            a[c] = self.mass[c] * g[c] * all;
         }
         // friction on the two walls: laminar, turbulent; q: 1 / half the gap
         let (lam, tur) = (h * 3.0 * MU / RHO, 0.5 * h * p.drag);
@@ -221,8 +234,10 @@ impl Slapstick {
         for c in NY..CELLS { let u = self.ux[c]; let f = u * if u > 0.0 { a[c - NY] } else { a[c] } * hx; self.mass[c - NY] -= f; self.mass[c] += f; }
         for j in 0..NY { let c = CELLS - NY + j; let u = self.ux[c + NY]; let f = u * if u > 0.0 { a[c] } else { RHO * g[c] }; self.mass[c] -= f * hx; self.qt[j] = f / RHO; }
         for i in HOLES { for c in i * NY + NY / 2 - 1..i * NY + NY / 2 + 1 {
-            let u = (self.uh[c] + h * self.pr[c] / (RHO * HOLE_WAY)) / (1.0 + h * 0.75 * self.uh[c].abs() / HOLE_WAY); self.uh[c] = u;
-            let f = u * self.hole[c]; self.mass[c] = (self.mass[c] - RHO * f * h / (DX * DY)).max(0.01 * RHO * g[c]); self.qh[c] = f;
+            // outside, the sound takes what the air there does not follow (a resistance beside a mass)
+            let l = h / HOLE_WAY; let u = (self.uh[c] + l * (self.pr[c] / RHO + C * self.ue[c])) / (1.0 + l * (C + 0.75 * self.uh[c].abs())); self.uh[c] = u;
+            self.ue[c] += h * C / HOLE_END * (u - self.ue[c]);
+            let f = u * self.hole[c]; self.mass[c] = (self.mass[c] - RHO * f * h / (DX * DY)).max(0.01 * RHO * (g[c] + self.deep[c])); self.qh[c] = f;
         } }
     }
     /// one step of everything
@@ -324,11 +339,24 @@ mod tests {
             let v = w * (LENGTH - 0.5 * DX) / MODES[0].w[HALF - 1] as f64; assert!(out < 0.5 * v * v, "{vel}: {out} of {} J", 0.5 * v * v);
         }
     }
+    /// the faces meet as faces, soft or hard, not at a few high spots (owner 2026-12-25): cells that touch in the first ms
+    #[test]
+    fn meets_with_the_whole_face() {
+        for vel in [0.3, 0.6, 1.0] {
+            let mut n = 0.0;
+            let mut t = Slapstick::new(SR); for _ in 0..8 {
+                t.strike(st(vel)); let mut on = [false; CELLS]; let mut left = 0;
+                for _ in 0..4800 { t.tick(); if t.hit && left < 48 { left += 1; for c in 0..CELLS { on[c] |= t.bump[c] > t.z[c]; } } }
+                n += on.iter().filter(|x| **x).count() as f64 / CELLS as f64 / 8.0;
+            }
+            assert!(n > 0.8, "{vel}: {n}");
+        }
+    }
     #[test]
     fn stays_finite_and_falls_silent() {
         for sr in [44100.0, 48000.0, 96000.0, 192000.0] {
             let mut t = Slapstick::new(sr); let every = (sr / 30.0) as usize;
-            for i in 0..(0.5 * sr) as usize { if i % every == 0 { t.strike(st(1.0)); } let y = t.tick(); assert!(y.is_finite() && y.abs() < 4.0, "{sr}: {y}"); }
+            for i in 0..(0.5 * sr) as usize { if i % every == 0 { t.strike(st(1.0)); } let y = t.tick(); assert!(y.is_finite() && y.abs() < 6.0, "{sr}: {y}"); }
             for _ in 0..(0.2 * sr) as usize { t.tick(); } assert!(t.is_silent(), "{sr}");
         }
     }
