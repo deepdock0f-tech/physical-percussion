@@ -15,6 +15,7 @@
 //! - `tambourine` (+ `tambourine_table`): the tambourine's physical model (docs/TAMBOURINE.md)
 //! - `bell_plate` (+ `bell_plate_table`): the bell plates' physical model (docs/BELL_PLATE.md)
 //! - `woodblock` (+ `woodblock_table`): the woodblocks' physical model (docs/WOODBLOCK.md)
+//! - `slapstick` (+ `slapstick_table`): the slapstick's physical model (docs/SLAPSTICK.md)
 //! - `almglocken` (+ `almglocken_table`): a herd of cow bells, a physical model (docs/ALMGLOCKEN.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
@@ -26,6 +27,8 @@ pub mod bell_plate_table;
 pub mod bessel;
 pub mod castanets;
 pub mod castanets_table;
+pub mod slapstick;
+pub mod slapstick_table;
 pub mod sleigh;
 pub mod sleigh_table;
 pub mod cymbal;

@@ -159,7 +159,7 @@ impl Kind {
             Kind::SuspCymbal => ("the slot's beater", "strokes in quick alternation"),
             Kind::Snare => ("the stick on the head", "buzz roll: the sticks bounce"),
             Kind::Piatti => ("the two plates struck together", "the two plates rubbed together"),
-            Kind::Slapstick => ("a full slap", "slaps in quick succession"),
+            Kind::Slapstick => ("the two boards clapped together", "slaps in quick succession"),
             Kind::Woodblocks => ("the block of the slot's size", "strokes in quick alternation"),
             Kind::Tambourine => ("the fingertips on the head", "held up and shaken to and fro"),
             Kind::Hammer => ("on the wooden box", ""),
@@ -187,7 +187,7 @@ impl Kind {
             (Kind::Triangle, 0) => "the side near the loop; the roll in the upper corner",
             (Kind::Triangle, 1) => "the bottom side, struck in its plane: thinner",
             (Kind::Piatti, 1) => "one edge drawn once across the other plate",
-            (Kind::Slapstick, 0) => "a light slap",
+            (Kind::Slapstick, 0) => "the same, clapped more slowly",
             (Kind::Woodblocks, 0) => "the block one size larger (Extra large: the same one)",
                         (Kind::Castanets, 0) => "both castanets; CC23 sets how far apart",
             (Kind::Castanets, 1) => "shaken: looser, higher, with a second clap on the way back",
@@ -278,7 +278,7 @@ impl Kind {
             Kind::SuspCymbal => &[s!("16\" thin", 40.6, 0.8), s!("18\" medium", 45.7, 1.0), s!("20\" medium", 50.8, 1.0), s!("14\" thin", 35.6, 0.8)],
             Kind::Piatti => &[s!("18\" medium", 45.7, 1.0), s!("20\" heavy", 50.8, 1.3)],
             Kind::Tamtam => &[s!("28\"", 71.0, 1.0), s!("32\"", 81.0, 1.0), s!("38\"", 96.5, 1.0)],
-            Kind::Slapstick => &[s!("Standard", 0.0, 1.0)],
+            Kind::Slapstick => &[s!("20\" x 4\"", 0.0, 1.0)],
             Kind::Woodblocks => &[s!("Tiny 5 3/4\"", 14.6, 1.0), s!("Small 6 5/8\"", 16.8, 1.0), s!("Medium 8 1/8\"", 20.6, 1.0), s!("Large 8 7/8\"", 22.5, 1.0), s!("X large 10 1/2\"", 26.7, 1.0)],
             Kind::Tambourine => &[s!("10\" double row", 25.4, 1.0), s!("10\" single row", 25.4, 1.0), s!("12\" single row", 30.5, 1.0)],
             Kind::Castanets => &[s!("2 7/8\"", 7.3, 1.0)],
@@ -320,7 +320,7 @@ impl Kind {
             // the drums and cymbals (docs/WOODBLOCK.md §7)
             Kind::Woodblocks => -17.0,
             // placeholders: set to a peak at 1 m of 115 and 120 dB (estimates, class D)
-            Kind::Slapstick => -5.0, Kind::Hammer => -2.5,
+            Kind::Slapstick => -16.0, Kind::Hammer => -2.5,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
