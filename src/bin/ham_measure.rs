@@ -39,8 +39,8 @@ fn main() {
             "beater" => b = Kind::Hammer.beaters()[x[0] as usize], "h" => b.hardness = x[0], "m" => b.mass_g = x[0], "rc" => b.radius_mm = x[0],
             "hit" => ev.push((x[0], x[1] / 127.0, b, pos)), "damp" => ev.push((x[0], -1.0, b, pos)),
             _ => *(match k {
-                "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "vary" => &mut p.vary, "crown" => &mut p.crown, "wood" => &mut p.wood, "lambda" => &mut p.lambda, "hands" => &mut p.hands,
-                "seat_k" => &mut p.seat_k, "seat_loss" => &mut p.seat_loss, "catch" => &mut p.catch, "eta_box" => &mut p.eta_box, "eta_block" => &mut p.eta_block, "edge_k" => &mut p.edge_k, "edge_loss" => &mut p.edge_loss,
+                "speed" => &mut p.speed, "speed_e" => &mut p.speed_e, "vary" => &mut p.vary, "air" => &mut p.air, "air_t" => &mut p.air_t, "air_cut" => &mut p.air_cut, "pitch" => &mut p.pitch, "roll" => &mut p.roll, "crown" => &mut p.crown, "wood" => &mut p.wood, "lambda" => &mut p.lambda, "hands" => &mut p.hands,
+                "seat_k" => &mut p.seat_k, "seat_loss" => &mut p.seat_loss, "catch" => &mut p.catch, "eta_box" => &mut p.eta_box, "eta_block" => &mut p.eta_block, "eta_fall" => &mut p.eta_fall, "edge_k" => &mut p.edge_k, "edge_loss" => &mut p.edge_loss,
                 "overload" => &mut p.overload, "eta_deck" => &mut p.eta_deck, "hand" => &mut p.hand, "gain" => &mut p.gain, _ => panic!("{k}?") }) = x[0],
         }
     }

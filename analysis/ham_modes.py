@@ -35,9 +35,27 @@ SETS = [
 DECK = dict(size=(2.4, 1.8), b=2.5e5, m=60.0, at=(0.42, 0.45), fmax=400.0)
 NX, NY = 4, 3      # places where the block touches the top
 SPOTS = [(0.0, 0.0), (0.10, 0.06), (0.35, 0.30), (0.62, 0.55)]   # struck places, share of half the length / depth of what is struck
+PATCH = [(-0.05, 0.0), (0.05, 0.0), (0.0, -0.05), (0.0, 0.05)]   # where the mallet's face (radius 72.5 mm) bears, from its middle (m): the four quarters
 DIRS = [(az, el) for az in (-35, 0, 35) for el in (5, 20)]       # listeners
 
+TOP_FMAX, TOP_G, FACE = 10000.0, 0.6e9, 0.045   # the struck top above FMAX: highest frequency, shear across its layers (Pa, D), radius that is pressed at a blow (m)
+
 # ---------------------------------------------------------------- box
+def top_high(S):
+    """the top alone above FMAX, held along its edges, with shear: frequencies, |p| per unit acceleration, motion at the struck places.
+    Far above the frequency (about 400 Hz) where bending waves outrun sound, so it radiates as a flat piston does; averaged over the half space"""
+    from scipy.special import j1
+    (W, D, _), t, b = S["box"], S["top"], S["board"]; m = b["rho"] * t; B = b["ex"] * t**3 / 12 / (1 - b["nu"]**2); f, st = [], []
+    for i in range(1, 160):
+        for j in range(1, 120):
+            kx, ky = i*np.pi/W, j*np.pi/D; k2 = kx*kx + ky*ky; q = np.sqrt(B * k2*k2 / m / (1 + k2 * (B / (5/6*TOP_G*t) + t*t/12))) / 2 / np.pi
+            if not FMAX <= q < TOP_FMAX: continue
+            z = np.sqrt(k2) * FACE; g = 2 * j1(z) / z * 2 / np.sqrt(m*W*D)
+            f.append(q); st.append([[g * np.sin(kx*(W/2*(1+x)+a)) * np.sin(ky*(D/2*(1+y)+c)) for a, c in PATCH] for x, y in SPOTS])
+    f, st = np.array(f), np.array(st); o = np.argsort(f); f, st = f[o], st[o]; keep = abs(st).max((1, 2)) > 0.15 * abs(st).max(); f, st = f[keep], st[keep]
+    p = RHO * C * np.sqrt(1 / (2*np.pi * m)) / (2*np.pi*f)
+    return f, p * np.exp(-0.5j*np.pi), st.transpose(1, 2, 0)
+
 def plate_element(a, b, t, s):
     """stiffness and mass of a rectangle a x b: nodes (0,0) (a,0) (a,b) (0,b), each u v w tx ty tz (tx = dw/dy, ty = -dw/dx)"""
     ex, ey, g, nu, rho = s["ex"], s["ey"], s["g"], s["nu"], s["rho"]; e = max(ex, ey)
@@ -193,8 +211,8 @@ def solve(S, pool):
         for i in np.where(cov)[0]: x, y = P[i, 0]/bl[0]*2, P[i, 1]/bl[1]*2; vb[i] = np.concatenate([rigid(x, y), z(x, y, 1.0)]) * share
         gx, gy = (np.arange(NX)+0.5)/NX*2-1, (np.arange(NY)+0.5)/NY*2-1; seat = [(x*0.98, y*0.98) for y in gy for x in gx]
         res.update(fb=np.concatenate([[0]*3, fb]), mb=mb, under=np.array([on_top(S, B, x*bl[0]/2, y*bl[1]/2) for x, y in seat]), seat=np.array([np.concatenate([rigid(x, y), z(x, y, -1.0)]) for x, y in seat]),
-                   struck=np.array([np.concatenate([rigid(x, y), z(x, y, 1.0)]) for x, y in SPOTS]))
-    else: res.update(struck=np.array([on_top(S, B, x*W/2, y*D/2) for x, y in SPOTS]))
+                   struck=np.array([[np.concatenate([rigid(u, v), z(u, v, 1.0)]) for a, c in PATCH for u, v in [(x + 2*a/bl[0], y + 2*c/bl[1])]] for x, y in SPOTS]))
+    else: res.update(struck=np.array([[on_top(S, B, x*W/2 + a, y*D/2 + c) for a, c in PATCH] for x, y in SPOTS]))
     lim = C / 5.0 / np.sqrt(A.max()); F = np.concatenate([[30], np.geomspace(60, lim, 44)]); cache = os.environ.get("HAM_CACHE")  # the boundary elements depend on the outside shape alone
     cache = cache and "%s/bem_%s_%dx%g.npy" % (cache, S["name"], len(P), W)
     if cache and os.path.exists(cache): T = np.load(cache)
@@ -225,11 +243,13 @@ if __name__ == "__main__":
         num = lambda v: "[" + ", ".join("%.4g" % x if "." in "%.4g" % x or "e" in "%.4g" % x else "%.4g.0" % x for x in v) + "]"
         def table(name, f, p, struck, seat, base):
             o.append(f"pub static {name}: [Mode; {len(f)}] = [")
-            for k in range(len(f)): o.append("    Mode { f: %s, p: %s, struck: %s, seat: %s, base: %s }," % (num([f[k]])[1:-1], num([p[k].real, p[k].imag]), num(struck[:, k]), num(seat[:, k]), num([base[k]])[1:-1]))
+            for k in range(len(f)): o.append("    Mode { f: %s, p: %s, struck: %s, seat: %s, base: %s }," % (num([f[k]])[1:-1], num([p[k].real, p[k].imag]), "[" + ", ".join(num(q) for q in struck[:, :, k]) + "]", num(seat[:, k]), num([base[k]])[1:-1]))
             o.append("];")
         for S, r in zip(SETS, R):
             f = r["B"]["f"]; none = np.zeros((NX*NY, len(f)))
-            if S["block"]: table("BOX", f, r["p"], np.zeros((len(SPOTS), len(f))), r["under"], r["B"]["base"]); table("BLOCK", r["fb"], r["pb"], r["struck"], r["seat"], np.zeros(len(r["fb"])))
-            else: table(S["name"], f, r["p"], r["struck"], none, r["B"]["base"])
-        f, p, at = deck(); table("DECK", f, p, np.zeros((len(SPOTS), len(f))), np.zeros((NX*NY, len(f))), at)
+            if S["block"]: table("BOX", f, r["p"], np.zeros((len(SPOTS), 4, len(f))), r["under"], r["B"]["base"]); table("BLOCK", r["fb"], r["pb"], r["struck"], r["seat"], np.zeros(len(r["fb"])))
+            else:
+                fh, ph, sh = top_high(S); n = len(fh); print("  top above: %d modes" % n)
+                table(S["name"], np.append(f, fh), np.append(r["p"], ph), np.concatenate([r["struck"], sh], 2), np.zeros((NX*NY, len(f) + n)), np.append(r["B"]["base"], np.zeros(n)))
+        f, p, at = deck(); table("DECK", f, p, np.zeros((len(SPOTS), 4, len(f))), np.zeros((NX*NY, len(f))), at)
         open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src/hammer_table.rs"), "w").write("\n".join(o) + "\n")
