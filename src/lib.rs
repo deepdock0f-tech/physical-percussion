@@ -14,9 +14,12 @@
 //! - `triangle` (+ `triangle_table`): the triangle's physical model (docs/TRIANGLE.md)
 //! - `tambourine` (+ `tambourine_table`): the tambourine's physical model (docs/TAMBOURINE.md)
 //! - `woodblock` (+ `woodblock_table`): the woodblocks' physical model (docs/WOODBLOCK.md)
+//! - `almglocken` (+ `almglocken_table`): a herd of cow bells, a physical model (docs/ALMGLOCKEN.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
+pub mod almglocken;
+pub mod almglocken_table;
 pub mod bessel;
 pub mod castanets;
 pub mod castanets_table;

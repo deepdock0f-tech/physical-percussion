@@ -109,6 +109,7 @@ fn playing() {
         (Kind::SuspCymbal, "stroke, yarn mallet", 24, false, 0, true), (Kind::SuspCymbal, "roll, yarn mallet", 25, true, 0, true), (Kind::SuspCymbal, "stroke, stick", 24, false, 1, true), (Kind::SuspCymbal, "roll, timpani mallet", 25, true, 4, true), (Kind::SuspCymbal, "edge", 26, false, 0, true), (Kind::SuspCymbal, "scratch", 31, false, 0, true), (Kind::SuspCymbal, "superball", 32, true, 0, true), (Kind::SuspCymbal, "bow", 34, true, 0, true),
         (Kind::Piatti, "crash", 24, false, 0, true), (Kind::Piatti, "roll", 25, true, 0, true), (Kind::Piatti, "slide", 31, false, 0, true),
         (Kind::SleighBells, "slap", 24, false, 0, true), (Kind::SleighBells, "shake", 25, true, 0, true), (Kind::SleighBells, "shake, upright", 30, true, 0, true),
+        (Kind::Almglocken, "largest bell", 24, false, 0, true), (Kind::Almglocken, "smallest bell", 35, false, 0, true),
         (Kind::Tambourine, "stroke", 24, false, 0, true), (Kind::Tambourine, "shake", 25, true, 0, true), (Kind::Tambourine, "thumb roll", 30, true, 0, true),
     ] {
         let label = format!("{} {name}", kind.name());

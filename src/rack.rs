@@ -818,6 +818,19 @@ mod tests {
             for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "key {key} goes on");
         }
     }
+    /// The Almglocken in a slot: every key, black ones too, strikes a bell of its own once; the keys beside the octave are silent; nothing clips,
+    /// nor does a herd of all twelve struck hard again and again.
+    #[test]
+    fn almglocken_by_key() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::Almglocken, 0)); let (rs, mut ss) = settings(); ss[0].distance = 0.0;
+        for key in 23..37u8 {
+            let mut rack = Rack::new(&cfg, SR); rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, 24000);
+            assert!(if (24..36).contains(&key) { p > 0.003 && p < 0.89 } else { p == 0.0 }, "key {key}: {p}"); assert!(!rack.slots[0].as_ref().unwrap().is_rolling());
+        }
+        let mut rack = Rack::new(&cfg, SR); let mut p = 0f64;
+        for i in 0..60u8 { rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + i * 5 % 12, vel: 1.0 } }); p = p.max(run(&mut rack, &rs, &ss, 4800)); }
+        assert!(p < 0.95, "{p}");
+    }
     /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
     #[test]
     fn hands_apart_cc() {

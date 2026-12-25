@@ -60,6 +60,7 @@
 | Castanets | 0 | 104 dB（C、1つ） | B/D 係数が目盛りと同じ 0.0141。閉じる速さは推定（docs/CASTANETS.md §6）。ロールは 8 m で一打よりピーク 0.9 dB 小さい |
 | Sleigh Bells | −20 | 101 dB（C。スナップ F は 104、ロール C# は 108） | D（下げる前のモデルは一打 122 dB、ロール 128 dB。揺れの大きさを録音に合わせたので絶対値の根拠はない。docs/SLEIGH_BELLS.md §7） |
 | Tambourine | −2 | 106〜110 dB（振る、一打） | D（下げる前のモデルは 108〜112 dB。測定の資料はない。docs/TAMBOURINE.md §7） |
+| Almglocken | −13 | 103〜115 dB（鐘ごとに違う。平均 109） | D（下げる前のモデルは 116〜128 dB。docs/ALMGLOCKEN.md §6） |
 | Hammer | −2.5 | 120 dB | D |
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。
