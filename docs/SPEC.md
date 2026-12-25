@@ -187,7 +187,7 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | Slapstick | （1種類） |
 | Woodblocks | Tiny 5 3/4"、Small 6 5/8"、**Medium 8 1/8"**、Large 8 7/8"、X large 10 1/2"（C のブロック。F は1つ大きいもの。5サイズは持ち主の指定、2026-12-24） |
 | Tambourine | **10" double row**、10" single row、12" single row（参照録音の3台。提案、2026-12-24） |
-| Hammer | 打つもの: **箱に載せた木の台（箱の幅 64 cm）**、大きい箱（122 cm、上面を直接打つ）（提案。docs/HAMMER.md §3） |
+| Hammer | 打つもの: 箱に載せた木の台（箱の幅 64 cm）、**大きい箱（122 cm、上面を直接打つ）**（提案。docs/HAMMER.md §3） |
 | Castanets | （2 7/8" の1種類） |
 | Sleigh Bells | （25 個の1種類） |
 | Almglocken | （7〜20 cm の 12 個の1組。大きさは鍵で決まる） |

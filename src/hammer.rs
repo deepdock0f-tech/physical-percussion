@@ -51,7 +51,8 @@ pub struct Params {
     pub eta_box: f64, pub eta_block: f64,
     /// D: stiffness between the box's lower edge and the floor (N/m), its loss (N s/m per N/m), loss factor of the floor
     pub edge_k: f64, pub edge_loss: f64, pub eta_deck: f64,
-    /// C: sound pressure at 1 m (Pa) above which the microphone gives way (docs/HAMMER.md §10); 0 = never
+    /// C: sound pressure at 1 m (Pa) above which the microphone gives way, for the large box; two thirds of it for the
+    /// quieter block (docs/HAMMER.md §10, §11); 0 = never
     pub overload: f64,
     /// D: loss under a hand (1/s)
     pub hand: f64,
@@ -60,8 +61,8 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, crown: 25.0, wood: 1.0e9, lambda: 0.4, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
-            eta_box: 0.05, eta_block: 0.018, edge_k: 4.0e6, edge_loss: 1e-3, eta_deck: 0.2, overload: 120.0, hand: 60.0, gain: 0.0141 }
+        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, crown: 21.0, wood: 1.0e9, lambda: 0.2, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
+            eta_box: 0.04, eta_block: 0.018, edge_k: 5.0e7, edge_loss: 8e-4, eta_deck: 0.2, overload: 300.0, hand: 60.0, gain: 0.0141 }
     }
 }
 
@@ -86,6 +87,7 @@ pub struct Hammer {
 impl Hammer {
     pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, Params::default()) }
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
+        let p = Params { overload: if size == 0 { p.overload * 2.0 / 3.0 } else { p.overload }, ..p };
         let (a, b): (&[Mode], &[Mode]) = if size == 0 { (&BOX, &BLOCK) } else { (&LARGE, &[]) };
         let lim = 0.45 * sr;
         let all: Vec<(&Mode, Part)> = a.iter().map(|m| (m, Part::Box)).chain(b.iter().map(|m| (m, Part::Block))).chain(DECK.iter().map(|m| (m, Part::Deck))).filter(|m| m.0.f < lim).collect();
@@ -181,7 +183,7 @@ impl Model for Hammer {
     fn strike(&mut self, s: Stroke) {
         let speed = self.p.speed * s.vel.clamp(0.0, 1.0).powf(self.p.speed_e); if speed <= 0.0 { return; }
         // 0 the middle, 0.5 the usual place, a little beside it, 1 near a corner
-        let place = s.position * 0.85 + self.p.vary * self.rnd(); self.hit(&s.beater, place, speed);
+        let place = s.position * 1.1 + self.p.vary * self.rnd(); self.hit(&s.beater, place, speed);
     }
     fn damp(&mut self) { self.holding = true; }
     fn silence(&mut self) { self.quiet(); }
@@ -231,6 +233,13 @@ mod tests {
         let l: Vec<f64> = [(355.0, 710.0, 5.3), (710.0, 1420.0, 4.5), (1420.0, 2840.0, 0.2), (2840.0, 5680.0, -9.1)].iter().map(|&(a, b, r)| 10.0 * band(&x, a, b).log10() - r).collect();
         let m = l.iter().sum::<f64>() / 4.0; assert!(l.iter().all(|v| (v - m).abs() < 6.0), "{:?}", l.iter().map(|v| v - m).collect::<Vec<_>>());
     }
+    /// the large box against the owner's four recordings without other sounds: octaves 125 Hz to 4 kHz, within 6 dB (docs/HAMMER.md §11)
+    #[test]
+    fn body_of_the_large_box() {
+        let mut t = Hammer::with(1, SR, still()); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.2);
+        let l: Vec<f64> = [(125.0, 9.6), (250.0, 4.6), (500.0, 4.3), (1000.0, 5.5), (2000.0, 5.1), (4000.0, 1.1)].iter().map(|&(f, r): &(f64, f64)| 10.0 * band(&x, f / 1.414, f * 1.414).log10() - r).collect();
+        let m = l.iter().sum::<f64>() / l.len() as f64; assert!(l.iter().all(|v| (v - m).abs() < 6.0), "{:?}", l.iter().map(|v| v - m).collect::<Vec<_>>());
+    }
     #[test]
     fn stays_finite_falls_silent_and_starts_again() {
         for sr in [44100.0, 48000.0, 96000.0] { for size in 0..2 { for b in 0..3 { for pos in [0.0, 0.5, 1.0] {
@@ -278,14 +287,14 @@ mod tests {
             assert!(l[2..].windows(2).all(|w| w[1] < 1.4 * w[0]), "size {size} beater {b}: {l:?}");
         } }
     }
-    /// the crack stays within reach of the body, and never above the limit
+    /// the crack stays within reach of the body (the clean recordings: 11 to 16 dB in a hall), and never above the limit
     #[test]
     fn the_crack_does_not_cover_the_body() {
         let p = Params { vary: 0.0, ..Params::default() };
         for size in 0..2 {
             let mut t = Hammer::with(size, SR, p); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.1);
             let top = x.iter().fold(0.0f64, |a, v| a.max(v.abs())); assert!(top <= p.overload * p.gain);
-            let crest = 20.0 * (top / (energy(&x) / x.len() as f64).sqrt()).log10(); assert!(crest < 15.0, "size {size}: {crest:.1} dB");
+            let crest = 20.0 * (top / (energy(&x) / x.len() as f64).sqrt()).log10(); assert!(crest < 17.0, "size {size}: {crest:.1} dB");
         }
     }
     #[test]

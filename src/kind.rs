@@ -322,8 +322,8 @@ impl Kind {
             Kind::Woodblocks => -17.0,
             // a placeholder: set to a peak at 1 m of 115 dB (an estimate, class D)
             Kind::Slapstick => -5.0,
-            // computed: 149 dB peak at 1 m, held at 135.6; as loud as leaves the heaviest blow unclipped (docs/HAMMER.md §7)
-            Kind::Hammer => -11.0,
+            // computed: 155 dB peak at 1 m on the large box, held at 143.5; as loud as leaves the heaviest blow unclipped (docs/HAMMER.md §7)
+            Kind::Hammer => -17.0,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
@@ -356,7 +356,7 @@ impl Kind {
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Hammer => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, _ => 0 }
     }
     /// The indices of the sizes from small to large, as a list shows them. (A size added later stands at the end of
     /// `sizes`, so that the index a project has saved keeps its meaning.)
