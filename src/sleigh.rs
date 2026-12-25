@@ -109,8 +109,6 @@ impl Path {
         self.v = c[1] + t * (2.0 * c[2] + t * (3.0 * c[3] + t * (4.0 * c[4] + t * 5.0 * c[5]))); self.a = 2.0 * c[2] + t * (6.0 * c[3] + t * (12.0 * c[4] + t * 20.0 * c[5]));
     }
     pub(crate) fn moving(&self) -> bool { self.len > 0.0 }
-    /// on the last way back to rest (after `swing`)
-    pub(crate) fn resting(&self) -> bool { self.next[0].1 == 0.0 }
 }
 
 /// One ball in its bell. Place and speed against the resting room, from the middle of the bell.

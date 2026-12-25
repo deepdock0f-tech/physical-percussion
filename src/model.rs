@@ -43,6 +43,8 @@ impl Hold {
 
 pub trait Model: Send {
     fn strike(&mut self, s: Stroke);
+    /// a tuned instrument (`Kind::is_tuned`): which of its notes the next stroke is for, 0 = the lowest
+    fn pick(&mut self, _note: u8) {}
     /// starts a held sound or changes its strength; None: the key was released (the instrument rings on)
     fn hold(&mut self, _h: Option<Hold>) {}
     /// the key of a stroke that takes its time (`Kind::extra_drawn`: the scratch) was released: the tip leaves the metal
@@ -81,7 +83,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Woodblocks => Box::new(crate::woodblock::Woodblocks::new(size, sr)),
         Kind::Castanets => Box::new(crate::castanets::Castanets::new(sr)),
         Kind::SleighBells => Box::new(crate::sleigh::Sleigh::new(sr)),
-        Kind::Almglocken => Box::new(crate::almglocken::Almglocken::new(size, sr)),
+        Kind::Almglocken => Box::new(crate::almglocken::Almglocken::new(sr)),
         Kind::Tambourine => Box::new(crate::tambourine::Tambourine::new(size, sr)),
         _ => Box::new(crate::placeholder::Placeholder::new(kind, size, sr)),
     }

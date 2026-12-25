@@ -239,6 +239,7 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
     // name and description of each key ("" = free)
     let (hit, roll) = kind.hit_about();
     let row = |off: usize| -> (String, String) {
+        if kind.is_tuned() { let (w, f) = percussion_core::almglocken::bell(off); return (format!("{w:.0} cm bell"), format!("lowest tone about {f:.0} Hz")); }
         match off {
             0 => ("Hit".into(), hit.into()),
             1 if kind.has_roll() => ("Roll".into(), roll.into()),

@@ -1,17 +1,16 @@
-//! Almglocken: a herd of cow bells, a physical model. docs/ALMGLOCKEN.md has the reasoning, the sources and the class of every value.
+//! Almglocken: twelve cow bells with their clappers, one on each key; a physical model. docs/ALMGLOCKEN.md has the reasoning, the sources and the class of every value.
 //!
 //! - Twelve bells of bent sheet steel. The sheet, the air inside and outside and the sound are worked out together beforehand
 //!   (`almglocken_table`, from analysis/alm_modes.py).
-//! - Each bell hangs from a strap that moves by itself, and in it hangs an iron clapper. Both swing under gravity; where the clapper meets the
-//!   sheet, the blow follows from both (Hertz). When and how strongly a bell sounds comes from this movement alone.
-//! - A held key keeps the animals moving: each bell is stirred now and then, all of them more in some moments than in others.
+//! - Each bell hangs from a strap, and in it hangs an iron clapper. A key throws the clapper of its bell against the sheet once; the blow follows
+//!   from both (Hertz). Bell and clapper then swing out under gravity, and where they meet again the bell sounds again, faintly.
+//! - A herd is written in the score or the sequencer: many bells, irregularly (owner 2026-12-25).
 //!
 //! `new` allocates; everything else does not.
 
 use crate::almglocken_table::{Bell, BELLS};
 use crate::modal::contact_force;
-use crate::model::{Hold, Model, Stroke};
-use crate::sleigh::Path;
+use crate::model::{Model, Stroke};
 
 /// places on a bell in the table
 const SPOTS: usize = 6;
@@ -32,29 +31,24 @@ pub struct Params {
     pub hard: f64,
     /// D: from the bell's top to where the strap turns (m); damping of the bell's and of the clapper's swinging (1/s)
     pub strap: f64, pub sway_loss: f64, pub clapper_loss: f64,
-    /// D: a single bell (C): speed of the clapper at the highest velocity (m/s), and the exponent below
+    /// D: speed of the clapper at the highest velocity (m/s), and the exponent below
     pub speed: f64, pub speed_e: f64,
-    /// D: the herd (C#): how far a stir moves the strap (m) at the highest level, exponent below
-    pub stir: f64, pub stir_e: f64,
-    /// D: half a movement to and fro (s); at most this many in one stir
-    pub half: f64, pub turns: f64,
-    /// D: mean time between two stirs of one bell (s) at the highest level and at the lowest
-    pub every: f64, pub every_soft: f64,
-    /// D: how much the herd's liveliness comes and goes (standard deviation, natural log), and over what time (s)
-    pub mood: f64, pub mood_t: f64,
     /// output per Pa at 1 m (docs/LEVELS.md)
     pub gain: f64,
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { loss: 0.35, loss_khz: 0.6, clapper: 0.08, length: 0.80, face: 1.0, lambda: 0.1, hard: 1.12e11, strap: 0.04, sway_loss: 1.5, clapper_loss: 0.6, speed: 1.6, speed_e: 1.5,
-            stir: 0.05, stir_e: 0.8, half: 0.27, turns: 4.0, every: 1.8, every_soft: 5.0, mood: 0.6, mood_t: 2.5, gain: 0.0141 }
+        Params { loss: 0.35, loss_khz: 0.6, clapper: 0.08, length: 0.80, face: 1.0, lambda: 0.1, hard: 1.12e11, strap: 0.04, sway_loss: 1.5, clapper_loss: 0.6, speed: 1.6, speed_e: 1.5, gain: 0.0141 }
     }
 }
 
 fn rnd(r: &mut u64) -> f64 { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; (*r >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0 }
-/// about normal, standard deviation 1, never beyond 3
-fn around(r: &mut u64) -> f64 { rnd(r) + rnd(r) + rnd(r) }
+/// The bell on key `i` of the octave: width of its mouth (cm) and its lowest strong tone (Hz)
+pub fn bell(i: usize) -> (f64, f64) {
+    let b = &BELLS[i.min(BELLS.len() - 1)];
+    let low = b.poles.iter().filter(|q| q.p.0.hypot(q.p.1) * q.w[0].0.hypot(q.w[0].1) > 0.05).map(|q| q.f).fold(f32::MAX, f32::min);
+    (b.width * 100.0, low as f64)
+}
 
 /// the clapper on the sheet
 #[derive(Clone, Copy, Default)]
@@ -71,7 +65,7 @@ struct Ring {
     m: f64, kc: f64, lambda: f64, lc: f64, lb: f64, d0: f64,
     /// angles and their speeds, towards the narrow side and the broad face: the bell, the clapper
     th: [f64; 2], dth: [f64; 2], ph: [f64; 2], dph: [f64; 2],
-    path: Path, dir: [f64; 2], amp: f64, half: f64, left: u32, wait: f64, t: Touch, still: u32,
+    t: Touch, still: u32,
     pub blows: u64,
 }
 
@@ -91,7 +85,7 @@ impl Ring {
         let m = p.clapper * bell.mass; let r = (3.0 * m / (4.0 * std::f64::consts::PI * 7850.0)).cbrt();
         let kc = 4.0 / 3.0 * p.hard * (r * p.face).sqrt();
         Ring { bell, n, active: 0, h, over, re: z(), im: z(), cr, ci, pr, pi, hr, hi, br, bi, wr: z(), wi: z(), m, kc, lambda: p.lambda, lc: p.length * bell.height, lb: p.strap + 0.65 * bell.height, d0: p.strap + 0.05 * bell.height,
-            th: [0.0; 2], dth: [0.0; 2], ph: [0.0; 2], dph: [0.0; 2], path: Path::default(), dir: [0.0, 1.0], amp: 0.0, half: 0.3, left: 0, wait: 0.0, t: Touch::default(), still: 0, blows: 0 }
+            th: [0.0; 2], dth: [0.0; 2], ph: [0.0; 2], dph: [0.0; 2], t: Touch::default(), still: 0, blows: 0 }
     }
     /// how far the clapper can go: the sheet less its own radius
     fn room(&self, axis: usize) -> f64 { self.bell.room[axis] - (3.0 * self.m / (4.0 * std::f64::consts::PI * 7850.0)).cbrt() }
@@ -100,11 +94,9 @@ impl Ring {
 
     /// one look at the bell and the clapper on their way; true: they meet
     fn swing(&mut self, dt: f64, p: &Params) -> bool {
-        self.path.step(dt);
         for i in 0..2 {
-            let a = self.path.a * self.dir[i];
-            let ddt = -(G * self.th[i].sin() + a) / self.lb - p.sway_loss * self.dth[i];
-            let ddp = -(G * self.ph[i].sin() + a + self.d0 * ddt) / self.lc - p.clapper_loss * (self.dph[i] - self.dth[i]);
+            let ddt = -G * self.th[i].sin() / self.lb - p.sway_loss * self.dth[i];
+            let ddp = -(G * self.ph[i].sin() + self.d0 * ddt) / self.lc - p.clapper_loss * (self.dph[i] - self.dth[i]);
             self.dth[i] += ddt * dt; self.th[i] += self.dth[i] * dt; self.dph[i] += ddp * dt; self.ph[i] += self.dph[i] * dt;
         }
         // the section is about a rounded rectangle: the clapper meets the face it is nearer to
@@ -172,75 +164,45 @@ impl Ring {
         }
     }
     fn moves(&self) -> bool {
-        self.path.moving() || self.left > 0 || (0..2).any(|i| { let (s, v) = self.at(i); self.th[i].abs() > 0.004 || self.lb * self.dth[i].abs() > 0.008 || s.abs() > 0.05 * self.bell.room[1] || v.abs() > 0.02 })
+        (0..2).any(|i| { let (s, v) = self.at(i); self.th[i].abs() > 0.004 || self.lb * self.dth[i].abs() > 0.008 || s.abs() > 0.05 * self.bell.room[1] || v.abs() > 0.02 })
     }
-    fn rest(&mut self) { self.path = Path::default(); self.left = 0; self.th = [0.0; 2]; self.dth = [0.0; 2]; self.ph = [0.0; 2]; self.dph = [0.0; 2]; }
+    fn rest(&mut self) { self.th = [0.0; 2]; self.dth = [0.0; 2]; self.ph = [0.0; 2]; self.dph = [0.0; 2]; }
 }
 
-pub struct Almglocken { p: Params, sr: f64, dt: f64, step: usize, n: usize, rings: Vec<Ring>, held: Option<f64>, mood: f64, last: [usize; 2], silent: bool, rng: u64 }
+pub struct Almglocken { p: Params, sr: f64, dt: f64, step: usize, n: usize, rings: Vec<Ring>, key: usize, silent: bool, rng: u64 }
 
 impl Almglocken {
-    /// size 0: the eight smaller bells, 1: all twelve, 2: the eight larger ones
-    pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, Params::default()) }
-    pub fn with(size: u8, sr: f64, p: Params) -> Self {
-        let l = match size { 0 => &BELLS[4..], 1 => &BELLS[..], _ => &BELLS[..8] }; let step = ((STEP as f64 * sr / 48000.0).round() as usize).max(1);
-        Almglocken { p, sr, dt: step as f64 / sr, step, n: 0, rings: l.iter().map(|b| Ring::new(b, sr, &p)).collect(), held: None, mood: 0.0, last: [usize::MAX; 2], silent: true, rng: 0xA1B2_0C0B_E115_77E1 }
+    pub fn new(sr: f64) -> Self { Self::with(sr, Params::default()) }
+    pub fn with(sr: f64, p: Params) -> Self {
+        let step = ((STEP as f64 * sr / 48000.0).round() as usize).max(1);
+        Almglocken { p, sr, dt: step as f64 / sr, step, n: 0, rings: BELLS.iter().map(|b| Ring::new(b, sr, &p)).collect(), key: 0, silent: true, rng: 0xA1B2_0C0B_E115_77E1 }
     }
     pub fn blows(&self) -> u64 { self.rings.iter().map(|r| r.blows).sum() }
-    fn every(&self, level: f64) -> f64 { let p = &self.p; p.every_soft * (p.every / p.every_soft).powf(level) }
-    /// one bell alone: its clapper thrown against the sheet from close by, as a jerk of the strap does
+    /// the bell `i` (0 = the largest): its clapper thrown against the sheet from close by, as a jerk of the strap does
     pub fn single(&mut self, i: usize, v: f64) {
         let side = if rnd(&mut self.rng) > 0.0 { 1.0 } else { -1.0 }; let x = 0.35 * rnd(&mut self.rng); let r = &mut self.rings[i]; if r.t.on { return; }
         let g = r.room(1); r.ph[1] = r.th[1] + side * 0.995 * g / r.lc; r.dph[1] = r.dth[1] + side * v / r.lc; r.ph[0] = r.th[0] + x * r.room(0) / r.lc;
         self.silent = false; self.n = 0;
     }
-    fn herd(&mut self) {
-        let p = self.p; let dt = self.dt;
-        self.mood += -self.mood * dt / p.mood_t + p.mood * (2.0 * dt / p.mood_t).sqrt() * around(&mut self.rng);
-        let level = self.held.unwrap_or(0.0); let every = self.every(level) * (-self.mood).exp(); let rng = &mut self.rng;
-        for r in &mut self.rings {
-            if self.held.is_some() && r.left == 0 && !r.path.moving() {
-                r.wait -= dt / every;
-                if r.wait <= 0.0 {
-                    // a stir: the head goes to and fro a few times, in some direction, more across the broad faces
-                    r.wait = -(0.5 + 0.4999 * rnd(rng)).ln(); r.left = 1 + ((0.5 + 0.4999 * rnd(rng)) * p.turns) as u32;
-                    let a = 0.5 * around(rng); r.dir = [a.sin(), a.cos() * rnd(rng).signum()]; r.amp = p.stir * level.powf(p.stir_e) * (0.45 * around(rng)).exp(); r.half = p.half * (r.bell.height / 0.15).sqrt() * (0.2 * around(rng)).exp();
-                }
-            }
-            if r.left > 0 && (!r.path.moving() || r.path.resting()) {
-                r.left -= 1; r.amp = -r.amp * (1.0 + 0.25 * rnd(rng)); r.path.swing(r.amp, r.half * (1.0 + 0.12 * rnd(rng)), 1.3 * r.half);
-            }
-        }
-    }
 }
 
 impl Model for Almglocken {
+    fn pick(&mut self, note: u8) { self.key = (note as usize).min(self.rings.len() - 1); }
     fn strike(&mut self, s: Stroke) {
-        let v = self.p.speed * s.vel.clamp(0.0, 1.0).powf(self.p.speed_e); if v <= 0.0 { return; }
-        // any bell but the last two
-        let n = self.rings.len(); let mut i = ((0.5 + 0.4999 * rnd(&mut self.rng)) * n as f64) as usize; while self.last.contains(&i) { i = (i + 1) % n; } self.last = [i, self.last[0]];
-        self.single(i, v);
-    }
-    /// the herd moves as long as the key is held; let go, the bells swing out
-    fn hold(&mut self, h: Option<Hold>) {
-        let start = self.held.is_none(); self.held = h.map(|h| h.level.clamp(0.0, 1.0)); self.silent = false;
-        // the first bells at once, the others by and by
-        if start && self.held.is_some() { self.mood = 0.0; for r in &mut self.rings { r.wait = 0.5 + 0.5 * rnd(&mut self.rng); } let i = ((0.5 + 0.4999 * rnd(&mut self.rng)) * self.rings.len() as f64) as usize; self.rings[i].wait = 0.0;
-            let v = self.p.speed * 0.6 * self.held.unwrap().powf(self.p.speed_e); if v > 0.0 { self.single(i, v); } }
-        if self.held.is_none() { for r in &mut self.rings { r.left = 0; } }
+        let v = self.p.speed * s.vel.clamp(0.0, 1.0).powf(self.p.speed_e); if v > 0.0 { self.single(self.key, v); }
     }
     // no hand reaches all the bells
     fn damp(&mut self) {}
-    fn silence(&mut self) { self.held = None; self.silent = true; for r in &mut self.rings { r.rest(); r.t.on = false; r.re.fill(0.0); r.im.fill(0.0); r.active = 0; r.wait = 0.0; } }
+    fn silence(&mut self) { self.silent = true; for r in &mut self.rings { r.rest(); r.t.on = false; r.re.fill(0.0); r.im.fill(0.0); r.active = 0; } }
     fn is_silent(&self) -> bool { self.silent }
     fn tick(&mut self) -> f64 {
         if self.silent { return 0.0; }
         if self.n == 0 {
-            self.n = self.step; self.herd(); let mut any = self.held.is_some();
+            self.n = self.step; let mut any = false;
             for r in &mut self.rings {
                 if r.t.on { any = true; continue; }
                 r.still += 1; if r.still & 7 == 0 { r.trim(); }
-                if r.moves() { r.swing(self.dt, &self.p); any = true; } else if !r.path.moving() { r.rest(); }
+                if r.moves() { r.swing(self.dt, &self.p); any = true; } else { r.rest(); }
                 any |= r.active > 0;
             }
             if !any { self.silence(); return 0.0; }
@@ -261,13 +223,12 @@ mod tests {
     fn st(vel: f64) -> Stroke { Stroke { art: Art::Hit, vel, in_roll: false, roll_interval: 0.0, position: 0.5, beater: Kind::Almglocken.beaters()[0], muffle: false, hand: false } }
     fn run(t: &mut Almglocken, secs: f64) -> Vec<f64> { (0..(secs * t.sr) as usize).map(|_| t.tick()).collect() }
     fn rms(x: &[f64]) -> f64 { (x.iter().map(|x| x * x).sum::<f64>() / x.len() as f64).sqrt() }
-    fn roll(level: f64) -> Option<Hold> { Some(Hold { art: Hold::ROLL, level }) }
 
     /// a stroke sounds at once, louder with the velocity
     #[test]
     fn single_bell() {
         for i in [0, 5, 11] {
-            let l: Vec<f64> = [0.4, 0.8, 1.6].iter().map(|&v| { let mut t = Almglocken::new(1, SR); t.single(i, v); let x = run(&mut t, 0.02); assert!(t.blows() >= 1); rms(&x) }).collect();
+            let l: Vec<f64> = [0.4, 0.8, 1.6].iter().map(|&v| { let mut t = Almglocken::new(SR); t.single(i, v); let x = run(&mut t, 0.02); assert!(t.blows() >= 1); rms(&x) }).collect();
             assert!(l[0] > 1e-5 && l[1] > 1.4 * l[0] && l[2] > 1.4 * l[1], "{i}: {l:?}");
         }
     }
@@ -278,26 +239,29 @@ mod tests {
             assert!(BELLS[2].poles.iter().any(|q| (q.f - f).abs() < tol * f && q.g < 8.0), "{f}");
         }
     }
-    /// the herd goes on as long as the key is held, livelier with the level; let go, it comes to rest and sleeps
+    /// each key has its own bell, higher from key to key; struck, it comes to rest and sleeps
     #[test]
-    fn herd_and_rest() {
-        for size in 0..3 {
-            let n = |level| { let mut t = Almglocken::new(size, SR); t.hold(roll(level)); let x = run(&mut t, 12.0); assert!(x.iter().all(|x| x.is_finite() && x.abs() < 1.0)); (t.blows(), rms(&x)) };
-            let (a, b) = (n(0.3), n(1.0)); assert!(a.0 > 5 && b.0 > 2 * a.0 && b.1 > 1.5 * a.1, "{size}: {a:?} {b:?}");
+    fn a_bell_per_key() {
+        for k in 1..12 { assert!(bell(k).0 < bell(k - 1).0 && bell(k).1 > bell(k - 1).1, "{:?} {:?}", bell(k - 1), bell(k)); }
+        let mut t = Almglocken::new(SR);
+        for k in 0..12u8 {
+            t.pick(k); t.strike(st(1.0)); let x = run(&mut t, 0.1); assert!(rms(&x) > 1e-4 && x.iter().all(|x| x.abs() < 1.0)); assert!(t.rings.iter().enumerate().all(|(i, r)| (r.blows > 0) == (i <= k as usize)));
         }
-        let mut t = Almglocken::new(1, SR); t.hold(roll(1.0)); run(&mut t, 3.0); t.hold(None); run(&mut t, 12.0); let n = t.blows(); run(&mut t, 5.0); assert_eq!(n, t.blows());
-        for _ in 0..60 { if !t.is_silent() { run(&mut t, 1.0); } } assert!(t.is_silent()); assert_eq!(t.tick(), 0.0); t.strike(st(0.5)); assert!(!t.is_silent());
+        for _ in 0..90 { if !t.is_silent() { run(&mut t, 1.0); } } assert!(t.is_silent()); assert_eq!(t.tick(), 0.0); t.strike(st(0.5)); assert!(!t.is_silent());
     }
-    /// energy is not made up: a clapper never leaves the sheet faster than it came
+    /// energy is not made up: struck again and again, a clapper stays in its bell
     #[test]
     fn clapper_stays_inside() {
-        let mut t = Almglocken::new(1, SR); t.hold(roll(1.0));
-        for _ in 0..(20.0 * SR) as usize { t.tick(); for r in &t.rings { for i in 0..2 { assert!(r.at(i).0.abs() < 1.05 * r.room(i), "{} {}", r.at(i).0, r.room(i)); assert!(r.at(i).1.abs() < 8.0); } } }
+        let mut t = Almglocken::new(SR);
+        for n in 0..(20.0 * SR) as usize {
+            if n % 2400 == 0 { t.pick(((n / 2400) * 5 % 12) as u8); t.strike(st(1.0)); }
+            t.tick(); for r in &t.rings { for i in 0..2 { assert!(r.at(i).0.abs() < 1.05 * r.room(i), "{} {}", r.at(i).0, r.room(i)); assert!(r.at(i).1.abs() < 8.0); } }
+        }
     }
     /// about as loud at other sample rates
     #[test]
     fn sample_rates_agree() {
-        let l = |sr: f64| { let mut t = Almglocken::new(1, sr); t.single(3, 1.0); 20.0 * rms(&run(&mut t, 0.15)).log10() }; let a = l(48000.0);
+        let l = |sr: f64| { let mut t = Almglocken::new(sr); t.single(3, 1.0); 20.0 * rms(&run(&mut t, 0.15)).log10() }; let a = l(48000.0);
         for sr in [44100.0, 96000.0, 192000.0] { assert!((l(sr) - a).abs() < 1.5, "{sr}: {:.1} dB", l(sr) - a); }
     }
 }

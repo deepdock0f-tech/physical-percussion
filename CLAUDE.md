@@ -34,7 +34,7 @@
 - `src/castanets.rs` — Castanets の物理モデル（両手に1つずつ）。`src/castanets_table.rs` は `analysis/cast_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/CASTANETS.md**、測定は `src/bin/cast_measure.rs`
 - `src/sleigh.rs` — Sleigh Bells の物理モデル（鈴の中の玉を1つずつ動かす）。`src/sleigh_table.rs` は `analysis/sb_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/SLEIGH_BELLS.md**、測定は `src/bin/sb_measure.rs`
 - `src/tambourine.rs` — Tambourine の物理モデル（ジングルを1枚ずつ動かす。振る動きの `Path` は `sleigh.rs` のもの）。`src/tambourine_table.rs` は `analysis/tamb_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/TAMBOURINE.md**、測定は `src/bin/tamb_measure.rs`
-- `src/almglocken.rs` — Almglocken（音程を決めない牛の鈴の群れ）の物理モデル（鐘と舌の揺れを1つずつ動かす。`Path` は `sleigh.rs` のもの）。`src/almglocken_table.rs` は `analysis/alm_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/ALMGLOCKEN.md**、測定は `src/bin/alm_measure.rs`
+- `src/almglocken.rs` — Almglocken（牛の鈴 12 個、鍵ごとに1個）の物理モデル（鐘と舌の揺れを1つずつ動かす）。`src/almglocken_table.rs` は `analysis/alm_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/ALMGLOCKEN.md**、測定は `src/bin/alm_measure.rs`
 - `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
@@ -48,6 +48,7 @@
 ## 持ち主が決めた操作仕様（変えるときは必ず聞く。詳細は docs/SPEC.md）
 - 鍵 = 何で、どこをどう打つか。CC = 楽器や手の状態。同じ操作を両方に置かない
 - 白鍵 = 単打、黒鍵 = ロール。1オクターブ: C 単打、C# ロール、D・D#・E 空き（鳴らない。Suspended Cymbal だけ D エッジ・D# そのロール）、F/G/A 楽器固有の奏法とそのロール、B 楽器固有の単打（ロールはすべて黒鍵。ロールのない奏法は黒鍵が、ロールだけの奏法は白鍵が鳴らない）。Snare Drum は F オープンリムショット、G クローズドリムショット、A スティックオンスティック、B 枠打ちで、ロールは C# だけ。Suspended Cymbal は G スクラッチ、G# スーパーボール、A# 弓で、この2つの黒鍵はロールでなく、押しているあいだ続く音
+- Almglocken だけは鍵 = 鐘（12 鍵に大きさの違う 12 個。すべて単打、ロールなし。群れの表現は DAW で打ち込む。持ち主、2026-12-25）
 - ダンプとミュートは CC64 とスロットのパラメータ mute（ティンパニと同じ。63 以下で手を置く、64 以上で離す。既定は離す）、スナッピーのオン/オフはスロットのパラメータと CC22（docs/SPEC.md §4h）
 - CC の番号は固定（設定で変えられない）: 11 ロールの強さ、19 速さ、20 打点、21 撥、22 スナッピー、23 カスタネットの両手のずれ（提案、2026-12-24）、64 手。画面のタブ Keys はキースイッチの説明だけ
 - 全体の設定は Master（音量）だけ。スロットの画面に全スロット共通の設定を置かない
