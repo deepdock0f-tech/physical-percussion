@@ -43,11 +43,11 @@ fn take(kind: Kind, size: u8, beater: u8, key: u8, vel: f32, dist: f64, flat: bo
     let mut rack = Rack::new(&cfg, SR);
     let mut ss = [SlotSettings::default(); MAX_SLOTS];
     ss[0] = SlotSettings {
-        distance: dist, humanize: 0.0, pan: kind.default_pan(), position: kind.default_position(), roll_rate: kind.default_roll_rate(),
+        distance: dist, humanize: 0.0, pan: kind.default_pan(), position: kind.default_position(), base: kind.default_base(), roll_rate: kind.default_roll_rate(),
         mute: 127, beater, gain: if flat { 10f64.powf(-kind.balance_db() / 20.0) } else { 1.0 }, ..Default::default()
     };
     rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: CC_ROLL_DYN, value: vel / 127.0 } });
-    rack.push_event(Event { t: 480, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: vel / 127.0 } });
+    rack.push_event(Event { t: 480, ch: 0, msg: Msg::NoteOn { key: kind.default_base() + key, vel: vel / 127.0 } });
     let n = (4.0 * SR) as usize;
     let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
     for (x, y) in l.chunks_mut(256).zip(r.chunks_mut(256)) { rack.process(&RackSettings::default(), &ss, x, y); }

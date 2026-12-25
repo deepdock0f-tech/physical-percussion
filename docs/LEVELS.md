@@ -62,6 +62,7 @@
 | Tambourine | −2 | 106〜110 dB（振る、一打） | D（下げる前のモデルは 108〜112 dB。測定の資料はない。docs/TAMBOURINE.md §7） |
 | Almglocken | −13 | 103〜115 dB（鐘ごとに違う。平均 109） | D（下げる前のモデルは 116〜128 dB。docs/ALMGLOCKEN.md §6） |
 | Hammer | −2.5 | 120 dB | D |
+| Bell Plates | −3 | 121 dB（C2、ゴムの槌。硬い槌は 128.5 dB） | B/D 計算より 3 dB 下げた（硬い槌の強打を続けたときの余裕のため。今は 0 dBFS まで 4 dB）。撥の速さと重さは推定で、比べる測定はない（docs/BELL_PLATE.md §6） |
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。
 

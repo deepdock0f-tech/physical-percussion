@@ -146,13 +146,13 @@ impl Rack {
                 for (m, s) in self.slots.iter_mut().zip(ss) {
                     let Some(m) = m else { continue };
                     if s.channel as usize != ci { continue; }
-                    if let Some(off) = keymap::offset(key, s.base) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm); }
+                    if let Some(off) = keymap::offset(key, s.base, m.kind.span()) { m.note_on(key, off, vel.clamp(0.0, 1.0) as f64, s, &chs, rs.tempo_bpm); }
                 }
             }
             Msg::NoteOff { key } => {
                 for (m, s) in self.slots.iter_mut().zip(ss) {
                     let Some(m) = m else { continue };
-                    if s.channel as usize == ci && keymap::offset(key, s.base).is_some() { m.note_off(key); }
+                    if s.channel as usize == ci && keymap::offset(key, s.base, m.kind.span()).is_some() { m.note_off(key); }
                 }
             }
         }
@@ -696,6 +696,37 @@ mod tests {
                 assert!(pk < 1.0, "key {key} beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
             }
             assert!(!rack.slots[10].as_ref().unwrap().is_rolling());
+        }
+    }
+
+    /// Bell plates: three octaves of keys, each its own plate, no rolls; the keys beside them are silent, and at 127 nothing clips.
+    #[test]
+    fn bell_plates_by_key() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::BellPlates, 0));
+        let (rs, mut ss) = settings(); ss[0].base = Kind::BellPlates.default_base(); ss[0].distance = 0.0;
+        for (key, sounds) in [(35u8, false), (36, true), (37, true), (48, true), (71, true), (72, true), (73, false)] {
+            for b in 0..4 {
+                ss[0].beater = b;
+                let mut rack = Rack::new(&cfg, SR);
+                rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key, vel: 1.0 } });
+                let pk = run(&mut rack, &rs, &ss, 24000);
+                assert_eq!(pk > 0.0, sounds, "key {key}");
+                assert!(pk < 1.0, "key {key} beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
+                assert_eq!(strokes(&rack, 0), sounds as u64); assert!(!rack.slots[0].as_ref().unwrap().is_rolling());
+            }
+        }
+    }
+
+    /// Bell plates ring on under each other: a run of loud strokes at the usual distance stays below full scale.
+    #[test]
+    fn bell_plates_pile_up_without_clipping() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::BellPlates, 0));
+        for b in 0..4 {
+            let (rs, mut ss) = settings(); ss[0].base = Kind::BellPlates.default_base(); ss[0].beater = b;
+            let mut rack = Rack::new(&cfg, SR); let mut pk = 0f64;
+            for i in 0..12u8 { rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 36 + (i * 5) % 13, vel: 1.0 } }); pk = pk.max(run(&mut rack, &rs, &ss, 24000)); }
+            println!("beater {b}: {:.1} dBFS", 20.0 * pk.log10());
+            assert!(pk < 1.0, "beater {b}: peak {:.1} dBFS", 20.0 * pk.log10());
         }
     }
 

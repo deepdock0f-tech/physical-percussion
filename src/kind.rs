@@ -22,6 +22,8 @@ pub enum Kind {
     SleighBells,
     /// cow bells with clappers, for a herd (Mahler's Herdenglocken)
     Almglocken,
+    /// tuned aluminium plates hung from cords, C2 to C5: church bells in the distance (Mahler, R. Strauss)
+    BellPlates,
 }
 
 /// A beater: a preset of hardness (0 soft – 1 hard), mass and contact radius. "Custom" sets the three directly.
@@ -53,10 +55,10 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 14] = [
+pub const ALL: [Kind; 15] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
-    Kind::Hammer, Kind::Castanets, Kind::SleighBells, Kind::Almglocken,
+    Kind::Hammer, Kind::Castanets, Kind::SleighBells, Kind::Almglocken, Kind::BellPlates,
 ];
 
 impl Kind {
@@ -76,6 +78,7 @@ impl Kind {
             Kind::Castanets => "Castanets",
             Kind::SleighBells => "Sleigh Bells",
             Kind::Almglocken => "Almglocken",
+            Kind::BellPlates => "Bell Plates",
         }
     }
 
@@ -111,6 +114,8 @@ impl Kind {
             Kind::SleighBells => ["Snap", "Swing down", "", "", ""],
             // every key is a bell of its own (`is_tuned`)
             Kind::Almglocken => ["", "", "", "", ""],
+            // every key is a plate of its own (`span`)
+            Kind::BellPlates => ["", "", "", "", ""],
         }
     }
 
@@ -140,7 +145,7 @@ impl Kind {
 
     /// CC64 below 64 is a pressure that grows towards 0, not a switch: the player rubs the mallet over the face and the sound
     /// fades little by little (owner 2026-12-24)
-    pub fn hand_gradual(self) -> bool { matches!(self, Kind::Tamtam | Kind::Triangle) }
+    pub fn hand_gradual(self) -> bool { matches!(self, Kind::Tamtam | Kind::Triangle | Kind::BellPlates) }
 
     /// The slot's mute parameter where nothing has moved it (0..63: the hand on, 64..127: off it). For the Piatti CC64 is a sustain
     /// pedal, and one that was never pressed is up: the sound stops with its key (owner 2026-12-23).
@@ -161,6 +166,7 @@ impl Kind {
             Kind::Castanets => ("one hand, struck on the thigh", "down on the thigh and up again (redoble)"),
             Kind::Almglocken => ("one bell on each key, the largest on C", ""),
             Kind::SleighBells => ("hanging down; the other hand strikes the hand that holds it", "hanging down, turned quickly to and fro"),
+            Kind::BellPlates => ("one plate per key, a semitone apart", ""),
         }
     }
 
@@ -252,6 +258,8 @@ impl Kind {
             Kind::SleighBells => &[b!("Sleigh bells", 0.9, 2.1, 4.0)],
             // the iron clapper in each bell
             Kind::Almglocken => &[b!("Clappers", 1.0, 130.0, 16.0)],
+            // fitted to the owner's recordings (docs/BELL_PLATE.md §5)
+            Kind::BellPlates => &[b!("Rubber hammer", 0.52, 600.0, 35.0), b!("Covered disc", 0.48, 1500.0, 60.0), b!("Hard hammer", 0.80, 200.0, 20.0), b!("Small mallet", 0.58, 70.0, 15.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
         }
@@ -277,6 +285,7 @@ impl Kind {
             Kind::SleighBells => &[s!("25 bells", 3.0, 1.0)],
             // width of the largest bell
             Kind::Almglocken => &[s!("12 bells", 20.0, 1.0)],
+            Kind::BellPlates => &[s!("C2 – C5", 88.0, 1.0)],
             // the box (or platform) struck: its longest side
             Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
         }
@@ -290,7 +299,7 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4, Kind::BellPlates => -0.95,
         }
     }
 
@@ -318,6 +327,7 @@ impl Kind {
             // the bells at velocity 127 compute to 116 to 128 dB at 1 m (peak), 122 on average; set to about 109 dB on average, as the
             // Sleigh Bells and the Tambourine (estimate, class D; docs/ALMGLOCKEN.md §6)
             Kind::Almglocken => -13.0,
+            Kind::BellPlates => -3.0,
             // a hard shake or stroke computes to 108 to 112 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
             Kind::Tambourine => -2.0,
         }
@@ -358,11 +368,15 @@ impl Kind {
 
     /// Whether the plain stroke has a roll (C#). If not, that black key is silent.
     pub fn has_roll(self) -> bool {
-        !matches!(self, Kind::Hammer | Kind::Almglocken) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell (owner 2026-12-25)
+        !matches!(self, Kind::Hammer | Kind::Almglocken | Kind::BellPlates) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell, and bell plates are struck singly (owner 2026-12-25)
     }
 
-    /// Each key is a note (a bell) of its own instead of a way to play; plain strokes only
-    pub fn is_tuned(self) -> bool { self == Kind::Almglocken }
+    /// How many keys the slot takes, from its base note up. The bell plates have three octaves (owner 2026-12-25).
+    pub fn span(self) -> u8 { if self == Kind::BellPlates { crate::bell_plate_table::PLATES as u8 } else { crate::keymap::OCTAVE } }
+    /// Each key is a note (a bell, a plate) of its own instead of a way to play; plain strokes only
+    pub fn is_tuned(self) -> bool { matches!(self, Kind::Almglocken | Kind::BellPlates) }
+    /// The base note a new slot starts at: C1, or the lowest note of the bell plates, so that every key sounds as written.
+    pub fn default_base(self) -> u8 { if self == Kind::BellPlates { crate::bell_plate_table::LOW } else { 24 } }
 
     /// Whether a hand can stop the instrument at all (CC64). None reaches all the sleigh bells or all the Almglocken.
     pub fn takes_hand(self) -> bool { !matches!(self, Kind::SleighBells | Kind::Almglocken) }
