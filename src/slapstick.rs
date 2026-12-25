@@ -28,13 +28,15 @@ const MU: f64 = 1.8e-5;
 const DX: f64 = LENGTH / NX as f64;
 const DY: f64 = WIDTH / NY as f64;
 /// the hole in each board: diameter, and the way through it with the air that moves along at both ends (m)
-const HOLE: f64 = 0.030;
+const HOLE: f64 = 0.038;
 /// Where the holes are: the two boards have them at different places. The one board that is worked out has half of each.
 const HOLES: [usize; 2] = [NX * 3 / 4, NX * 13 / 16];
 const HOLE_WAY: f64 = 0.012 + 0.024;
 /// stiffest a touching cell gets (N/m), and most it loses (N s/m)
 const STIFF: f64 = 6e7;
 const LOSSY: f64 = 150.0;
+/// a slow board starts at least this far open (rad): well outside the rough faces, or it would begin with a jolt
+const START: f64 = 0.006;
 /// how far a cell is pressed in at the force `Params::k` (m)
 const NEAR: f64 = 1e-5;
 /// longest way across a board (samples at 192 kHz, with room to spare)
@@ -71,7 +73,7 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 14.0, speed_e: 1.3, start: 0.0015, press: 25.0, hand: 610.0, loss: 0.02, k: 35.0, k_e: 5.6, k_loss: 0.3, rough: 0.356e-3, twist: 0.014e-3, cup: -0.052e-3, uneven: 0.057e-3, vent: 1.0, drag: 0.024, side: 0.04, up: -0.30, vary: 1.0, gain: 0.0141 }
+        Params { speed: 13.9, speed_e: 1.3, start: 0.0015, press: 400.0, hand: 60.0, loss: 0.02, k: 2.9e-4, k_e: 5.97, k_loss: 0.6, rough: 0.312e-3, twist: 0.008e-3, cup: 0.010e-3, uneven: 0.107e-3, vent: 1.0, drag: 0.0485, side: -0.137, up: -0.342, vary: 1.0, gain: 0.0141 }
     }
 }
 
@@ -166,7 +168,7 @@ impl Slapstick {
     fn slap(&mut self, omega: f64) {
         let p = self.p; let m0 = MODES[0].w[HALF - 1] as f64 / (LENGTH - 0.5 * DX); // turning by 1 rad = 1 / m0 of the mode
         self.press = p.press * (omega / p.speed).powi(2);
-        self.q = [0.0; N]; self.v = [0.0; N]; self.v[0] = (-omega / m0) as f32; self.q[0] = (omega * p.start / m0) as f32;
+        self.q = [0.0; N]; self.v = [0.0; N]; self.v[0] = (-omega / m0) as f32; self.q[0] = ((omega * p.start).max(START) / m0) as f32;
         let twist = p.twist * (1.0 + 0.5 * self.rnd());
         for i in 0..NX { for j in 0..NY {
             let (x, y) = ((i as f64 + 0.5) / NX as f64, (j as f64 + 0.5) / NY as f64 * 2.0 - 1.0);
