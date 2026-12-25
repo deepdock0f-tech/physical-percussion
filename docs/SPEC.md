@@ -162,7 +162,7 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | Slapstick | （選択肢なし） |
 | Woodblocks | 硬いゴムのマレット、柔らかいゴムのマレット、プラスチックのマレット、スティック（提案、2026-12-24） |
 | Tambourine | 指先、スティック、こぶし（こぶしは提案、2026-12-24） |
-| Hammer | 木のハンマー、革やフェルトを巻いたハンマー（提案） |
+| Hammer | 木のハンマー 5 kg（既定）、革やフェルトを巻いたハンマー、木のハンマー 9 kg（提案。docs/HAMMER.md §3） |
 | Castanets | （選択肢なし） |
 | Sleigh Bells | （選択肢なし） |
 | Almglocken | （中の舌。選択肢なし） |
@@ -187,7 +187,7 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | Slapstick | （1種類） |
 | Woodblocks | Tiny 5 3/4"、Small 6 5/8"、**Medium 8 1/8"**、Large 8 7/8"、X large 10 1/2"（C のブロック。F は1つ大きいもの。5サイズは持ち主の指定、2026-12-24） |
 | Tambourine | **10" double row**、10" single row、12" single row（参照録音の3台。提案、2026-12-24） |
-| Hammer | 打つ箱の大きさ: 小さい箱（60 cm）、**大きい箱（100 cm）**（提案） |
+| Hammer | 打つもの: **箱に載せた木の台（箱の幅 64 cm）**、大きい箱（122 cm、上面を直接打つ）（提案。docs/HAMMER.md §3） |
 | Castanets | （2 7/8" の1種類） |
 | Sleigh Bells | （25 個の1種類） |
 | Almglocken | （7〜20 cm の 12 個の1組。大きさは鍵で決まる） |
@@ -290,7 +290,7 @@ CC の番号は固定で、設定では変えられない（決定、2026-12-23�
 ## 7. 今の版（v0.1.0、土台）でできること・できないこと
 
 - できる: 上の鍵の割り当て、チャンネルと基準ノートによる振り分け、ロール（強さ・速さの3方式・CC）、手のダンプとミュート、スロットごとの音量とパン、VST3 として読み込める。
-- Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle は物理モデル（docs/GRAN_CASSA.md、docs/TOMTOM.md、docs/SNARE.md、docs/SUSP_CYMBAL.md、docs/PIATTI.md、docs/TAMTAM.md、docs/TRIANGLE.md。Snare のリムを使う4つの奏法は持ち主が試聴済み）。ほかの楽器の**音は仮のもの**（`src/placeholder.rs`）。各楽器に数個の減衰する正弦波と雑音を当てただけで、物理モデルではない。鍵や振り分けを DAW で試すためだけのもの。
+- Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Hammer は物理モデル（docs/GRAN_CASSA.md、docs/TOMTOM.md、docs/SNARE.md、docs/SUSP_CYMBAL.md、docs/PIATTI.md、docs/TAMTAM.md、docs/TRIANGLE.md、docs/HAMMER.md。Snare のリムを使う4つの奏法は持ち主が試聴済み）。ほかの楽器の**音は仮のもの**（`src/placeholder.rs`）。各楽器に数個の減衰する正弦波と雑音を当てただけで、物理モデルではない。鍵や振り分けを DAW で試すためだけのもの。
 - 専用の画面（GUI、physical-timpani と同じ色とつまみ。2026-12-20 に持ち主のイメージ図に合わせて左右2列に組み替え）:
   - 上にバナー。左の列は、一番上に Master（全体の音量）、その下に Instruments: 使っているスロットの一覧（番号、楽器、MIDI チャンネルと鍵の範囲）。押すと右にそのスロットを出す。「+ Add instrument」で楽器を選ぶと、空いている（Off の）一番若いスロットに入る（そのスロットのチャンネルがほかで使われていれば、空いているチャンネルに）。
   - 右の列: スロット番号と楽器名、Duplicate（空いているスロットに丸ごと写す。チャンネルは空いているもの）と Remove（そのスロットを Off にする）。その下に楽器・大きさ・MIDI チャンネル・鍵の範囲。
