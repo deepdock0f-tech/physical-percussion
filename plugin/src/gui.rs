@@ -143,7 +143,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     }
 }
 
-const KIND_NAMES: [&str; 14] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells"];
+const KIND_NAMES: [&str; 15] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Almglocken"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {

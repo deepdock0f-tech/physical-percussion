@@ -20,6 +20,8 @@ pub enum Kind {
     Castanets,
     /// 25 round bells on a stick
     SleighBells,
+    /// a herd of cow bells with clappers (Mahler's Herdenglocken)
+    Almglocken,
 }
 
 /// A beater: a preset of hardness (0 soft – 1 hard), mass and contact radius. "Custom" sets the three directly.
@@ -51,10 +53,10 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 13] = [
+pub const ALL: [Kind; 14] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
-    Kind::Hammer, Kind::Castanets, Kind::SleighBells,
+    Kind::Hammer, Kind::Castanets, Kind::SleighBells, Kind::Almglocken,
 ];
 
 impl Kind {
@@ -73,6 +75,7 @@ impl Kind {
             Kind::Hammer => "Hammer",
             Kind::Castanets => "Castanets",
             Kind::SleighBells => "Sleigh Bells",
+            Kind::Almglocken => "Almglocken",
         }
     }
 
@@ -106,6 +109,8 @@ impl Kind {
             Kind::Castanets => ["Both hands, thigh", "One hand, air", "Both hands, air", "", ""],
             // C is the slap on the hand that holds it, C# the shake (proposal 2026-12-24)
             Kind::SleighBells => ["Snap", "Swing down", "", "", ""],
+            // C one bell, C# the herd (proposal 2026-12-25)
+            Kind::Almglocken => ["", "", "", "", ""],
         }
     }
 
@@ -125,8 +130,9 @@ impl Kind {
     /// or earlier when the key is released (owner 2026-12-23: a scratch cannot go on like a roll).
     pub fn extra_drawn(self, i: u8) -> bool { matches!(self, Kind::SuspCymbal | Kind::Tamtam) && i == 1 }
 
-    /// The roll (C#) is one sound that lasts as long as the key is held, not a series of strokes: the Piatti's plates rubbed together.
-    pub fn roll_held(self) -> bool { self == Kind::Piatti }
+    /// The roll (C#) is one sound that lasts as long as the key is held, not a series of strokes: the Piatti's plates rubbed together,
+    /// the Almglocken's herd.
+    pub fn roll_held(self) -> bool { matches!(self, Kind::Piatti | Kind::Almglocken) }
 
     /// The hand (CC64) waits for the key: what is played rings as usual while its key is held and is stopped when the key is
     /// released (owner 2026-12-23: the plates go to the chest; quick passages are then written with the note lengths alone).
@@ -154,6 +160,7 @@ impl Kind {
             Kind::Tambourine => ("the fingertips on the head", "held up and shaken to and fro"),
             Kind::Hammer => ("on the wooden box", ""),
             Kind::Castanets => ("one hand, struck on the thigh", "down on the thigh and up again (redoble)"),
+            Kind::Almglocken => ("one bell of the herd, a different one each time", "the whole herd, now together, now singly; hold the key"),
             Kind::SleighBells => ("hanging down; the other hand strikes the hand that holds it", "hanging down, turned quickly to and fro"),
         }
     }
@@ -244,6 +251,8 @@ impl Kind {
             Kind::Castanets => &[b!("Castanets", 0.9, 40.0, 10.0)],
             // the balls in the bells
             Kind::SleighBells => &[b!("Sleigh bells", 0.9, 2.1, 4.0)],
+            // the iron clapper in each bell
+            Kind::Almglocken => &[b!("Clappers", 1.0, 130.0, 16.0)],
             // a sledge-sized wooden mallet; "padded" = head wrapped in leather / felt for the "dumpf" blow Mahler asks for
             Kind::Hammer => &[b!("Wooden hammer", 0.85, 4000.0, 50.0), b!("Padded hammer", 0.5, 4000.0, 60.0)],
         }
@@ -267,6 +276,8 @@ impl Kind {
             Kind::Tambourine => &[s!("10\" double row", 25.4, 1.0), s!("10\" single row", 25.4, 1.0), s!("12\" single row", 30.5, 1.0)],
             Kind::Castanets => &[s!("2 7/8\"", 7.3, 1.0)],
             Kind::SleighBells => &[s!("25 bells", 3.0, 1.0)],
+            // width of the largest bell
+            Kind::Almglocken => &[s!("Small bells", 14.0, 1.0), s!("Mixed herd", 20.0, 1.0), s!("Large bells", 20.1, 1.0)],
             // the box (or platform) struck: its longest side
             Kind::Hammer => &[s!("Small box", 60.0, 1.0), s!("Large box", 100.0, 1.0)],
         }
@@ -280,7 +291,7 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4,
         }
     }
 
@@ -305,6 +316,9 @@ impl Kind {
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
+            // one bell computes to about 118 to 125 dB at 1 m (peak), the herd to 119; set to about 109 dB, as the Sleigh Bells and the Tambourine
+            // (estimate, class D; docs/ALMGLOCKEN.md §6)
+            Kind::Almglocken => -10.0,
             // a hard shake or stroke computes to 108 to 112 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
             Kind::Tambourine => -2.0,
         }
@@ -330,7 +344,7 @@ impl Kind {
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Almglocken => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, Kind::Hammer => 1, _ => 0 }
     }
     /// The indices of the sizes from small to large, as a list shows them. (A size added later stands at the end of
     /// `sizes`, so that the index a project has saved keeps its meaning.)
@@ -348,11 +362,11 @@ impl Kind {
         !matches!(self, Kind::Hammer) // a hammer blow is single (proposal 2026-12-20)
     }
 
-    /// Whether a hand can stop the instrument at all (CC64). None reaches all the sleigh bells.
-    pub fn takes_hand(self) -> bool { self != Kind::SleighBells }
+    /// Whether a hand can stop the instrument at all (CC64). None reaches all the sleigh bells or the herd's.
+    pub fn takes_hand(self) -> bool { !matches!(self, Kind::SleighBells | Kind::Almglocken) }
 
     /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells | Kind::Almglocken)
     }
 }

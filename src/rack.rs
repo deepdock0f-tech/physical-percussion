@@ -818,6 +818,17 @@ mod tests {
             for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "key {key} goes on");
         }
     }
+    /// The Almglocken in a slot: C one bell, C# the herd as long as it is held (CC11 its liveliness), the other keys silent; nothing clips.
+    #[test]
+    fn almglocken_in_a_slot() {
+        for size in 0..3 {
+            let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::Almglocken, size)); let (rs, mut ss) = settings(); ss[0].distance = 0.0;
+            for key in 0..12u8 {
+                let mut rack = Rack::new(&cfg, SR); rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, if key == 1 { 480000 } else { 24000 });
+                assert!(if key < 2 { p > 0.003 && p < 0.89 } else { p == 0.0 }, "size {size} key {key}: {p}");
+            }
+        }
+    }
     /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
     #[test]
     fn hands_apart_cc() {
