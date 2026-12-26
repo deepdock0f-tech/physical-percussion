@@ -46,6 +46,8 @@ pub struct Params {
     pub fold: f64, pub share: f64,
     /// energy of a usual snap (J), size of the fold that moves (m), how far along the sheet it is felt at once (m)
     pub snap: f64, pub size: f64, pub spread: f64,
+    /// the sharp point of a fold: how strongly a snap shakes the waves shorter than the fold, against the long ones (power)
+    pub crack: f64,
     /// bend that is always there (1/m); share of the full stiffening by a bend that a sheet with free edges gets
     pub rest: f64, pub curl: f64,
     /// how much a strong bend gathers in narrow folds: the bend there against the smooth one, per 1/m
@@ -73,7 +75,7 @@ pub fn params(size: u8) -> Params {
         width: 1.0, length: 3.0, thick: 0.5e-3, bar: 0.8, grip: 1.0,
         reach: 0.266, reach_p: 0.8, rate: 2.2, rate_up: 1.2,
         arm_k: 545.0, arm_d: 40.0, arm_m: 3.0, rise: 0.25, fall: 0.15, uneven: 0.269, start: 0.75, jerk: 1.4, once: 1.6,
-        fold: 0.045, share: 0.078, snap: 1.3e-4, size: 0.029, spread: 0.309, rest: 0.277, curl: 0.874, focus: 1.11, stay: 0.293, wander: 0.15,
+        fold: 0.045, share: 0.078, snap: 1.3e-4, size: 0.029, spread: 0.309, crack: 1e-4, rest: 0.277, curl: 0.874, focus: 1.11, stay: 0.293, wander: 0.15,
         flow4: 1.5e9, flow3: 58.0, loss: 1.07, loss_f: 5.7e-3, drag: 0.988, leak: 2.85, top_hz: 6040.0, gain: 1.0,
     };
     if size == 0 { large } else {
@@ -153,7 +155,7 @@ impl Thunder {
             // no two modes lie on the same folds: how strongly bent it is where this one is, and whether it stays on folds that open soon or late
             q.own[i] = (0.5 * (1.0 - (0.5 + 0.5 * rnd(&mut q.rng)).max(0.05).ln())) as f32; q.late[i] = (0.5 + 0.5 * rnd(&mut q.rng)) as f32;
             q.sharp[i] = -(0.5 + 0.5 * rnd(&mut q.rng)).max(0.05).ln() as f32;
-            let e = x * (-(k * p.size).powi(2)).exp(); q.kick[i] = e as f32; total[j] += e;
+            let e = x * ((-(k * p.size).powi(2)).exp() + p.crack); q.kick[i] = e as f32; total[j] += e;
             q.seed[i] = (rnd(&mut q.rng) * 2e9) as i64 as u32 | 1;
         }
         // what a snap at a place gives to the modes at home there; the spread along the sheet is in `strike_plate`
