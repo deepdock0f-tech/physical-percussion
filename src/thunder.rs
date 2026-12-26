@@ -12,7 +12,7 @@
 //!
 //! The sheet's values were fitted to a recording of a 1.0 x 1.2 m sheet played with soft mallets, the hands' to what the owner
 //! said of the version before (rarer, bigger bolts for the large one, a higher crackle for the small one; docs/THUNDER_SHEET.md §4b, §4c). The owner has
-//! accepted the large one, and not judged this small one yet.
+//! accepted both (2026-12-26).
 //!
 //! `new` allocates; everything else does not.
 
@@ -102,7 +102,7 @@ pub struct Params {
     pub gain: f64,
 }
 
-/// The steel is the same for both sizes, and was fitted to one recording. The owner has accepted the large one (2026-12-26): leave it as it is.
+/// The steel is the same for both sizes, and was fitted to one recording. The owner has accepted both (2026-12-26): leave them as they are.
 pub fn params(size: u8) -> Params {
     let large = Params {
         width: 1.0, length: 3.0, thick: 0.5e-3, bar: 0.8, grip: 1.0,
