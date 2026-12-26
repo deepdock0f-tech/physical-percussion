@@ -43,6 +43,22 @@ Download `Physical Percussion.zip` from [Releases](https://github.com/deepdock0f
 The plug-in is **not signed with an Apple Developer ID**, so macOS asks you to confirm it once.
 The installation chapter of the [manual](docs/manual/manual_en.pdf) shows how.
 
+### Build from source
+
+1. Install the Xcode command line tools: `xcode-select --install`
+2. Install Rust 1.88 or newer:
+   `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
+3. Download or clone this repository and double-click `build_and_install.command`
+   (right-click → Open the first time), or run
+
+   ```sh
+   cargo xtask bundle phys_percussion --release
+   mkdir -p ~/Library/Audio/Plug-Ins/VST3
+   ditto "target/bundled/Physical Percussion.vst3" ~/Library/Audio/Plug-Ins/VST3/"Physical Percussion.vst3"
+   codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Percussion.vst3"
+   ```
+4. Restart your DAW. In REAPER: *Options → Preferences → Plug-ins → VST → Re-scan*.
+
 ## Quick start
 
 1. Insert *Physical Percussion* as an instrument on a track. It starts empty.
@@ -90,7 +106,6 @@ decisions and does all the listening tests.
 
 ## Development
 
-- Build and install on macOS: `./build_and_install.command` (needs Rust 1.88 or newer and the Xcode command line tools)
 - Tests: `cargo test --release --workspace`
 - Manual: `typst compile docs/manual/manual_en.typ` and `typst compile docs/manual/manual.typ`
 
