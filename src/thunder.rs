@@ -46,7 +46,8 @@ pub struct Params {
     pub fold: f64, pub share: f64,
     /// energy of a usual snap (J), size of the fold that moves (m), how far along the sheet it is felt at once (m)
     pub snap: f64, pub size: f64, pub spread: f64,
-    /// the sharp point of a fold: how strongly a snap shakes the waves shorter than the fold, against the long ones (power)
+    /// the sharp points of the folds: how strongly a snap shakes the waves shorter than the fold, against the long ones (power),
+    /// where it is strongly bent; a gently bent sheet has no such points
     pub crack: f64,
     /// bend that is always there (1/m); share of the full stiffening by a bend that a sheet with free edges gets
     pub rest: f64, pub curl: f64,
@@ -75,7 +76,7 @@ pub fn params(size: u8) -> Params {
         width: 1.0, length: 3.0, thick: 0.5e-3, bar: 0.8, grip: 1.0,
         reach: 0.266, reach_p: 0.8, rate: 2.2, rate_up: 1.2,
         arm_k: 545.0, arm_d: 40.0, arm_m: 3.0, rise: 0.25, fall: 0.15, uneven: 0.269, start: 0.75, jerk: 1.4, once: 1.6,
-        fold: 0.045, share: 0.078, snap: 1.3e-4, size: 0.029, spread: 0.309, crack: 1e-4, rest: 0.277, curl: 0.874, focus: 1.11, stay: 0.293, wander: 0.15,
+        fold: 0.045, share: 0.078, snap: 1.3e-4, size: 0.029, spread: 0.309, crack: 3e-4, rest: 0.277, curl: 0.874, focus: 1.11, stay: 0.293, wander: 0.15,
         flow4: 1.5e9, flow3: 58.0, loss: 1.07, loss_f: 5.7e-3, drag: 0.988, leak: 2.85, top_hz: 6040.0, gain: 1.0,
     };
     if size == 0 { large } else {
@@ -100,7 +101,7 @@ pub struct Thunder {
     // the modes: ω × displacement and velocity (unit modal mass), at the start of the next block
     y: Vec<f32>, v: Vec<f32>,
     w: Vec<f32>, o: Vec<f32>, // pitch (rad/s) and loudness as they are now
-    w02: Vec<f32>, cross: Vec<f32>, ik: Vec<f32>, edge: Vec<f32>, loss: Vec<f32>, near: Vec<u8>, sharp: Vec<f32>, own: Vec<f32>, late: Vec<f32>, stray: Vec<f32>, kick: Vec<f32>, seed: Vec<u32>,
+    w02: Vec<f32>, cross: Vec<f32>, ik: Vec<f32>, edge: Vec<f32>, loss: Vec<f32>, near: Vec<u8>, sharp: Vec<f32>, own: Vec<f32>, late: Vec<f32>, stray: Vec<f32>, kick: Vec<f32>, snap: Vec<f32>, seed: Vec<u32>,
     nb: usize, b0: [usize; MAX_BANDS + 1], fc: [f64; MAX_BANDS], real: [f64; MAX_BANDS], per_hz: f64,
     ramp: [f32; STEP], buf: [f64; STEP], at: usize,
     rng: u64, silent: bool, hand: f64, human: f64,
@@ -141,7 +142,7 @@ impl Thunder {
         let mut q = Thunder {
             p, sr, n, nz, dz: p.length / nz as f64, rs, d, drive: ((p.grip * nz as f64).round() as usize).clamp(1, nz),
             arm: Arm::default(), band: Band { u: [0.0; N + 1], v: [0.0; N + 1], bend: [0.0; N + 1], store: [0.0; N + 1], next: [1.0; N + 1], folds: [[0.0; N + 1]; 2] },
-            y: z(), v: z(), w: vec![1.0; n], o: z(), w02: vec![1.0; n], cross: z(), ik: z(), edge: z(), loss: vec![100.0; n], near: vec![0; n], sharp: z(), own: z(), late: z(), stray: z(), kick: z(), seed: vec![1; n],
+            y: z(), v: z(), w: vec![1.0; n], o: z(), w02: vec![1.0; n], cross: z(), ik: z(), edge: z(), loss: vec![100.0; n], near: vec![0; n], sharp: z(), own: z(), late: z(), stray: z(), kick: z(), snap: z(), seed: vec![1; n],
             nb: 0, b0: [0; MAX_BANDS + 1], fc: [0.0; MAX_BANDS], real: [0.0; MAX_BANDS], per_hz,
             ramp: std::array::from_fn(|i| 0.5 - 0.5 * (pi * (i as f64 + 0.5) / STEP as f64).cos() as f32), buf: [0.0; STEP], at: STEP,
             rng, silent: true, hand: 0.0, human: 1.0,
@@ -155,11 +156,11 @@ impl Thunder {
             // no two modes lie on the same folds: how strongly bent it is where this one is, and whether it stays on folds that open soon or late
             q.own[i] = (0.5 * (1.0 - (0.5 + 0.5 * rnd(&mut q.rng)).max(0.05).ln())) as f32; q.late[i] = (0.5 + 0.5 * rnd(&mut q.rng)) as f32;
             q.sharp[i] = -(0.5 + 0.5 * rnd(&mut q.rng)).max(0.05).ln() as f32;
-            let e = x * ((-(k * p.size).powi(2)).exp() + p.crack); q.kick[i] = e as f32; total[j] += e;
+            let e = x * (-(k * p.size).powi(2)).exp(); q.snap[i] = (x * p.crack) as f32; q.kick[i] = e as f32; total[j] += e;
             q.seed[i] = (rnd(&mut q.rng) * 2e9) as i64 as u32 | 1;
         }
         // what a snap at a place gives to the modes at home there; the spread along the sheet is in `strike_plate`
-        for i in 0..l.len() { q.kick[i] = (2.0 * 3.0 * q.kick[i] as f64 / total[q.near[i] as usize]).sqrt() as f32; } // uniform numbers: variance 1/3
+        for i in 0..l.len() { let t = total[q.near[i] as usize]; for x in [&mut q.kick[i], &mut q.snap[i]] { *x = (2.0 * 3.0 * *x as f64 / t).sqrt() as f32; } } // uniform numbers: variance 1/3
         let nc = n / CH; let f_of = |c: usize| l[(c * CH).min(l.len() - 1)].0;
         let mut b = vec![0usize]; for c in 1..nc { if b.len() < MAX_BANDS && f_of(c) > 1.14 * f_of(*b.last().unwrap()) { b.push(c); } } b.push(nc);
         q.nb = b.len() - 1;
@@ -223,17 +224,18 @@ impl Thunder {
         let dt = STEP as f64 / self.sr; let p = self.p;
         for _ in 0..4 { self.swing(0.25 * dt); }
         // folds that have stored enough snap
-        let mut hit = [0f64; N + 1]; let mut any = false;
+        let (mut hit, mut points) = ([0f64; N + 1], [0f64; N + 1]); let mut any = false;
         let n = self.nz;
         for j in 1..n {
             if self.band.store[j] > self.band.next[j] * p.snap * (self.band.bend[j].powi(2) + p.rest * p.rest) {
                 let e = self.band.store[j]; self.band.store[j] = 0.0; any = true;
                 self.band.next[j] = (-(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-4).ln()).powf(1.5);
                 let r = p.spread / self.dz; let sum: f64 = (1..=n).map(|i| (-((i as f64 - j as f64) / r).powi(2)).exp()).sum();
-                for i in 1..=n { hit[i] += e * (-((i as f64 - j as f64) / r).powi(2)).exp() / sum; }
+                let sharp = (p.focus * self.band.bend[j]).powi(4); let sharp = sharp / (1.0 + sharp);
+                for i in 1..=n { let e = e * (-((i as f64 - j as f64) / r).powi(2)).exp() / sum; hit[i] += e; points[i] += e * sharp; }
             }
         }
-        let hit: [f32; N + 1] = std::array::from_fn(|i| hit[i].sqrt() as f32);
+        let [hit, points]: [[f32; N + 1]; 2] = [hit, points].map(|x| x.map(|e| e.sqrt() as f32));
         let c2 = p.curl * p.curl * 200e9 / 7850.0; let mut k2 = [[0f32; N + 1]; 2];
         for (t, stay) in [0.4 * p.stay, 1.6 * p.stay].into_iter().enumerate() {
             let open = (-dt / stay).exp(); let (f, bend) = (&mut self.band.folds[t], &self.band.bend);
@@ -276,9 +278,9 @@ impl Thunder {
             let push = ((3.0 * ga[i] / k as f64).sqrt()) as f32 * (1.0 / 2147483648.0);
             for c in self.b0[i]..self.b0[i + 1] {
                 let near: &[u8; CH] = self.near[c * CH..(c + 1) * CH].try_into().unwrap();
-                let mut kk = [0f32; CH]; let mut hh = [0f32; CH];
-                for l in 0..CH { let j = near[l] as usize; let i = c * CH + l; let k = k2[0][j] + (k2[1][j] - k2[0][j]) * self.late[i]; kk[l] = k * (self.own[i] + k * tight * self.sharp[i]) * (1.0 + self.stray[i]).max(0.1); } if any { for l in 0..CH { hh[l] = hit[near[l] as usize] * (1.0 / 2147483648.0); } }
-                let (w02, cross, ik, edge, loss , kick) = (lanes(&self.w02, c), lanes(&self.cross, c), lanes(&self.ik, c), lanes(&self.edge, c), lanes(&self.loss, c), lanes(&self.kick, c));
+                let mut kk = [0f32; CH]; let (mut hh, mut pp) = ([0f32; CH], [0f32; CH]);
+                for l in 0..CH { let j = near[l] as usize; let i = c * CH + l; let k = k2[0][j] + (k2[1][j] - k2[0][j]) * self.late[i]; kk[l] = k * (self.own[i] + k * tight * self.sharp[i]) * (1.0 + self.stray[i]).max(0.1); } if any { for l in 0..CH { let j = near[l] as usize; hh[l] = hit[j] * (1.0 / 2147483648.0); pp[l] = points[j] * (1.0 / 2147483648.0); } }
+                let (w02, cross, ik, edge, loss, kick, snap) = (lanes(&self.w02, c), lanes(&self.cross, c), lanes(&self.ik, c), lanes(&self.edge, c), lanes(&self.loss, c), lanes(&self.kick, c), lanes(&self.snap, c));
                 let (y, v) = (lanes_mut(&mut self.y, c), lanes_mut(&mut self.v, c));
                 let (w, o) = (lanes_mut(&mut self.w, c), lanes_mut(&mut self.o, c));
                 let sd: &mut [u32; CH] = (&mut self.seed[c * CH..(c + 1) * CH]).try_into().unwrap();
@@ -297,7 +299,7 @@ impl Thunder {
                     let x = k0 * area; let x = x * x;
                     let sig = (t + (1.0 - t) * edge[l] * r).min(1.0) * x / (1.0 + x);
                     let g = (loss[l] + hold + rad * sig) * dt1 * STEP as f32; let g = give / (1.0 + g + 0.5 * g * g);
-                    let pu = push + kick[l] * hh[l] * std::f32::consts::FRAC_1_SQRT_2;
+                    let pu = push + (kick[l] * hh[l] + snap[l] * pp[l]) * std::f32::consts::FRAC_1_SQRT_2;
                     y[l] = y[l] * g * wn / w[l] + pu * r1[l]; v[l] = v[l] * g + pu * r2[l];
                     w[l] = wn; o[l] = { let z = wn * cut; let z = z * z; heard * (sig / (1.0 + z * z)).sqrt() };
                     let (co, si) = turn(wn * dt1);
