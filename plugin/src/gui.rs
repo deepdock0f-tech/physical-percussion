@@ -807,6 +807,9 @@ mod tests {
         let Ok(path) = std::env::var("GUI_SNAPSHOT") else { return };
         let p = if std::env::var("GUI_EMPTY").is_ok() { PercussionParams::default() } else { full() };
         let fake = Fake; let setter = ParamSetter::new(&fake);
+        // the default set still has instruments that are no longer offered: show the last offered ones in their places
+        let mut rest = KIND_P.iter().rev().filter(|k| k.offered() && !p.slots.iter().any(|s| s.kind.value() == **k)).copied().collect::<Vec<_>>().into_iter();
+        for s in p.slots.iter().filter(|s| s.kind.value().kind().is_some() && !s.kind.value().offered()) { if let Some(k) = rest.next() { set_kind(s, &setter, k); } }
         if std::env::var("GUI_SNARE").is_ok() { set_kind(&p.slots[0], &setter, crate::KindP::Snare); }
         if let Some(k) = std::env::var("GUI_KIND").ok().and_then(|k| k.parse::<usize>().ok()) { set_kind(&p.slots[0], &setter, KIND_P[k]); }
         if std::env::var("GUI_CUSTOM").is_ok() { set(&setter, &p.slots[0].beater, MAX_BEATERS as i32); }

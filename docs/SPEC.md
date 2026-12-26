@@ -347,5 +347,5 @@ CC の番号は固定で、設定では変えられない（決定、2026-12-23�
 1. §3 の奏法を持ち主と確定する。
 2. 物理モデルを楽器ごとに作る。ティンパニ版の膜モデル（モード合成、Hunt–Crossley 接触、手ミュート）を流用しやすい膜の楽器（Gran Cassa、Tomtom、Snare Drum）から始める案。金属（Triangle、シンバル類、Tamtam）は板・棒のモードと非線形（von Kármán）が要るので後。
 3. （済み）GUI。スロットの追加・削除は画面の上で Off と切り替える形にした（2026-12-20）。
-4. マニュアル（docs/manual）。
+4. （済み）マニュアル（`docs/manual/manual.typ` 日本語、`manual_en.typ` 英語。PDF も置く。2026-12-26）。操作仕様を変えたら一緒に直す。
 5. 将来の候補: Tamtam や Triangle の弓奏（arco）。Suspended Cymbal と同じく「押している間鳴り続ける」鍵にする。
