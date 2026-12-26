@@ -267,6 +267,9 @@ impl Module {
     /// Nothing sounds and no roll is running: `tick` would return 0 and change nothing.
     pub fn is_silent(&self) -> bool { self.roll.is_none() && self.held.is_none() && self.model.is_silent() }
 
+    /// `Model::mixtures` of the sample that `tick` just gave.
+    pub fn mixtures(&self) -> [f64; crate::model::MIXTURES] { self.model.mixtures() }
+
     /// One sample (mono, before gain and pan).
     pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64) -> f64 {
         if let Some(r) = self.roll {

@@ -26,6 +26,7 @@ fn recipe(kind: Kind) -> Recipe {
         Kind::Almglocken => Recipe { modes: &[(350.0, 1.0, 0.5), (740.0, 2.0, 0.4)], noise: 0.0, noise_t60: 0.1, noise_lp: 0.5 },
         Kind::SleighBells => Recipe { modes: &[(2600.0, 0.3, 0.4), (6850.0, 0.3, 0.4)], noise: 0.3, noise_t60: 0.3, noise_lp: 0.9 },
         Kind::WindMachine => Recipe { modes: &[(290.0, 0.3, 0.1)], noise: 0.9, noise_t60: 1.0, noise_lp: 0.3 },
+        Kind::ThunderSheet => Recipe { modes: &[(250.0, 1.0, 0.4), (500.0, 1.0, 0.5)], noise: 0.5, noise_t60: 1.0, noise_lp: 0.3 },
         Kind::BellPlates => Recipe { modes: &[(2600.0, 0.3, 0.4), (6850.0, 0.3, 0.4)], noise: 0.3, noise_t60: 0.3, noise_lp: 0.9 },
         Kind::Castanets => Recipe { modes: &[(1700.0, 0.02, 1.0), (4900.0, 0.02, 0.4)], noise: 0.1, noise_t60: 0.01, noise_lp: 0.8 },
         Kind::Woodblocks => Recipe { modes: &[(1000.0, 0.15, 1.0), (2700.0, 0.1, 0.4)], noise: 0.1, noise_t60: 0.01, noise_lp: 0.8 },

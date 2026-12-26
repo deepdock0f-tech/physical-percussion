@@ -59,6 +59,7 @@ pub mod tambourine;
 pub mod tambourine_table;
 pub mod tamtam;
 pub mod tamtam_table;
+pub mod thunder;
 pub mod tomtom;
 pub mod tomtom_table;
 pub mod triangle;
