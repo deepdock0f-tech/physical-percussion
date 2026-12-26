@@ -19,6 +19,7 @@
 //! - `slapstick` (+ `slapstick_table`): the slapstick's physical model (docs/SLAPSTICK.md)
 //! - `almglocken` (+ `almglocken_table`): a herd of cow bells, a physical model (docs/ALMGLOCKEN.md)
 //! - `wind_machine`: the wind machine's physical model (docs/WIND_MACHINE.md)
+//! - `effects`: slapstick, hammer, wind machine and both thunder sheets in one slot
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
@@ -36,6 +37,7 @@ pub mod sleigh_table;
 pub mod cymbal;
 pub mod cymbal_table;
 pub mod early;
+pub mod effects;
 pub mod gran_cassa;
 pub mod gran_cassa_table;
 pub mod hammer;

@@ -68,6 +68,8 @@
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。
 
+Sound Effects は、中の音それぞれに上の表の値（Slapstick、Hammer、Wind Machine、Thunder Sheet）をかける。スロットとしての値は 0。
+
 ## 4. 前と後（ベロシティ 127、8 m、既定の大きさと撥）
 
 ピーク dBFS / 一番大きい 400 ms の LUFS（BS.1770 の K 特性）。

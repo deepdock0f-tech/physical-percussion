@@ -940,6 +940,54 @@ mod tests {
             if key == 1 { let q = run(&mut rack, &rs, &ss, 96000); assert!(q > 0.3 * p); rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 25 } }); run(&mut rack, &rs, &ss, 144000); let q = run(&mut rack, &rs, &ss, 4800); assert!(q < 0.05 * p, "{q} {p}"); }
         } }
     }
+    /// What a slot of `kind` plays (both channels) for the events `ev` = (seconds, message), at 8 m or close up.
+    fn play(kind: Kind, size: u8, distance: f64, secs: f64, ev: &[(f64, Msg)]) -> Vec<f32> {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((kind, size)); let (rs, mut ss) = settings();
+        ss[0].distance = distance; ss[0].pan = -0.9; ss[0].humanize = 0.3;
+        let mut rack = Rack::new(&cfg, SR); let n = (secs * SR) as usize; let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+        for &(t, msg) in ev { rack.push_event(Event { t: (t * SR) as u32, ch: 0, msg }); }
+        rack.process(&rs, &ss, &mut l, &mut r); l.extend(r); l
+    }
+    fn on(key: u8, vel: f32) -> Msg { Msg::NoteOn { key, vel } }
+    fn off(key: u8) -> Msg { Msg::NoteOff { key } }
+    /// (key of the Sound Effects, the instrument, its size, its key there)
+    const PARTS: [(u8, Kind, u8, u8); 8] = [(24, Kind::Slapstick, 0, 24), (26, Kind::Hammer, 1, 24), (29, Kind::WindMachine, 0, 24), (30, Kind::WindMachine, 0, 25),
+        (31, Kind::ThunderSheet, 0, 24), (32, Kind::ThunderSheet, 0, 25), (33, Kind::ThunderSheet, 1, 24), (34, Kind::ThunderSheet, 1, 25)];
+    /// `a` is `b` up to the rounding of the output
+    fn same(a: &[f32], b: &[f32]) -> bool {
+        let top = b.iter().fold(0f32, |m, x| m.max(x.abs()));
+        top > 1e-3 && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5 * top)
+    }
+
+    /// Every key of the Sound Effects sounds as the instrument does in a slot of its own, near and far, CC11 and the hand included;
+    /// the other keys are silent.
+    #[test]
+    fn sound_effects_are_the_instruments_themselves() {
+        for (key, kind, size, own) in PARTS { for distance in [0.0, 8.0] {
+            let ev = |k: u8| [(0.0, on(k, 0.8)), (1.0, Msg::Cc { cc: CC_ROLL_DYN, value: 0.3 }), (2.0, off(k)), (2.2, Msg::Cc { cc: CC_DAMP, value: 0.0 })];
+            assert!(same(&play(Kind::SoundEffects, 1, distance, 3.0, &ev(key)), &play(kind, size, distance, 3.0, &ev(own))), "key {key} at {distance} m");
+        } }
+        assert!(same(&play(Kind::SoundEffects, 0, 8.0, 1.0, &[(0.0, on(26, 1.0))]), &play(Kind::Hammer, 0, 8.0, 1.0, &[(0.0, on(24, 1.0))])), "the hammer's other size");
+        for key in [25, 27, 28, 35] { assert!(play(Kind::SoundEffects, 1, 0.0, 0.5, &[(0.0, on(key, 1.0))]).iter().all(|x| *x == 0.0), "key {key}"); }
+    }
+    /// All of them at once are the sum of the single ones: the wind and both sheets are held side by side, and each ends with its own key.
+    #[test]
+    fn sound_effects_sound_together() {
+        let ev = |k: u8, at: f64, to: f64| vec![(at, on(k, 0.7)), (to, off(k))];
+        let notes = [(30u8, 0.0, 3.0), (32, 0.5, 2.0), (34, 1.0, 2.5), (24, 1.2, 1.3), (26, 1.5, 1.6)];
+        let all: Vec<_> = notes.iter().flat_map(|&(k, a, b)| ev(k, a, b)).collect();
+        let mut sum = vec![0f32; 2 * 4 * SR as usize];
+        for (k, a, b) in notes { for (s, x) in sum.iter_mut().zip(play(Kind::SoundEffects, 1, 8.0, 4.0, &ev(k, a, b))) { *s += x; } }
+        assert!(same(&play(Kind::SoundEffects, 1, 8.0, 4.0, &all), &sum));
+    }
+    /// The slot falls asleep when all its parts have ended.
+    #[test]
+    fn sound_effects_come_to_rest() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::SoundEffects, 1)); let (rs, ss) = settings(); let mut rack = Rack::new(&cfg, SR); assert!(rack.is_idle());
+        for (key, ..) in PARTS { rack.push_event(Event { t: 0, ch: 0, msg: on(key, 0.8) }); } run(&mut rack, &rs, &ss, 48000);
+        for (key, ..) in PARTS { rack.push_event(Event { t: 0, ch: 0, msg: off(key) }); }
+        for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 48000); } } assert!(rack.is_idle());
+    }
     /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
     #[test]
     fn hands_apart_cc() {

@@ -36,9 +36,10 @@ pub enum KindP {
     #[name = "Bell Plates"] BellPlates,
     #[name = "Wind Machine"] WindMachine,
     #[name = "Thunder Sheet"] ThunderSheet,
+    #[name = "Sound Effects"] SoundEffects,
 }
-const KIND_P: [KindP; 18] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
-    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets, KindP::SleighBells, KindP::Almglocken, KindP::BellPlates, KindP::WindMachine, KindP::ThunderSheet];
+const KIND_P: [KindP; 19] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets, KindP::SleighBells, KindP::Almglocken, KindP::BellPlates, KindP::WindMachine, KindP::ThunderSheet, KindP::SoundEffects];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -60,8 +61,12 @@ impl KindP {
             KindP::BellPlates => Some(Kind::BellPlates),
             KindP::WindMachine => Some(Kind::WindMachine),
             KindP::ThunderSheet => Some(Kind::ThunderSheet),
+            KindP::SoundEffects => Some(Kind::SoundEffects),
         }
     }
+    /// Can be put into a slot: not Off, and not an instrument that is now a part of the Sound Effects. Those stay in the list, so that
+    /// a saved project's numbers keep their meaning.
+    fn offered(self) -> bool { self.kind().is_some_and(|k| !k.in_effects()) }
     fn from_kind(k: Option<Kind>) -> Self {
         match k {
             None => KindP::Off,
@@ -82,6 +87,7 @@ impl KindP {
             Some(Kind::BellPlates) => KindP::BellPlates,
             Some(Kind::WindMachine) => KindP::WindMachine,
             Some(Kind::ThunderSheet) => KindP::ThunderSheet,
+            Some(Kind::SoundEffects) => KindP::SoundEffects,
         }
     }
 }

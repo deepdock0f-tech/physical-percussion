@@ -241,3 +241,7 @@ SIMD は `src/simd.rs` に命令で書いた（NEON と SSE）。コンパイラ
 ## 17. Thunder Sheet（2026-12-26）
 
 開発機の1コアに対する平均（`ONLY=Thunder rack_load play`、2 秒、8 m）: 大・小とも約 10 %。Mac では測っていない。揺れ方（大小とも約 3200 個）の高さと損失が揺するたびに変わるので、64 サンプルごとに計算し直し、前後の軌道をなめらかにつなぐ。260 Hz より上は間引いてある（間隔は 6 Hz まで）。鳴り終わると計算も止まる。7版で反射音を7通りの混ぜ方で計算するようにした分も含む。
+
+## 18. Sound Effects（2026-12-26）
+
+Slapstick・Hammer・Wind Machine・Thunder Sheet 大小を1つのスロットに入れたもの（`src/effects.rs`）。鳴っていない音は計算しないので、重さは鳴らしたものの分だけ。開発機の1コアに対する平均（`ONLY="Sound Effects" rack_load play`、2 秒、8 m）: Slapstick 5.3 %、Hammer 5.2 %、風 1.6 %、サンダー大 11.9 %（単独の Thunder Sheet 大は同じ測り方で 11.4 %）。Mac では測っていない。

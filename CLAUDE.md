@@ -40,6 +40,7 @@
 - `src/hammer.rs` — Hammer（マーラーのハンマー）の物理モデル。`src/hammer_table.rs` は `analysis/ham_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/HAMMER.md**、測定は `src/bin/ham_measure.rs`
 - `src/wind_machine.rs` — Wind Machine の物理モデル（クランクで回すドラムと布の摩擦）。説明・出典・分類は **docs/WIND_MACHINE.md**、測定は `src/bin/wind_measure.rs`
 - `src/thunder.rs` — Thunder Sheet（カミナリマシン、大小）の物理モデル（両手で揺する横棒、波打つ鋼の板、低い響きから高い響きへの流れ）。説明・出典・分類は **docs/THUNDER_SHEET.md**、測定は `src/bin/thunder_measure.rs`
+- `src/effects.rs` — Sound Effects。上の Slapstick・Hammer・Wind Machine・Thunder Sheet 大小を1つのスロットに並べるだけ（音のモデルは持たない）
 - `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
@@ -52,12 +53,13 @@
 
 ## 持ち主が決めた操作仕様（変えるときは必ず聞く。詳細は docs/SPEC.md）
 - 鍵 = 何で、どこをどう打つか。CC = 楽器や手の状態。同じ操作を両方に置かない
-- 白鍵 = 単打、黒鍵 = ロール。1オクターブ: C 単打、C# ロール、D・D#・E 空き（鳴らない。Suspended Cymbal だけ D エッジ・D# そのロール）、F/G/A 楽器固有の奏法とそのロール、B 楽器固有の単打（ロールはすべて黒鍵。ロールのない奏法は黒鍵が、ロールだけの奏法は白鍵が鳴らない）。Snare Drum は F オープンリムショット、G クローズドリムショット、A スティックオンスティック、B 枠打ちで、ロールは C# だけ。Suspended Cymbal は G スクラッチ、G# スーパーボール、A# 弓で、この2つの黒鍵はロールでなく、押しているあいだ続く音
+- 白鍵 = 単打、黒鍵 = ロール。1オクターブ: C 単打、C# ロール、D・D#・E 空き（鳴らない。Suspended Cymbal は D エッジ・D# そのロール、Sound Effects は D ハンマー）、F/G/A 楽器固有の奏法とそのロール、B 楽器固有の単打（ロールはすべて黒鍵。ロールのない奏法は黒鍵が、ロールだけの奏法は白鍵が鳴らない）。Snare Drum は F オープンリムショット、G クローズドリムショット、A スティックオンスティック、B 枠打ちで、ロールは C# だけ。Suspended Cymbal は G スクラッチ、G# スーパーボール、A# 弓で、この2つの黒鍵はロールでなく、押しているあいだ続く音
 - Almglocken は鍵 = 鐘（12 鍵に大きさの違う 12 個。すべて単打、ロールなし。群れの表現は DAW で打ち込む。持ち主、2026-12-25）
 - Slapstick は C の単打だけ（ロールも F もなし。持ち主、2026-12-25）
 - Bell Plates は鍵 = 音の高さ（基準ノートから 37 鍵、既定 C2〜C5。すべて単打、ロールなし。持ち主、2026-12-25）
 - Wind Machine は C# 押しているあいだ回す、C ひと押し。ベロシティ = 出だし、CC11 = そのあと（持ち主、2026-12-26）。どちらも音量でなく奏者の手につなぐ（鍵と細部は提案）
 - Thunder Sheet も同じ: C# 押しているあいだ揺する、C ひと揺すり。ベロシティ = 出だし、CC11 = そのあと。膨らんで大きくなる（持ち主、2026-12-26。鍵と細部は提案）。大小は大きさの選択
+- Sound Effects は1つのスロットに Slapstick・Hammer・Wind Machine・Thunder Sheet 大小（持ち主、2026-12-26）: C Slapstick、D Hammer、F/F# 風、G/G# サンダー大、A/A# サンダー小（鍵の場所は提案）。この4つは単独では選べない（上の Slapstick・Wind Machine・Thunder Sheet の行は音のモデルの説明。前に保存したプロジェクトでは単独のまま鳴る）
 - ダンプとミュートは CC64 とスロットのパラメータ mute（ティンパニと同じ。63 以下で手を置く、64 以上で離す。既定は離す）、スナッピーのオン/オフはスロットのパラメータと CC22（docs/SPEC.md §4h）
 - CC の番号は固定（設定で変えられない）: 11 ロールの強さ、19 速さ、20 打点、21 撥、22 スナッピー、23 カスタネットの両手のずれ（提案、2026-12-24）、64 手。画面のタブ Keys はキースイッチの説明だけ
 - 全体の設定は Master（音量）だけ。スロットの画面に全スロット共通の設定を置かない

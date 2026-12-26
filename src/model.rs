@@ -50,6 +50,8 @@ pub trait Model: Send {
     fn pick(&mut self, _note: u8) {}
     /// starts a held sound or changes its strength; None: the key was released (the instrument rings on)
     fn hold(&mut self, _h: Option<Hold>) {}
+    /// the key of held sound `art` was released, where several can sound at once (`Kind::held_place`)
+    fn release(&mut self, _art: u8) { self.hold(None); }
     /// the key of a stroke that takes its time (`Kind::extra_drawn`: the scratch) was released: the tip leaves the metal
     fn lift(&mut self) {}
     /// a hand or cloth stops the instrument (the channel's CC64)
@@ -95,6 +97,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Almglocken => Box::new(crate::almglocken::Almglocken::new(sr)),
         Kind::WindMachine => Box::new(crate::wind_machine::WindMachine::new(sr)),
         Kind::ThunderSheet => Box::new(crate::thunder::Thunder::new(size, sr)),
+        Kind::SoundEffects => Box::new(crate::effects::Effects::new(size, sr)),
         Kind::Tambourine => Box::new(crate::tambourine::Tambourine::new(size, sr)),
     }
 }
