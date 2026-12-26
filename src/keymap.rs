@@ -37,9 +37,9 @@ pub enum KeyAction {
 
 pub const OCTAVE: u8 = 12;
 
-/// Offset of `key` inside the `span` keys starting at `base`, if it is inside (an octave; more for a tuned instrument, `Kind::span`).
-pub fn offset(key: u8, base: u8, span: u8) -> Option<u8> {
-    key.checked_sub(base).filter(|&o| o < span)
+/// Offset of `key` inside the octave starting at `base`, if it is inside.
+pub fn offset(key: u8, base: u8) -> Option<u8> {
+    key.checked_sub(base).filter(|&o| o < OCTAVE)
 }
 
 pub fn key_action(offset: u8) -> KeyAction {
@@ -91,11 +91,11 @@ mod tests {
     }
     #[test]
     fn offsets() {
-        assert_eq!(offset(24, 24, OCTAVE), Some(0));
-        assert_eq!(offset(35, 24, OCTAVE), Some(11));
-        assert_eq!(offset(36, 24, OCTAVE), None);
-        assert_eq!(offset(23, 24, OCTAVE), None);
-        assert_eq!(offset(127, 120, OCTAVE), Some(7));
+        assert_eq!(offset(24, 24), Some(0));
+        assert_eq!(offset(35, 24), Some(11));
+        assert_eq!(offset(36, 24), None);
+        assert_eq!(offset(23, 24), None);
+        assert_eq!(offset(127, 120), Some(7));
     }
     #[test]
     fn names() {

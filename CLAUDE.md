@@ -35,7 +35,7 @@
 - `src/sleigh.rs` — Sleigh Bells の物理モデル（鈴の中の玉を1つずつ動かす）。`src/sleigh_table.rs` は `analysis/sb_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/SLEIGH_BELLS.md**、測定は `src/bin/sb_measure.rs`
 - `src/tambourine.rs` — Tambourine の物理モデル（ジングルを1枚ずつ動かす。振る動きの `Path` は `sleigh.rs` のもの）。`src/tambourine_table.rs` は `analysis/tamb_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/TAMBOURINE.md**、測定は `src/bin/tamb_measure.rs`
 - `src/almglocken.rs` — Almglocken（牛の鈴 12 個、鍵ごとに1個）の物理モデル（鐘と舌の揺れを1つずつ動かす）。`src/almglocken_table.rs` は `analysis/alm_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/ALMGLOCKEN.md**、測定は `src/bin/alm_measure.rs`
-- `src/bell_plate.rs` — Bell Plates の物理モデル（C2〜C5 の 37 枚、鍵 = 音の高さ）。`src/bell_plate_table.rs` は `analysis/bp_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/BELL_PLATE.md**、測定は `src/bin/bp_measure.rs`
+- `src/bell_plate.rs` — Bell Plates の物理モデル（C2〜B2 の 12 枚、鍵 = 音の高さ）。`src/bell_plate_table.rs` は `analysis/bp_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/BELL_PLATE.md**、測定は `src/bin/bp_measure.rs`
 - `src/slapstick.rs` — Slapstick の物理モデル（丁番でつないだ板2枚と、あいだから押し出される空気）。`src/slapstick_table.rs` は `analysis/slap_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/SLAPSTICK.md**、測定は `src/bin/slap_measure.rs`
 - `src/hammer.rs` — Hammer（マーラーのハンマー）の物理モデル。`src/hammer_table.rs` は `analysis/ham_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/HAMMER.md**、測定は `src/bin/ham_measure.rs`
 - `src/wind_machine.rs` — Wind Machine の物理モデル（クランクで回すドラムと布の摩擦）。説明・出典・分類は **docs/WIND_MACHINE.md**、測定は `src/bin/wind_measure.rs`
@@ -56,7 +56,7 @@
 - 白鍵 = 単打、黒鍵 = ロール。1オクターブ: C 単打、C# ロール、D・D#・E 空き（鳴らない。Suspended Cymbal は D エッジ・D# そのロール、Sound Effects は D ハンマー）、F/G/A 楽器固有の奏法とそのロール、B 楽器固有の単打（ロールはすべて黒鍵。ロールのない奏法は黒鍵が、ロールだけの奏法は白鍵が鳴らない）。Snare Drum は F オープンリムショット、G クローズドリムショット、A スティックオンスティック、B 枠打ちで、ロールは C# だけ。Suspended Cymbal は G スクラッチ、G# スーパーボール、A# 弓で、この2つの黒鍵はロールでなく、押しているあいだ続く音
 - Almglocken は鍵 = 鐘（12 鍵に大きさの違う 12 個。すべて単打、ロールなし。群れの表現は DAW で打ち込む。持ち主、2026-12-25）
 - Slapstick は C の単打だけ（ロールも F もなし。持ち主、2026-12-25）
-- Bell Plates は鍵 = 音の高さ（基準ノートから 37 鍵、既定 C2〜C5。すべて単打、ロールなし。持ち主、2026-12-25）
+- Bell Plates は鍵 = 音の高さ（基準ノートから 12 鍵、既定 C2〜B2。すべて単打、ロールなし。持ち主、2026-12-25・26）
 - Wind Machine は C# 押しているあいだ回す、C ひと押し。ベロシティ = 出だし、CC11 = そのあと（持ち主、2026-12-26）。どちらも音量でなく奏者の手につなぐ（鍵と細部は提案）
 - Thunder Sheet も同じ: C# 押しているあいだ揺する、C ひと揺すり。ベロシティ = 出だし、CC11 = そのあと。膨らんで大きくなる（持ち主、2026-12-26。鍵と細部は提案）。大小は大きさの選択
 - Sound Effects は1つのスロットに Slapstick・Hammer・Wind Machine・Thunder Sheet 大小（持ち主、2026-12-26）: C Slapstick、D Hammer、F/F# 風、G/G# サンダー大、A/A# サンダー小。パンは音ごと、音量と距離は共通（持ち主）。この4つは単独では選べない（上の Slapstick・Wind Machine・Thunder Sheet の行は音のモデルの説明。前に保存したプロジェクトでは単独のまま鳴る）
