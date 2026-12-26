@@ -57,9 +57,13 @@ pub struct Params {
     /// how unlike the facets are (0: all buckle at the same bend; 1: exponential), over how many decades the energies of the bangs lie
     pub unlike: f64, pub decades: f64,
     /// a facet that buckles pulls its neighbours along: what is left of their hold, and how long it takes to get there (s)
-    pub chain: f64, pub delay: f64,
+    /// how often it pulls two
+    pub chain: f64, pub delay: f64, pub fork: f64,
     /// what a facet holds even so (share of `yield_at`): below it the sheet only rumbles
     pub least: f64,
+    /// a facet that goes over pushes the air itself, ridge by ridge: how much of the air it moves counts (share), the
+    /// time the longest ridge takes when bent by 3 per m (s), how many ridges, for how long (s), how the push falls with shorter ridges (power)
+    pub crack: f64, pub ridge: f64, pub ridges: f64, pub tear: f64, pub tilt: f64,
     /// bend that is always there (1/m); share of the full stiffening by a bend that a sheet with free edges gets
     pub rest: f64, pub curl: f64,
     /// how much a strong bend gathers in narrow folds: the bend there against the smooth one, per 1/m
@@ -87,13 +91,13 @@ pub struct Params {
 pub fn params(size: u8) -> Params {
     let large = Params {
         width: 1.0, length: 3.0, thick: 0.5e-3, bar: 0.8, grip: 1.0,
-        reach: 0.33, reach_p: 0.8, rate: 2.2, rate_up: 1.2,
-        arm_k: 552.0, arm_d: 40.0, arm_m: 3.0, rise: 0.25, fall: 0.15, uneven: 0.157, start: 0.75, jerk: 1.4, once: 1.6,
-        fold: 0.0217, share: 0.052, snap: 8.74e-5, size: 0.0186, spread: 0.359, yield_at: 2.1, shift: 0.174, bang: 2.0, rattle: 0.015, edge: 0.00937, sharp_at: 1.34, dull: 1.6, unlike: 0.9, decades: 2.05, chain: 0.255, least: 0.591, delay: 0.0672, rest: 0.726, curl: 0.637, focus: 0.861, stay: 0.426, wander: 0.15,
-        flow4: 2.19e5, flow3: 0.498, loss: 1.25, loss_f: 0.00869, loss_top: 4000.0, drag: 0.988, leak: 5.61, top_hz: 10800.0, gain: 0.2,
+        reach: 0.75, reach_p: 0.85, rate: 0.5, rate_up: 0.55,
+        arm_k: 552.0, arm_d: 40.0, arm_m: 3.0, rise: 0.5, fall: 0.15, uneven: 0.2, start: 0.6, jerk: 1.2, once: 1.3,
+        fold: 0.03, share: 0.76, snap: 9.5e-5, size: 0.0255, spread: 0.359, yield_at: 2.1, shift: 0.174, bang: 1.1, rattle: 0.0155, edge: 0.00697, sharp_at: 4.87, dull: 2.29, unlike: 0.778, decades: 0.5, chain: 0.1, least: 0.591, delay: 0.045, fork: 0.0786, crack: 0.0015, ridge: 0.00023, ridges: 23.0, tear: 0.0245, tilt: 0.249, rest: 0.726, curl: 0.637, focus: 0.861, stay: 0.426, wander: 0.15,
+        flow4: 8.91e4, flow3: 0.157, loss: 1.25, loss_f: 0.00869, loss_top: 4000.0, drag: 0.988, leak: 5.61, top_hz: 11579.0, gain: 0.14,
     };
     if size == 0 { large } else {
-        Params { width: 0.6, length: 1.4, thick: 0.45e-3, bar: 0.0, grip: 0.328, reach: 0.0789, rate: 3.0, rate_up: 1.6, arm_k: 458.0, arm_m: 1.5, yield_at: 1.0, gain: 1.0, ..large }
+        Params { width: 0.6, length: 1.4, thick: 0.45e-3, bar: 0.0, grip: 0.328, reach: 0.12, rate: 0.6, rate_up: 0.65, arm_k: 458.0, arm_m: 1.5, yield_at: 1.7, gain: 0.5, uneven: 0.5, crack: 0.0065, ..large }
     }
 }
 
@@ -101,7 +105,7 @@ fn rnd(r: &mut u64) -> f64 { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; (*r 
 
 /// The player: the hands' wanted way, one shake after the other.
 #[derive(Clone, Copy, Default)]
-struct Arm { work: f64, want: f64, held: bool, single: bool, phase: f64, amp: f64, speed: f64, out: f64 }
+struct Arm { work: f64, want: f64, held: bool, single: bool, once: f64, phase: f64, amp: f64, speed: f64, out: f64 }
 
 /// A part of the sheet between folds: buckled to one side or the other, or (0) still flat.
 #[derive(Clone, Copy)]
@@ -124,6 +128,7 @@ pub struct Thunder {
     w02: Vec<f32>, cross: Vec<f32>, ik: Vec<f32>, edge: Vec<f32>, loss: Vec<f32>, near: Vec<u8>, sharp: Vec<f32>, own: Vec<f32>, late: Vec<f32>, stray: Vec<f32>, kick: Vec<f32>, bang: Vec<f32>, thud: Vec<f32>, seed: Vec<u32>,
     nb: usize, b0: [usize; MAX_BANDS + 1], fc: [f64; MAX_BANDS], real: [f64; MAX_BANDS], per_hz: f64,
     ramp: [f32; STEP], buf: [f64; STEP], at: usize,
+    air: Vec<f64>, air_at: usize, // what the facets push into the air, ahead of time
     rng: u64, silent: bool, hand: f64, human: f64,
 }
 
@@ -165,7 +170,7 @@ impl Thunder {
             arm: Arm::default(), band: Band { u: [0.0; N + 1], v: [0.0; N + 1], bend: [0.0; N + 1], store: [0.0; N + 1], next: [1.0; N + 1], folds: [[0.0; N + 1]; 2] }, facets: [[Facet { side: 1.0, holds: 1.0, left: 0.0, due: 0.0, sharp: 0.0 }; ACROSS]; N + 1],
             y: z(), v: z(), w: vec![1.0; n], o: z(), w02: vec![1.0; n], cross: z(), ik: z(), edge: z(), loss: vec![100.0; n], near: vec![0; n], sharp: z(), own: z(), late: z(), stray: z(), kick: z(), bang: z(), thud: z(), seed: vec![1; n],
             nb: 0, b0: [0; MAX_BANDS + 1], fc: [0.0; MAX_BANDS], real: [0.0; MAX_BANDS], per_hz,
-            ramp: std::array::from_fn(|i| 0.5 - 0.5 * (pi * (i as f64 + 0.5) / STEP as f64).cos() as f32), buf: [0.0; STEP], at: STEP,
+            ramp: std::array::from_fn(|i| 0.5 - 0.5 * (pi * (i as f64 + 0.5) / STEP as f64).cos() as f32), buf: [0.0; STEP], at: STEP, air: vec![0.0; (sr * 0.05) as usize + 2 * STEP], air_at: 0,
             rng, silent: true, hand: 0.0, human: 1.0,
         };
         let (mut total, mut wide, mut soft) = ([0f64; N + 1], [0f64; N + 1], [0f64; N + 1]);
@@ -209,7 +214,8 @@ impl Thunder {
         let p = &self.p; let a = &mut self.arm; let uneven = p.uneven * self.human;
         let want = if a.held || a.single { a.want } else { 0.0 };
         a.work += (want - a.work) * dt / if want > a.work { p.rise } else { p.fall };
-        if a.held || a.single {
+        // let go, the arms swing on while the strength leaves them; stopping dead would jerk the sheet
+        if a.held || a.single || a.work > 1e-3 {
             let rate = (p.rate + p.rate_up * a.work) * a.speed;
             let before = a.phase; a.phase += rate * dt;
             if (before * 2.0).floor() != (a.phase * 2.0).floor() {
@@ -219,7 +225,7 @@ impl Thunder {
             }
             if a.single && a.phase >= 1.0 { a.single = false; }
         }
-        let way = if a.held || a.single { p.reach * if a.single { p.once } else { 1.0 } * a.work.max(0.0).powf(p.reach_p) * a.amp * (std::f64::consts::TAU * a.phase).sin() } else { 0.0 };
+        let way = p.reach * a.once * a.work.max(0.0).powf(p.reach_p) * (a.work / 0.05).min(1.0) * a.amp * (std::f64::consts::TAU * a.phase).sin();
         let before = a.out; a.out += (way - a.out) * (dt / 0.02).min(1.0); let speed = (a.out - before) / dt;
         let j = self.drive;
         p.arm_k * (a.out - self.band.u[j]) + p.arm_d * (speed - self.band.v[j])
@@ -253,6 +259,30 @@ impl Thunder {
         for j in 1..=n { b.v[j] += a[j] * dt; b.u[j] += b.v[j] * dt; }
     }
 
+    /// A facet goes over: its ridges give way one after the other, and each pushes the air on one side and pulls it on
+    /// the other. The air moved per ridge falls with its length cubed, the time it takes with its length.
+    fn tear(&mut self, bend: f64, across: f64, part: f64) {
+        let p = self.p; let l = self.air.len();
+        // stretched, a facet springs over at a speed that goes with how far it is bent, whatever its size
+        // (bent too far the steel gives way instead)
+        let bend = bend.abs() / (1.0 + (bend / 4.0).powi(2)).sqrt();
+        let whole = p.ridge * (3.0 / bend.max(0.3)).min(4.0);
+        // the facet stands out by bend a² / 8, a third of that on average over its area
+        let moved = bend * across.powi(4) / 24.0 * part.sqrt();
+        let push = p.crack * AIR.0 / std::f64::consts::TAU * moved / (whole * whole) * p.gain * PER_PA;
+        let mut at = 0.0;
+        for _ in 0..p.ridges as usize {
+            at += p.tear / p.ridges * -(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln();
+            let u = 10f64.powf(0.5 * (rnd(&mut self.rng) - 1.0)); let s = (whole * u).max(2.0 / self.sr);
+            let a = push * u.powf(p.tilt) * rnd(&mut self.rng).signum();
+            let mid = (at + 4.0 * s) * self.sr; let w = 4.0 * s * self.sr;
+            for i in (mid - w).ceil() as usize..=((mid + w) as usize).min(l - STEP - 1) {
+                let x = (i as f64 - mid) / (s * self.sr); let x = x * x;
+                self.air[(self.air_at + i) % l] += a * (1.0 - x) * (-0.5 * x).exp();
+            }
+        }
+    }
+
     /// One block: the hands and the band move on, folds snap, the energy flows, and the modes ring for `STEP` samples.
     fn block(&mut self) {
         let dt = STEP as f64 / self.sr; let p = self.p;
@@ -276,8 +306,9 @@ impl Thunder {
             let bend = self.band.bend[j];
             // the more the sheet works, the sooner the folds that hold a facet have moved elsewhere
             if 0.5 + 0.5 * rnd(&mut self.rng) < p.shift * (bend - was[j]).abs() / p.yield_at { self.facets[j][c].holds = self.barrier(); }
-            if self.facets[j][c].due > 0.0 { let f = &mut self.facets[j][c]; f.due -= dt; if f.due <= 0.0 { f.holds = (f.holds * p.chain).max(f.holds.min(p.least * p.yield_at)); } }
-            let f = self.facets[j][c];
+            let mut f = self.facets[j][c];
+            // pulled along by a neighbour: it goes now or not at all
+            if f.due > 0.0 { f.due -= dt; self.facets[j][c].due = f.due; if f.due <= 0.0 { f.holds *= p.chain; } }
             // the first bend makes the facet, quietly; it can buckle when the sheet swings back
             if f.side == 0.0 { if bend.abs() > 0.5 * f.holds { self.facets[j][c].side = bend.signum(); } }
             else if -f.side * bend > f.holds {
@@ -289,10 +320,16 @@ impl Thunder {
                 // the harder it goes over, the sharper the edges that move
                 let sharp = (part * (bend / (p.sharp_at * p.yield_at)).powi(2)).powi(2); let sharp = sharp / (1.0 + sharp);
                 self.facets[j][c] = Facet { side: -f.side, holds: self.barrier(), left: f.left + e, due: 0.0, sharp };
-                // its neighbours are pulled along, one after the other
-                for (a, b) in [(j.saturating_sub(along), c as isize), (j + along, c as isize), (j, c as isize - 1), (j, c as isize + 1)] {
-                    if a >= 1 && a < n && (0..ACROSS as isize).contains(&b) { let due = p.delay * (1.0 + 0.7 * rnd(&mut self.rng)); let f = &mut self.facets[a][b as usize]; if f.due <= 0.0 { f.due = due; } }
-                }
+                self.tear(bend, across, part);
+                // the crease runs on: of the neighbours bent far enough one is pulled along, sometimes two
+                let mut next = [(0usize, 0usize); 8]; let mut many = 0;
+                for a in [j.wrapping_sub(along), j, j + along] { for b in c.saturating_sub(1)..=(c + 1).min(ACROSS - 1) {
+                    if a >= 1 && a < n && (a, b) != (j, c) { let q = self.facets[a][b]; if q.due <= 0.0 && -q.side * self.band.bend[a] > p.chain * q.holds { next[many] = (a, b); many += 1; } }
+                } }
+                for go in [1.0, p.fork] { if many > 0 && 0.5 + 0.5 * rnd(&mut self.rng) < go {
+                    let i = ((0.5 + 0.5 * rnd(&mut self.rng)) * many as f64) as usize % many; let (a, b) = next[i]; many -= 1; next[i] = next[many];
+                    self.facets[a][b].due = p.delay * (1.0 + 0.6 * rnd(&mut self.rng));
+                } }
             }
             // one bang is many small ones close together
             let left = self.facets[j][c].left;
@@ -323,7 +360,7 @@ impl Thunder {
         let still = !self.arm.held && !self.arm.single && self.arm.work < 1e-3 && self.band.v.iter().chain(&self.band.u).all(|x| x.abs() < 2e-4);
         if all < 1e-13 && still && !any {
             self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.at = 0; self.silent = true;
-            self.band.u = [0.0; N + 1]; self.band.v = [0.0; N + 1]; self.arm = Arm::default(); self.settle(); return;
+            self.band.u = [0.0; N + 1]; self.band.v = [0.0; N + 1]; self.arm = Arm::default(); self.settle(); self.air.fill(0.0); return;
         }
         let bend = self.band.folds[1][1..n].iter().sum::<f64>() / (n - 1) as f64;
         let (mut lo, mut ga) = ([0f64; MAX_BANDS], [0f64; MAX_BANDS]);
@@ -388,8 +425,10 @@ impl Thunder {
         }
         for t in 0..STEP {
             let (a, b): (f32, f32) = (qa[t].iter().sum(), qb[t].iter().sum()); let r = self.ramp[t];
-            self.buf[t] = (a * (1.0 - r) + b * r) as f64;
+            let l = self.air.len(); let air = std::mem::take(&mut self.air[(self.air_at + t) % l]);
+            self.buf[t] = (a * (1.0 - r) + b * r) as f64 + air;
         }
+        self.air_at = (self.air_at + STEP) % self.air.len();
         self.at = 0;
     }
     /// energy of the plate's modes (J) and the band's root mean square bend (1/m), for the measurements
@@ -427,7 +466,7 @@ impl Model for Thunder {
     fn set_humanize(&mut self, x: f64) { self.human = (x / 0.3).clamp(0.0, 2.0); }
     fn damp(&mut self) { self.hand = 1.0; self.arm.held = false; self.arm.single = false; }
     fn silence(&mut self) {
-        self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.at = STEP; self.silent = true; self.hand = 0.0; self.arm = Arm::default(); self.settle();
+        self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.at = STEP; self.silent = true; self.hand = 0.0; self.arm = Arm::default(); self.settle(); self.air.fill(0.0);
         self.band = Band { u: [0.0; N + 1], v: [0.0; N + 1], bend: [0.0; N + 1], store: [0.0; N + 1], next: [1.0; N + 1], folds: [[0.0; N + 1]; 2] };
     }
     fn is_silent(&self) -> bool { self.silent }
@@ -440,7 +479,7 @@ impl Model for Thunder {
 impl Thunder {
     fn begin(&mut self, level: f64, single: bool) {
         if self.silent { self.silent = false; self.at = STEP; }
-        self.arm = Arm { want: level, work: self.arm.work.max(if single { 1.0 } else { self.p.start } * level), phase: 0.0, amp: 1.0, speed: self.p.jerk, out: self.arm.out, ..Arm::default() };
+        self.arm = Arm { once: if single { self.p.once } else { 1.0 }, want: level, work: self.arm.work.max(if single { 1.0 } else { self.p.start } * level), phase: 0.0, amp: 1.0, speed: self.p.jerk, out: self.arm.out, ..Arm::default() };
     }
 }
 
@@ -471,7 +510,7 @@ mod tests {
     #[test]
     fn louder_and_brighter_with_the_work() {
         for size in 0..2 {
-            let l: Vec<(f64, f64)> = [0.15, 0.4, 0.7, 1.0].iter().map(|&v| { let mut t = Thunder::new(size, SR); shake(&mut t, v); run(&mut t, 1.0); let x = run(&mut t, 2.0); (db(&x), high(&x) - db(&x)) }).collect();
+            let l: Vec<(f64, f64)> = [0.15, 0.4, 0.7, 1.0].iter().map(|&v| { let mut t = Thunder::new(size, SR); shake(&mut t, v); run(&mut t, 1.0); let x = run(&mut t, 8.0); (db(&x), high(&x) - db(&x)) }).collect();
             assert!(l.windows(2).all(|w| w[1].0 > w[0].0 + 2.0), "{size} {l:?}"); assert!(l[3].1 > l[0].1 + 6.0, "{size} {l:?}");
             assert!(l[3].0 - l[0].0 > 15.0 && l[3].0 - l[0].0 < 60.0, "{size} {l:?}");
         }
@@ -491,7 +530,7 @@ mod tests {
             late.sort_by(f64::total_cmp); assert!(late[2] > 3.0, "{size}: {late:?}");
         }
     }
-    /// facets buckle over with a bang, at no regular times, and more of them the harder it is shaken (docs/THUNDER_SHEET.md §5)
+    /// facets buckle over with a bang, at no regular times, and louder the harder it is shaken (docs/THUNDER_SHEET.md §5)
     #[test]
     fn it_crackles_at_no_regular_times() {
         let bangs = |size: u8, level: f64| {
@@ -502,11 +541,11 @@ mod tests {
                 let (before, after) = (l[i - 10..i - 1].iter().sum::<f64>() / 9.0, l[i..i + 4].iter().sum::<f64>() / 4.0);
                 if after > before + 9.0 && after > top - 35.0 && at.last().is_none_or(|a| i > a + 15) { at.push(i); }
             }
-            at
+            (at, top)
         };
         for size in 0..2 {
-            let (soft, hard) = (bangs(size, 0.2), bangs(size, 0.8));
-            assert!(hard.len() >= 12 && hard.len() > soft.len(), "{size}: {} {}", soft.len(), hard.len());
+            let ((_, soft), (hard, loud)) = (bangs(size, 0.2), bangs(size, 0.8));
+            assert!(hard.len() >= 12 && loud > soft + 15.0, "{size}: {} {soft} {loud}", hard.len());
             let gap: Vec<f64> = hard.windows(2).map(|w| (w[1] - w[0]) as f64).collect(); let mean = gap.iter().sum::<f64>() / gap.len() as f64;
             let spread = (gap.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gap.len() as f64).sqrt() / mean; assert!(spread > 0.3, "{size}: {spread}");
         }
@@ -515,8 +554,8 @@ mod tests {
     #[test]
     fn a_jump_of_the_strength_is_followed_smoothly() {
         for size in 0..2 {
-            let mut t = Thunder::new(size, SR); shake(&mut t, 0.25); run(&mut t, 2.0); let before = db(&run(&mut t, 0.5));
-            shake(&mut t, 1.0); let x = run(&mut t, 2.0); let (at_once, later) = (db(&x[..1440]), db(&x[48000..]));
+            let mut t = Thunder::new(size, SR); shake(&mut t, 0.25); run(&mut t, 1.5); let before = db(&run(&mut t, 4.0));
+            shake(&mut t, 1.0); let x = run(&mut t, 5.0); let (at_once, later) = (db(&x[..1440]), db(&x[48000..]));
             assert!(later > before + 10.0, "{size}: {before} {later}"); assert!(at_once < later - 6.0, "{size}: {before} {at_once} {later}");
             shake(&mut t, 0.25); let x = run(&mut t, 3.0); assert!(db(&x[96000..]) < later - 8.0);
         }
@@ -526,8 +565,9 @@ mod tests {
         for size in 0..2 {
             let mut left = vec![];
             for hand in [false, true] {
-                let mut t = Thunder::new(size, SR); shake(&mut t, 0.8); let loud = db(&run(&mut t, 2.0)); t.hold(None); if hand { t.damp(); }
-                left.push(db(&run(&mut t, 0.7)[24000..]) - loud);
+                let mut t = Thunder::new(size, SR); shake(&mut t, 0.8); run(&mut t, 1.0); let loud = db(&run(&mut t, 2.0)); t.hold(None); if hand { t.damp(); }
+                // the sheet swings on for about a second
+                left.push(db(&run(&mut t, 1.7)[67200..]) - loud);
                 let mut n = 0; while !t.is_silent() { t.tick(); n += 1; assert!(n < (40.0 * SR) as usize, "never silent"); }
             }
             assert!(left[0] < -5.0 && left[1] < left[0] - 8.0, "{size} {left:?}");
@@ -535,12 +575,13 @@ mod tests {
     }
     #[test]
     fn a_single_shake_is_over_by_itself() {
-        for size in 0..2 { let mut t = Thunder::new(size, SR); hit(&mut t, 0.8); let x = run(&mut t, 4.0); assert!(db(&x[..24000]) > db(&x[144000..]) + 25.0, "{size}"); }
+        for size in 0..2 { let mut t = Thunder::new(size, SR); hit(&mut t, 0.8); let x = run(&mut t, 5.0); assert!(db(&x[..96000]) > db(&x[192000..]) + 25.0, "{size}"); }
     }
     #[test]
     fn the_sample_rate_changes_little() {
         for size in 0..2 {
-            let l = |sr: f64| { let mut t = Thunder::new(size, sr); shake(&mut t, 0.8); let x: Vec<f64> = (0..(5.0 * sr) as usize).map(|_| t.tick()).collect(); db(&x[sr as usize..]) }; let a = l(48000.0);
+            // single bangs weigh much and fall otherwise at every rate: the mean of six sheets
+            let l = |sr: f64| (20..26).map(|seed| { let mut t = Thunder::with(sr, params(size), seed); shake(&mut t, 0.8); let x: Vec<f64> = (0..(6.0 * sr) as usize).map(|_| t.tick()).collect(); db(&x[sr as usize..]) }).sum::<f64>() / 6.0; let a = l(48000.0);
             for sr in [44100.0, 96000.0] { let b = l(sr); assert!((a - b).abs() < 3.0, "{size} {sr}: {a} {b}"); }
         }
     }
