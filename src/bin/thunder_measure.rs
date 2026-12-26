@@ -2,6 +2,7 @@
 //!
 //!     cargo run --release --bin thunder_measure -- out.wav size=0 secs=8 hit=0.1,100 roll=start,length,velocity cc=time,value ...
 //! dist=8: played in a slot of the rack (C, C#, CC11, CC64), stereo, at this distance (m), with the plugin's level.
+//! mallet=start,length,energy: a roll of soft mallets that swells and fades (J a stroke), to compare the sheet alone.
 //! sr=48000; TRACE=1: energy, bend and the hands' place every 50 ms; any value of `thunder::params` by its name.
 use percussion_core::keymap::Art;
 use percussion_core::kind::Kind;
@@ -36,12 +37,12 @@ fn main() {
     let mut p = params(size);
     macro_rules! set { ($($f:ident)*) => { $( if let Some(v) = get(stringify!($f)) { p.$f = v; } )* } }
     if let Some(v) = get("size_m") { p.size = v; }
-    set!(width length thick bar grip reach reach_p rate rate_up arm_k arm_d arm_m rise fall uneven start jerk once fold share snap spread yield_at shift bang rattle edge sharp_at dull unlike decades chain delay fork least crack ridge ridges tear tilt loss_top rest curl focus broad apart stay wander flow4 flow3 loss loss_f drag leak top_hz gain);
+    set!(width length thick bar reach reach_p rate rate_up arm_k arm_d arm_m rise fall uneven twist start jerk once fold share snap spread yield_at shift bang rattle edge unlike decades chain delay fork least rest curl dent patch glow broad apart stay wander flow4 flow3 flow2 far loss drag leak low_hz top_hz gain);
     // (sample, what, value)
     let mut ev: Vec<(usize, u8, f64)> = vec![]; let at = |t: f64| (t * sr) as usize;
     for s in &a { if let Some((k, v)) = s.split_once('=') {
         let v: Vec<f64> = v.split(',').filter_map(|x| x.parse().ok()).collect();
-        match k { "hit" => ev.push((at(v[0]), 0, v[1])), "roll" => { ev.push((at(v[0]), 1, v[2])); ev.push((at(v[0] + v[1]), 2, 0.0)); } "cc" => ev.push((at(v[0]), 1, v[1])), "damp" => ev.push((at(v[0]), 3, 0.0)), _ => {} }
+        match k { "hit" => ev.push((at(v[0]), 0, v[1])), "roll" => { ev.push((at(v[0]), 1, v[2])); ev.push((at(v[0] + v[1]), 2, 0.0)); } "cc" => ev.push((at(v[0]), 1, v[1])), "mallet" => for i in 0..(v[1] * 12.0) as usize { let u = i as f64 / (v[1] * 12.0); ev.push((at(v[0] + i as f64 / 12.0), 4, v[2] * (std::f64::consts::PI * u).sin().powi(4))); }, "damp" => ev.push((at(v[0]), 3, 0.0)), _ => {} }
     } }
     if let Some(d) = get("dist") {
         let k = Kind::ThunderSheet; let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((k, size)); let mut rack = Rack::new(&cfg, sr);
@@ -71,7 +72,7 @@ fn main() {
     for i in 0..n {
         for e in ev.iter().filter(|e| e.0 == i) { let l = e.2 / 127.0; match e.1 {
             0 => t.strike(Stroke { art: Art::Hit, vel: l, in_roll: false, roll_interval: 0.0, position: 0.5, beater: Kind::Tamtam.beaters()[0], muffle: false, hand: false }),
-            1 => t.hold(Some(Hold { art: Hold::ROLL, level: l })), 2 => t.hold(None), _ => t.damp() } }
+            1 => t.hold(Some(Hold { art: Hold::ROLL, level: l })), 2 => t.hold(None), 4 => t.mallet(e.2), _ => t.damp() } }
         if trace && i % 2400 == 0 { let s = t.state(); println!("{:.2} E {:.2e} J, bend {:.2} /m, hand {:+.3} m", i as f64 / sr, s.0, s.1, s.2); }
         x.push(t.tick());
     }

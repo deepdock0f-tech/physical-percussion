@@ -316,8 +316,8 @@ impl Kind {
             Kind::Almglocken => &[s!("12 bells", 20.0, 1.0)],
             Kind::BellPlates => &[s!("C2 – C5", 88.0, 1.0)],
             Kind::WindMachine => &[s!("75 cm drum", 75.0, 1.0)],
-            // the length of the sheet
-            Kind::ThunderSheet => &[s!("Large, hung", 300.0, 1.0), s!("Small, hand-held", 140.0, 1.0)],
+            // the width of the sheet
+            Kind::ThunderSheet => &[s!("Large, hung", 100.0, 1.0), s!("Small, hand-held", 60.0, 1.0)],
             // what is struck: a thick block lying on a box (the owner's pictures), or the top of a large box itself (Boston)
             Kind::Hammer => &[s!("Block on a box", 64.0, 1.0), s!("Large box", 122.0, 1.0)],
         }
@@ -365,7 +365,7 @@ impl Kind {
             Kind::BellPlates => -3.0,
             Kind::WindMachine => 0.0,
             // computed; set so that the large sheet stays unclipped (docs/THUNDER_SHEET.md §8)
-            Kind::ThunderSheet => -7.0,
+            Kind::ThunderSheet => 3.0,
             // a hard shake or stroke computes to 108 to 112 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
             Kind::Tambourine => -2.0,
         }
