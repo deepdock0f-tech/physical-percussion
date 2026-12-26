@@ -320,7 +320,7 @@ impl Kind {
             Kind::BellPlates => &[s!("C2 – C5", 88.0, 1.0)],
             Kind::WindMachine => &[s!("75 cm drum", 75.0, 1.0)],
             // the width of the sheet
-            Kind::ThunderSheet => &[s!("Large, hung", 100.0, 1.0), s!("Small, hand-held", 60.0, 1.0)],
+            Kind::ThunderSheet => &[s!("Large, hung", 100.0, 1.0), s!("Small, hand-held", 50.0, 1.0)],
             // what is struck: a thick block lying on a box (the owner's pictures), or the top of a large box itself (Boston)
             Kind::Hammer => &[s!("Block on a box", 64.0, 1.0), s!("Large box", 122.0, 1.0)],
         }

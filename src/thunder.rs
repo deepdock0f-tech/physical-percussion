@@ -7,10 +7,12 @@
 //!   slow waves only: the edges that move are round.
 //! - The plate's own modes (flat steel, thousands of them) take that up. Large bending couples them: the energy climbs to higher and
 //!   higher ones (wave turbulence, as in `cymbal`), which takes time: the sound swells and brightens. All highs come from this.
+//! - The small sheet's facets are small enough to be heard by themselves for a moment as they buckle (`Pop`): it crackles.
 //! - A bent sheet is a stiffer sheet, and sends slow waves out better: the sound comes in lumps as the waves run down.
 //!
 //! The sheet's values were fitted to a recording of a 1.0 x 1.2 m sheet played with soft mallets, the hands' to what the owner
-//! said of the version before (rarer, bigger bolts; docs/THUNDER_SHEET.md §4b); the owner has not judged the sound yet.
+//! said of the version before (rarer, bigger bolts for the large one, a higher crackle for the small one; docs/THUNDER_SHEET.md §4b, §4c). The owner has
+//! accepted the large one, and not judged this small one yet.
 //!
 //! `new` allocates; everything else does not.
 
@@ -66,6 +68,9 @@ pub struct Params {
     pub chain: f64, pub delay: f64, pub fork: f64,
     /// what a facet holds even so (share of `yield_at`): below it the sheet only rumbles
     pub least: f64,
+    /// a small facet between creases also rings by itself, until its energy has run off into the sheet, and is heard at once:
+    /// how loud (Pa at 1 m per root of a joule; 0: not worked out), its lowest pitch (Hz), how long that rings (s)
+    pub pop: f64, pub pitch: f64, pub dry: f64,
     /// bend that is always there (1/m); share of the full stiffening by a bend that a sheet with free edges gets
     pub rest: f64, pub curl: f64,
     /// dents and creases: each place has a bend of its own (1/m, standard deviation), so that no two flatten at the same moment
@@ -97,19 +102,21 @@ pub struct Params {
     pub gain: f64,
 }
 
-/// The steel, its folds and the arms are the same for both sizes, and were fitted to one recording.
+/// The steel is the same for both sizes, and was fitted to one recording. The owner has accepted the large one (2026-12-26): leave it as it is.
 pub fn params(size: u8) -> Params {
     let large = Params {
         width: 1.0, length: 3.0, thick: 0.5e-3, bar: 0.8, grip: 1.0,
         reach: 0.34, reach_p: 0.6, rate: 0.4, rate_up: 0.35,
         arm_k: 552.0, arm_d: 40.0, arm_m: 3.0, rise: 0.5, fall: 0.15, uneven: 0.571, brake: 14.0, twist: 0.281, start: 0.969, jerk: 1.4, once: 0.8,
-        fold: 0.0498, share: 0.06, snap: 5.33e-5, size: 0.0492, spread: 0.454, yield_at: 1.6, shift: 0.0975, bang: 5.0, rattle: 0.0173, edge: 0.0265, unlike: 0.832, decades: 0.964, chain: 0.0816, least: 0.591, delay: 0.035, fork: 0.852, rest: 0.63, curl: 0.1, dent: 0.307, patch: 0.02, glow: 2.51, broad: 0.128, apart: 0.116, stay: 0.0205, wander: 0.0279,
+        fold: 0.0498, share: 0.06, snap: 5.33e-5, size: 0.0492, spread: 0.454, yield_at: 1.6, shift: 0.0975, bang: 5.0, rattle: 0.0173, edge: 0.0265, unlike: 0.832, decades: 0.964, chain: 0.0816, least: 0.591, delay: 0.035, fork: 0.852, pop: 0.0, pitch: 1500.0, dry: 0.004, rest: 0.63, curl: 0.1, dent: 0.307, patch: 0.02, glow: 2.51, broad: 0.128, apart: 0.116, stay: 0.0205, wander: 0.0279,
         flow4: 1.1e7, flow3: 0.05, flow2: 21400.0, far: 0.684, loss: 2.4, drag: 1.54, leak: 19.0, low_hz: 395.0, top_hz: 12000.0, gain: 0.3,
     };
     if size == 0 { large } else {
         Params {
-            width: 0.6, length: 1.4, thick: 0.45e-3, bar: 0.0, grip: 0.0, arm_k: 458.0, arm_m: 1.5, once: 1.2, gain: 0.2,
-            bang: 3.0, yield_at: 1.6, share: 0.08, reach: 0.125, reach_p: 0.55, rate: 1.07, rate_up: 0.624, chain: 0.0798, fork: 0.816, delay: 0.0352, decades: 1.72, unlike: 0.546, glow: 1.26, uneven: 0.939, drag: 1.99, brake: 9.65, shift: 0.05, ..large
+            width: 0.5, length: 1.1, thick: 0.35e-3, bar: 0.0, grip: 0.0, arm_k: 458.0, arm_m: 1.5, once: 1.2, gain: 0.2,
+            reach: 0.16, reach_p: 0.55, rate: 0.85, rate_up: 0.5, uneven: 0.939, drag: 1.99, brake: 9.65, glow: 1.26,
+            share: 0.0585, yield_at: 1.4, shift: 0.108, bang: 1.43, rattle: 0.00755, edge: 0.00895, unlike: 0.451, decades: 0.933, chain: 0.05, delay: 0.022, fork: 1.0,
+            pop: 127.0, pitch: 1500.0, dry: 0.00397, ..large
         }
     }
 }
@@ -123,6 +130,12 @@ struct Arm { work: f64, want: f64, held: bool, single: bool, once: f64, phase: f
 /// A part of the sheet between folds: buckled to one side or the other, or (0) still flat.
 #[derive(Clone, Copy)]
 struct Facet { side: f64, holds: f64, left: f64, due: f64 }
+
+/// The ringing of a facet that has just buckled: its lowest three modes, each a turning pair that dies away.
+#[derive(Clone, Copy, Default)]
+struct Pop { lane: usize, left: u32, y: [[f32; 2]; 3], turn: [[f32; 2]; 3] }
+/// most that ring at a time
+const POPS: usize = 16;
 
 /// facets across the width
 const ACROSS: usize = 4;
@@ -147,6 +160,7 @@ pub struct Thunder {
     nb: usize, b0: [usize; MAX_BANDS + 1], fc: [f64; MAX_BANDS], real: [f64; MAX_BANDS], per_hz: f64,
     ramp: [f32; STEP], buf: [f64; STEP], parts: [[f32; 8]; STEP], at: usize,
     shape: [f64; N + 1], // how much a mode feels the bend so many places away
+    pops: [Pop; POPS],
     dents: Places,
     rng: u64, silent: bool, hand: f64, human: f64,
 }
@@ -196,7 +210,7 @@ impl Thunder {
             nb: 0, b0: [0; MAX_BANDS + 1], fc: [0.0; MAX_BANDS], real: [0.0; MAX_BANDS], per_hz,
             ramp: std::array::from_fn(|i| 0.5 - 0.5 * (pi * (i as f64 + 0.5) / STEP as f64).cos() as f32), buf: [0.0; STEP], parts: [[0.0; 8]; STEP], at: STEP,
             shape: std::array::from_fn(|i| (-0.5 * (i as f64 * p.length / nz as f64 / p.broad).powi(2)).exp() + 1e-9),
-            dents: NIL, rng, silent: true, hand: 0.0, human: 1.0,
+            dents: NIL, pops: [Pop::default(); POPS], rng, silent: true, hand: 0.0, human: 1.0,
         };
         let (mut total, mut wide) = ([0f64; ALL], [0f64; ALL]);
         for (i, &(f, k, cross, x)) in l.iter().enumerate() {
@@ -331,6 +345,7 @@ impl Thunder {
                 // with the size of the facet against the thickness
                 let e = p.bang * 0.5 * self.d * bend * bend * (0.024 * bend * across * across / p.thick).powi(2) * across * across * part;
                 self.facets[j][c] = Facet { side: -f.side, holds: self.barrier(), left: f.left + e, due: 0.0 };
+                if p.pop > 0.0 { self.pop(e, part); }
                 // the crease runs on: of the neighbours bent far enough one is pulled along, sometimes two
                 let mut next = [(0usize, 0usize); 8]; let mut many = 0;
                 for a in [j.wrapping_sub(along), j, j + along] { for b in c.saturating_sub(1)..=(c + 1).min(ACROSS - 1) {
@@ -445,7 +460,31 @@ impl Thunder {
             self.buf[t] = (a * (1.0 - r) + b * r) as f64;
             for l in 0..8 { self.parts[t][l] = qa[t][l] * (1.0 - r) + qb[t][l] * r; }
         }
+        for q in &mut self.pops { if q.left > 0 {
+            q.left -= 1;
+            for t in 0..STEP {
+                let mut x = 0.0;
+                for (y, c) in q.y.iter_mut().zip(&q.turn) { x += y[1]; *y = [c[0] * y[0] - c[1] * y[1], c[1] * y[0] + c[0] * y[1]]; }
+                self.buf[t] += x as f64; self.parts[t][q.lane] += x;
+            }
+        } }
         self.at = 0;
+    }
+    /// A facet with this much energy (J) buckles and rings; `part` is its size among the facets (energy, up to 1): small ones ring higher.
+    fn pop(&mut self, energy: f64, part: f64) {
+        let p = self.p; let mut any = || 0.5 + 0.5 * rnd(&mut self.rng);
+        let low = p.pitch * part.powf(-0.12) * 2f64.powf(any() - 0.5); let loud = p.pop * energy.sqrt() * p.gain * PER_PA;
+        let mut q = Pop { lane: (8.0 * any()) as usize % 8, ..Pop::default() }; let mut longest = 0f64;
+        // a curved plate with uneven edges: its modes are in no simple ratio
+        for (i, ratio) in [1.0, 1.45 + 0.4 * any(), 2.2 + 0.8 * any()].into_iter().enumerate() {
+            let f = low * ratio; if f > 0.4 * self.sr { continue; }
+            let dies = p.dry / ratio.sqrt(); longest = longest.max(dies);
+            let (si, co) = (std::f64::consts::TAU * f / self.sr).sin_cos(); let g = (-1.0 / (dies * self.sr)).exp();
+            q.turn[i] = [(g * co) as f32, (g * si) as f32]; q.y[i] = [(loud * (0.6 + 0.8 * any()) / ratio.sqrt()) as f32, 0.0];
+        }
+        q.left = (9.0 * longest * self.sr / STEP as f64).ceil() as u32;
+        // the one nearest its end gives way
+        if let Some(old) = self.pops.iter_mut().min_by_key(|q| q.left) { *old = q; }
     }
     /// One stroke of a soft mallet with this energy (J): it gives only to the slow modes. For the measurements (docs/THUNDER_SHEET.md §4).
     pub fn mallet(&mut self, energy: f64) {
@@ -489,7 +528,7 @@ impl Model for Thunder {
     fn set_humanize(&mut self, x: f64) { self.human = (x / 0.3).clamp(0.0, 2.0); }
     fn damp(&mut self) { self.hand = 1.0; self.arm.held = false; self.arm.single = false; }
     fn silence(&mut self) {
-        self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.parts = [[0.0; 8]; STEP]; self.at = STEP; self.silent = true; self.hand = 0.0; self.arm = Arm::default(); self.settle();
+        self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.parts = [[0.0; 8]; STEP]; self.at = STEP; self.silent = true; self.hand = 0.0; self.arm = Arm::default(); self.pops = [Pop::default(); POPS]; self.settle();
         self.band = Band::FLAT;
     }
     /// every eighth mode goes together; the mixtures add the eight with the signs of the Walsh functions, all of which are
@@ -578,6 +617,18 @@ mod tests {
             let gap: Vec<f64> = at.windows(2).map(|w| (w[1] - w[0]) as f64).collect(); let mean = gap.iter().sum::<f64>() / gap.len() as f64;
             let spread = (gap.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gap.len() as f64).sqrt() / mean; assert!(spread > 0.25, "{size}: {spread}");
         }
+    }
+    /// the small sheet crackles: facets buckle one soon after the other, each with a sudden rise of the upper middle; the large one rolls
+    #[test]
+    fn the_small_sheet_crackles_and_the_large_one_does_not() {
+        let rises = [0u8, 1].map(|size| (0..3u8).map(|seed| {
+            let mut t = Thunder::with(SR, params(size), 30 + seed); shake(&mut t, 0.85); run(&mut t, 1.0); let x = run(&mut t, 10.0);
+            let l: Vec<f64> = x.chunks(144).map(high).collect(); // every 3 ms
+            let (mut n, mut i) = (0, 5);
+            while i < l.len() { if l[i] > l[i - 5..i - 1].iter().sum::<f64>() / 4.0 + 6.0 { n += 1; i += 3; } else { i += 1; } }
+            n
+        }).sum::<usize>());
+        assert!(rises[1] >= 60 && rises[1] > 2 * rises[0], "{rises:?}"); // in 30 s
     }
     /// the sheet alone, stroked by soft mallets: a harder roll is brighter, and the highs come after the lows (docs/THUNDER_SHEET.md §4)
     #[test]
