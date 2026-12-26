@@ -87,6 +87,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::BellPlates => Box::new(crate::bell_plate::BellPlates::new(sr)),
         Kind::SleighBells => Box::new(crate::sleigh::Sleigh::new(sr)),
         Kind::Almglocken => Box::new(crate::almglocken::Almglocken::new(sr)),
+        Kind::ThunderSheet => Box::new(crate::thunder::Thunder::new(size, sr)),
         Kind::Tambourine => Box::new(crate::tambourine::Tambourine::new(size, sr)),
     }
 }

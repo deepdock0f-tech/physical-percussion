@@ -875,6 +875,29 @@ mod tests {
         for i in 0..60u8 { rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + i * 5 % 12, vel: 1.0 } }); p = p.max(run(&mut rack, &rs, &ss, 4800)); }
         assert!(p < 0.95, "{p}");
     }
+    /// The Thunder Sheet in a slot: C is one shake, C# lasts as long as its key, the other keys are silent. The shaking begins with the
+    /// velocity, whatever CC11 said before, and follows CC11 once it moves.
+    #[test]
+    fn thunder_sheet_in_a_slot() {
+        let loud = |cc: Option<f32>, vel: f32, later: Option<f32>| {
+            let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::ThunderSheet, 1)); let (rs, ss) = settings(); let mut rack = Rack::new(&cfg, SR);
+            if let Some(v) = cc { rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: CC_ROLL_DYN, value: v } }); run(&mut rack, &rs, &ss, 64); }
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 25, vel } }); run(&mut rack, &rs, &ss, 48000);
+            if let Some(v) = later { rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: CC_ROLL_DYN, value: v } }); }
+            run(&mut rack, &rs, &ss, 72000); run(&mut rack, &rs, &ss, 48000)
+        };
+        let (soft, hard) = (loud(None, 0.2, None), loud(None, 0.9, None));
+        assert!(hard > 4.0 * soft, "{soft} {hard}");
+        assert_eq!(loud(Some(1.0), 0.2, None), soft); assert_eq!(loud(Some(0.1), 0.9, None), hard);
+        let up = loud(None, 0.2, Some(0.9)); assert!(up > 0.4 * hard, "{up} {hard}");
+        let down = loud(None, 0.9, Some(0.2)); assert!(down < 0.5 * hard, "{down} {hard}");
+        for size in 0..2 { for key in 0..12u8 {
+            let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::ThunderSheet, size)); let (rs, mut ss) = settings(); ss[0].distance = 0.0; let mut rack = Rack::new(&cfg, SR);
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, 48000);
+            assert!(if key < 2 { p > 0.02 && p < 0.95 } else { p == 0.0 }, "size {size} key {key}: {p}");
+            if key == 1 { let q = run(&mut rack, &rs, &ss, 96000); assert!(q > 0.3 * p); rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 25 } }); run(&mut rack, &rs, &ss, 144000); let q = run(&mut rack, &rs, &ss, 4800); assert!(q < 0.05 * p, "{q} {p}"); }
+        } }
+    }
     /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
     #[test]
     fn hands_apart_cc() {

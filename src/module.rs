@@ -192,7 +192,8 @@ impl Module {
             // an instrument without rolls (the hammer) leaves C# silent
             KeyAction::Play { art: Art::Hit, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art: Art::Hit, roll: true } if self.kind.roll_held() => {
-                self.held = Some((key, Hold::ROLL, vel, vel));
+                // what CC11 stood at before the note does not count where the velocity is to last until it moves
+                self.held = Some((key, Hold::ROLL, vel, if self.kind.holds_velocity() { ch.roll_dyn.unwrap_or(vel) } else { vel }));
                 self.model.hold(Some(Hold { art: Hold::ROLL, level: vel }));
                 self.strokes += 1; self.last_vel = vel;
             }
