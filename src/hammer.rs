@@ -77,7 +77,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Params { speed: 9.0, speed_e: 1.2, vary: 0.04, pitch: 0.02, roll: 0.02, crown: 100.0, wood: 4.0e9, lambda: 0.2, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
-            eta_box: 0.1, eta_block: 0.04, eta_fall: -0.4, edge_k: 5.0e7, edge_loss: 8e-4, eta_deck: 0.2, lift: 3.5, lift_f: 1500.0, slap: 2.5, slap_t: 1.0e-4, hand: 60.0, gain: 0.0141 }
+            eta_box: 0.03, eta_block: 0.04, eta_fall: 0.0, edge_k: 5.0e7, edge_loss: 8e-4, eta_deck: 0.2, lift: 2.2, lift_f: 1500.0, slap: 1.5, slap_t: 1.0e-4, hand: 60.0, gain: 0.0141 }
     }
 }
 
@@ -364,6 +364,13 @@ mod tests {
     fn has_weight_without_a_hall() {
         let mut t = Hammer::with(1, SR, still()); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.1);
         let l = 10.0 * (energy(&x[960..1920]) / 0.02 / (energy(&x) / 0.1)).log10(); assert!(l > -7.0, "{l:.1} dB");
+    }
+    #[test]
+    fn keeps_sounding_after_the_blow() {
+        // 400 Hz to 1.5 kHz, 15 to 30 ms after the blow against its first 15 ms: a body, not a click (docs/HAMMER.md §16)
+        let mut t = Hammer::with(1, SR, still()); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.03);
+        let n = x.len() / 2; let l = 10.0 * (band(&x[n..], 400.0, 1500.0) / band(&x[..n], 400.0, 1500.0)).log10();
+        println!("{l:.1} dB"); assert!(l > -8.0, "{l:.1} dB");
     }
     /// no line stands out of the sound that is left after the blow: that is what made it sound like metal (docs/HAMMER.md §13)
     #[test]
