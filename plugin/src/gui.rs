@@ -146,7 +146,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
     }
 }
 
-const KIND_NAMES: [&str; 17] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Almglocken", "Bell Plates", "Thunder Sheet"];
+const KIND_NAMES: [&str; 18] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Almglocken", "Bell Plates", "Wind Machine", "Thunder Sheet"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -245,8 +245,8 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
     let row = |off: usize| -> (String, String) {
         if kind == percussion_core::kind::Kind::Almglocken { let (w, f) = percussion_core::almglocken::bell(off); return (format!("{w:.0} cm bell"), format!("lowest tone about {f:.0} Hz")); }
         match off {
-            0 => (if kind.is_shaken() { "Shake once" } else { "Hit" }.into(), hit.into()),
-            1 if kind.has_roll() => (if kind.is_shaken() { "Shake" } else { "Roll" }.into(), roll.into()),
+            0 => (if kind.is_cranked() { "Push" } else if kind.is_shaken() { "Shake once" } else { "Hit" }.into(), hit.into()),
+            1 if kind.has_roll() => (if kind.is_cranked() { "Turn" } else if kind.is_shaken() { "Shake" } else { "Roll" }.into(), roll.into()),
             5 | 7 | 9 | 11 => { let i = (off as u8 - 5) / 2; if kind.extra_has_single(i) { (kind.extra_names()[i as usize].into(), kind.extra_about(i).into()) } else { Default::default() } }
             2 if kind.extra_has_single(4) => (kind.extra_names()[4].into(), kind.extra_about(4).into()),
             3 | 6 | 8 | 10 => {
@@ -512,12 +512,12 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     divider(ui);
                     if !kind.is_tuned() {
                     ui.horizontal(|ui| {
-                        if !kind.is_shaken() { ui.label(with_cc("Roll speed", 13.5, true, Some(CC_ROLL_SPEED))); ui.add_space(14.0); }
+                        if !kind.is_cranked() && !kind.is_shaken() { ui.label(with_cc("Roll speed", 13.5, true, Some(CC_ROLL_SPEED))); ui.add_space(14.0); }
                         if kind.has_roll() {
-                            ui.label(with_cc(if kind.is_shaken() { "Shaking strength" } else { "Roll strength" }, 11.5, false, Some(CC_ROLL_DYN)));
+                            ui.label(with_cc(if kind.is_cranked() { "Turning speed" } else if kind.is_shaken() { "Shaking strength" } else { "Roll strength" }, 11.5, false, Some(CC_ROLL_DYN)));
                         }
                     });
-                    if !kind.is_shaken() { ui.horizontal(|ui| {
+                    if !kind.is_cranked() && !kind.is_shaken() { ui.horizontal(|ui| {
                         let tips = ["Strokes per second (the knob)", "Strokes per beat of the host tempo", "The knob's speed at middle dynamics, faster when louder"];
                         let cur = sl.roll_mode.value();
                         for (i, n) in ["Free", "Tempo sync", "Linked"].iter().enumerate() {
@@ -540,13 +540,13 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         ui.spacing_mut().item_spacing.x = 4.0;
                         KNOB_CELL.with(|c| c.set(84.0));
                         // the snare's position at its top is Auto (the spot follows the dynamics, docs/SPEC.md §4b)
-                        if kind.is_shaken() {} // nothing is struck
+                        if kind.is_cranked() || kind.is_shaken() {} // nothing is struck
                         else if kind == percussion_core::kind::Kind::Snare && sl.position.value() as f64 >= percussion_core::snare::POSITION_AUTO {
                             knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)), kind.default_position() as f32);
                         } else {
                             knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, None, kind.default_position() as f32);
                         }
-                        if kind.is_tuned() || kind.is_shaken() {} // no rolls
+                        if kind.is_tuned() || kind.is_cranked() || kind.is_shaken() {} // no rolls
                         else if sl.roll_mode.value() == crate::RollModeP::Sync {
                             let t = format!("{} (sync)", DIV_NAMES[sl.roll_div.value() as usize]);
                             knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, Some((t, false)), kind.default_roll_rate() as f32);

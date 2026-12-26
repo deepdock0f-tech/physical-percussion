@@ -24,6 +24,8 @@ pub enum Kind {
     Almglocken,
     /// tuned aluminium plates hung from cords, C2 to C5: church bells in the distance (Mahler, R. Strauss)
     BellPlates,
+    /// a slatted drum turned with a crank under a stretched cloth (R. Strauss, Don Quixote and Eine Alpensinfonie)
+    WindMachine,
     /// a thin sheet of steel, hung up or held, shaken by its edge (R. Strauss, Eine Alpensinfonie)
     ThunderSheet,
 }
@@ -57,10 +59,11 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 16] = [
+pub const ALL: [Kind; 17] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
     Kind::Hammer, Kind::Castanets, Kind::SleighBells, Kind::Almglocken, Kind::BellPlates,
+    Kind::WindMachine,
     Kind::ThunderSheet,
 ];
 
@@ -82,6 +85,7 @@ impl Kind {
             Kind::SleighBells => "Sleigh Bells",
             Kind::Almglocken => "Almglocken",
             Kind::BellPlates => "Bell Plates",
+            Kind::WindMachine => "Wind Machine",
             Kind::ThunderSheet => "Thunder Sheet",
         }
     }
@@ -121,6 +125,8 @@ impl Kind {
             Kind::Almglocken => ["", "", "", "", ""],
             // every key is a plate of its own (`span`)
             Kind::BellPlates => ["", "", "", "", ""],
+            // C one push, C# turned as long as the key is held
+            Kind::WindMachine => ["", "", "", "", ""],
             // C one shake, C# shaken as long as the key is held
             Kind::ThunderSheet => ["", "", "", "", ""],
         }
@@ -142,15 +148,19 @@ impl Kind {
     /// or earlier when the key is released (owner 2026-12-23: a scratch cannot go on like a roll).
     pub fn extra_drawn(self, i: u8) -> bool { matches!(self, Kind::SuspCymbal | Kind::Tamtam) && i == 1 }
 
-    /// The roll (C#) is one sound that lasts as long as the key is held, not a series of strokes: the Piatti's plates rubbed together.
-    pub fn roll_held(self) -> bool { matches!(self, Kind::Piatti | Kind::ThunderSheet) }
+    /// The roll (C#) is one sound that lasts as long as the key is held, not a series of strokes: the Piatti's plates rubbed together,
+    /// the wind machine's crank turned, the thunder sheet shaken.
+    pub fn roll_held(self) -> bool { matches!(self, Kind::Piatti | Kind::WindMachine | Kind::ThunderSheet) }
 
-    /// A held sound begins with the note's velocity and keeps it until CC11 moves; a value that came before the note does not count
-    /// (proposal 2026-12-26). The model turns the jump into a movement of the player.
-    pub fn holds_velocity(self) -> bool { self == Kind::ThunderSheet }
+    /// Turned with a crank: no strokes, so no roll speed, strike position or beater; CC11 is how fast the player means to turn it.
+    pub fn is_cranked(self) -> bool { self == Kind::WindMachine }
 
-    /// Nothing is struck: the hands keep the instrument itself moving. No strike position, no roll speed.
+    /// Nothing is struck: the hands keep the instrument itself moving, so no strike position and no roll speed; CC11 is how hard they shake.
     pub fn is_shaken(self) -> bool { self == Kind::ThunderSheet }
+
+    /// A held sound begins with the note's velocity and keeps it until the channel's CC11 moves: what CC11 stood at before the
+    /// note does not count (the first strength is the velocity, what comes after it CC11; proposal 2026-12-26).
+    pub fn holds_velocity(self) -> bool { matches!(self, Kind::WindMachine | Kind::ThunderSheet) }
 
     /// The hand (CC64) waits for the key: what is played rings as usual while its key is held and is stopped when the key is
     /// released (owner 2026-12-23: the plates go to the chest; quick passages are then written with the note lengths alone).
@@ -181,6 +191,7 @@ impl Kind {
             Kind::Almglocken => ("one bell on each key, the largest on C", ""),
             Kind::SleighBells => ("hanging down; the other hand strikes the hand that holds it", "hanging down, turned quickly to and fro"),
             Kind::BellPlates => ("one plate per key, a semitone apart", ""),
+            Kind::WindMachine => ("one push of the crank, then it runs out", "the crank turned as long as the key is held; CC11: how fast"),
             Kind::ThunderSheet => ("one shake, to and fro", "shaken as long as the key is held"),
         }
     }
@@ -272,6 +283,8 @@ impl Kind {
             Kind::SleighBells => &[b!("Sleigh bells", 0.9, 2.1, 4.0)],
             // the iron clapper in each bell
             Kind::Almglocken => &[b!("Clappers", 1.0, 130.0, 16.0)],
+            // the cloth over the slats
+            Kind::WindMachine => &[b!("Cloth", 0.3, 100.0, 50.0)],
             // fitted to the owner's recordings (docs/BELL_PLATE.md §5)
             Kind::BellPlates => &[b!("Rubber hammer", 0.52, 600.0, 35.0), b!("Covered disc", 0.48, 1500.0, 60.0), b!("Hard hammer", 0.80, 200.0, 20.0), b!("Small mallet", 0.58, 70.0, 15.0)],
             Kind::ThunderSheet => &[b!("Hands", 0.2, 3000.0, 40.0)],
@@ -302,6 +315,7 @@ impl Kind {
             // width of the largest bell
             Kind::Almglocken => &[s!("12 bells", 20.0, 1.0)],
             Kind::BellPlates => &[s!("C2 – C5", 88.0, 1.0)],
+            Kind::WindMachine => &[s!("75 cm drum", 75.0, 1.0)],
             // the length of the sheet
             Kind::ThunderSheet => &[s!("Large, hung", 300.0, 1.0), s!("Small, hand-held", 140.0, 1.0)],
             // what is struck: a thick block lying on a box (the owner's pictures), or the top of a large box itself (Boston)
@@ -317,7 +331,7 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4, Kind::BellPlates => -0.95, Kind::ThunderSheet => -0.9,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4, Kind::BellPlates => -0.95, Kind::WindMachine => -0.9, Kind::ThunderSheet => -0.9,
         }
     }
 
@@ -349,6 +363,7 @@ impl Kind {
             // Sleigh Bells and the Tambourine (estimate, class D; docs/ALMGLOCKEN.md §6)
             Kind::Almglocken => -13.0,
             Kind::BellPlates => -3.0,
+            Kind::WindMachine => 0.0,
             // computed; set so that the large sheet stays unclipped (docs/THUNDER_SHEET.md §8)
             Kind::ThunderSheet => -7.0,
             // a hard shake or stroke computes to 108 to 112 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
@@ -401,11 +416,11 @@ impl Kind {
     /// The base note a new slot starts at: C1, or the lowest note of the bell plates, so that every key sounds as written.
     pub fn default_base(self) -> u8 { if self == Kind::BellPlates { crate::bell_plate_table::LOW } else { 24 } }
 
-    /// Whether a hand can stop the instrument at all (CC64). None reaches all the sleigh bells or all the Almglocken.
-    pub fn takes_hand(self) -> bool { !matches!(self, Kind::SleighBells | Kind::Almglocken) }
+    /// Whether a hand can stop the instrument at all (CC64). None reaches all the sleigh bells or all the Almglocken; the wind machine stops when the key is released.
+    pub fn takes_hand(self) -> bool { !matches!(self, Kind::SleighBells | Kind::Almglocken | Kind::WindMachine) }
 
     /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells | Kind::Almglocken | Kind::ThunderSheet)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells | Kind::Almglocken | Kind::WindMachine | Kind::ThunderSheet)
     }
 }

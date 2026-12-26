@@ -100,6 +100,7 @@ pub struct Module {
     sr: f64,
     roll: Option<Roll>,
     /// a held sound (`Kind::extra_held`): its key, articulation, the note's velocity, the strength last told to the model
+    /// (`Kind::holds_velocity`: the CC11 the note found, so that only a change of it is told)
     held: Option<(u8, u8, f64, f64)>,
     /// the keys that are down (one bit per MIDI key) and play something, for `Kind::hand_waits`
     down: u128,
@@ -192,8 +193,8 @@ impl Module {
             // an instrument without rolls (the hammer) leaves C# silent
             KeyAction::Play { art: Art::Hit, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art: Art::Hit, roll: true } if self.kind.roll_held() => {
-                // what CC11 stood at before the note does not count where the velocity is to last until it moves
-                self.held = Some((key, Hold::ROLL, vel, if self.kind.holds_velocity() { ch.roll_dyn.unwrap_or(vel) } else { vel }));
+                let seen = if self.kind.holds_velocity() { ch.roll_dyn.unwrap_or(vel) } else { vel };
+                self.held = Some((key, Hold::ROLL, vel, seen));
                 self.model.hold(Some(Hold { art: Hold::ROLL, level: vel }));
                 self.strokes += 1; self.last_vel = vel;
             }

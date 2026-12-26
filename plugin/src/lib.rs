@@ -34,10 +34,11 @@ pub enum KindP {
     #[name = "Sleigh Bells"] SleighBells,
     Almglocken,
     #[name = "Bell Plates"] BellPlates,
+    #[name = "Wind Machine"] WindMachine,
     #[name = "Thunder Sheet"] ThunderSheet,
 }
-const KIND_P: [KindP; 17] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
-    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets, KindP::SleighBells, KindP::Almglocken, KindP::BellPlates, KindP::ThunderSheet];
+const KIND_P: [KindP; 18] = [KindP::Off, KindP::GranCassa, KindP::Snare, KindP::Tomtom, KindP::Triangle, KindP::SuspCymbal,
+    KindP::Piatti, KindP::Tamtam, KindP::Slapstick, KindP::Woodblocks, KindP::Tambourine, KindP::Hammer, KindP::Castanets, KindP::SleighBells, KindP::Almglocken, KindP::BellPlates, KindP::WindMachine, KindP::ThunderSheet];
 impl KindP {
     fn kind(self) -> Option<Kind> {
         match self {
@@ -57,6 +58,7 @@ impl KindP {
             KindP::SleighBells => Some(Kind::SleighBells),
             KindP::Almglocken => Some(Kind::Almglocken),
             KindP::BellPlates => Some(Kind::BellPlates),
+            KindP::WindMachine => Some(Kind::WindMachine),
             KindP::ThunderSheet => Some(Kind::ThunderSheet),
         }
     }
@@ -78,6 +80,7 @@ impl KindP {
             Some(Kind::SleighBells) => KindP::SleighBells,
             Some(Kind::Almglocken) => KindP::Almglocken,
             Some(Kind::BellPlates) => KindP::BellPlates,
+            Some(Kind::WindMachine) => KindP::WindMachine,
             Some(Kind::ThunderSheet) => KindP::ThunderSheet,
         }
     }

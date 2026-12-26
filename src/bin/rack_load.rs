@@ -111,6 +111,7 @@ fn playing() {
         (Kind::SleighBells, "slap", 24, false, 0, true), (Kind::SleighBells, "shake", 25, true, 0, true), (Kind::SleighBells, "shake, upright", 30, true, 0, true),
         (Kind::ThunderSheet, "large, one shake", 24, false, 0, true), (Kind::ThunderSheet, "large, shaken", 25, true, 0, true), (Kind::ThunderSheet, "small, shaken", 25, true, 1, true),
         (Kind::Almglocken, "largest bell", 24, false, 0, true), (Kind::Almglocken, "smallest bell", 35, false, 0, true),
+        (Kind::WindMachine, "push", 24, false, 0, true), (Kind::WindMachine, "turned", 25, true, 0, true),
         (Kind::Tambourine, "stroke", 24, false, 0, true), (Kind::Tambourine, "shake", 25, true, 0, true), (Kind::Tambourine, "thumb roll", 30, true, 0, true),
     ] {
         let label = format!("{} {name}", kind.name());
