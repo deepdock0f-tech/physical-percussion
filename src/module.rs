@@ -28,6 +28,8 @@ pub struct SlotSettings {
     /// where the instrument stands across the stage, seen from the audience: -1 (left) ..= 1 (right) = ±3 m
     /// (as physical-timpani); the direct sound is panned by the angle it is seen at from `distance`
     pub pan: f64,
+    /// the same for each of the Sound Effects (in the order of `effects::KINDS`), in place of `pan`
+    pub part_pan: [f64; crate::effects::PARTS],
     /// listener's distance (m, 0..10; below early::CLOSE_D the close microphone, docs/SPEC.md §4g)
     pub distance: f64,
     pub roll_mode: RollSpeed,
@@ -60,7 +62,7 @@ pub struct SlotSettings {
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, spread: crate::castanets::DEFAULT_SPREAD, mute: 127, humanize: 0.3, distance_level: false }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, part_pan: crate::effects::default_pans(), distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, spread: crate::castanets::DEFAULT_SPREAD, mute: 127, humanize: 0.3, distance_level: false }
     }
 }
 
@@ -273,6 +275,11 @@ impl Module {
 
     /// `Model::mixtures` of the sample that `tick` just gave.
     pub fn mixtures(&self) -> [f64; crate::model::MIXTURES] { self.model.mixtures() }
+
+    /// `Model::part`, `Model::part_silent` and `Model::part_mixtures`.
+    pub fn part(&self, i: usize) -> f64 { self.model.part(i) }
+    pub fn part_silent(&self, i: usize) -> bool { self.model.part_silent(i) }
+    pub fn part_mixtures(&self, i: usize) -> [f64; crate::model::MIXTURES] { self.model.part_mixtures(i) }
 
     /// One sample (mono, before gain and pan).
     pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64) -> f64 {

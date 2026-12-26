@@ -71,6 +71,11 @@ pub trait Model: Send {
     /// The sample just returned by `tick` as the walls and the floor hear it, `MIXTURES` times with the instrument's parts mixed
     /// otherwise (only where `Kind::is_wide`): as loud as `tick`'s, but like it in nothing else.
     fn mixtures(&self) -> [f64; MIXTURES] { [0.0; MIXTURES] }
+    /// Where a slot's sounds stand apart on the stage (`Kind::SoundEffects`): what sound `i` put into the sample just returned by `tick`,
+    fn part(&self, _i: usize) -> f64 { 0.0 }
+    /// whether it is silent, and its `mixtures`
+    fn part_silent(&self, _i: usize) -> bool { true }
+    fn part_mixtures(&self, _i: usize) -> [f64; MIXTURES] { [0.0; MIXTURES] }
     /// nothing sounds: `tick` returns 0 and changes nothing until the next `strike` (the rack then skips the slot)
     fn is_silent(&self) -> bool { false }
     /// the listener's distance (m, docs/SPEC.md §4g): a model with a near field changes its sound (no allocation)

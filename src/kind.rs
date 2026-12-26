@@ -136,7 +136,7 @@ impl Kind {
             Kind::WindMachine => ["", "", "", "", ""],
             // C one shake, C# shaken as long as the key is held
             Kind::ThunderSheet => ["", "", "", "", ""],
-            // C is the slapstick; the order of `effects::Effects`' parts (proposal 2026-12-26)
+            // C is the slapstick; the order of `effects::Effects`' parts (keys: owner 2026-12-26)
             Kind::SoundEffects => ["Wind: one push", "Thunder, large: one shake", "Thunder, small: one shake", "", "Hammer"],
         }
     }
@@ -168,7 +168,7 @@ impl Kind {
     pub fn is_cranked(self) -> bool { self == Kind::WindMachine }
 
     /// so large that its parts reach the listener over the floor and the walls on different ways (`Model::mixtures`)
-    pub fn is_wide(self) -> bool { matches!(self, Kind::ThunderSheet | Kind::SoundEffects) }
+    pub fn is_wide(self) -> bool { self == Kind::ThunderSheet }
 
     /// Nothing is struck: the hands keep the instrument itself moving, so no strike position and no roll speed; CC11 is how hard they shake.
     pub fn is_shaken(self) -> bool { self == Kind::ThunderSheet }
@@ -358,7 +358,9 @@ impl Kind {
         match self {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
-            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4, Kind::BellPlates => -0.95, Kind::WindMachine => -0.9, Kind::ThunderSheet => -0.9, Kind::SoundEffects => -0.9,
+            Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4, Kind::BellPlates => -0.95, Kind::WindMachine => -0.9, Kind::ThunderSheet => -0.9,
+            // not used: every part has its own (`effects::default_pans`)
+            Kind::SoundEffects => -0.9,
         }
     }
 

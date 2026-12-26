@@ -140,6 +140,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.mute, kind.default_mute() as i32);
         // the same for every instrument: the parameter's own default
         for p in [&sl.gain, &sl.distance, &sl.humanize, &sl.custom_hardness, &sl.custom_mass, &sl.custom_radius] { set(setter, p, p.default_plain_value()); }
+        for p in sl.part_pans() { set(setter, p, p.default_plain_value()); }
         for p in [&sl.muffle, &sl.distance_level] { set(setter, p, p.default_plain_value()); }
         set(setter, &sl.roll_mode, sl.roll_mode.default_plain_value());
         set(setter, &sl.roll_div, sl.roll_div.default_plain_value());
@@ -218,6 +219,7 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
     for (x, y) in [(&a.size, &b.size), (&a.base, &b.base), (&a.beater, &b.beater), (&a.mute, &b.mute)] { set(setter, y, x.value()); }
     for (x, y) in [(&a.gain, &b.gain), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position), (&a.humanize, &b.humanize),
         (&a.spread, &b.spread), (&a.custom_hardness, &b.custom_hardness), (&a.custom_mass, &b.custom_mass), (&a.custom_radius, &b.custom_radius)] { set(setter, y, x.value()); }
+    for (x, y) in a.part_pans().into_iter().zip(b.part_pans()) { set(setter, y, x.value()); }
     set(setter, &b.roll_mode, a.roll_mode.value());
     set(setter, &b.roll_div, a.roll_div.value());
     set(setter, &b.muffle, a.muffle.value());
@@ -565,7 +567,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             ui.spacing_mut().item_spacing.y = 3.0;
                             ui.set_min_width(ui.available_width().min(140.0));
                             ui.label(RichText::new("Spatial").size(13.0).strong().color(ACCENT));
-                            ui.label(RichText::new(format!("Pan {}", sl.pan.normalized_value_to_string(sl.pan.unmodulated_normalized_value(), true))).size(11.5).color(Color32::LIGHT_GRAY));
+                            ui.label(RichText::new(if effects { "Pan for each sound".to_string() } else { format!("Pan {}", sl.pan.normalized_value_to_string(sl.pan.unmodulated_normalized_value(), true)) }).size(11.5).color(Color32::LIGHT_GRAY));
                             ui.label(RichText::new(format!("Distance {}", sl.distance.normalized_value_to_string(sl.distance.unmodulated_normalized_value(), true))).size(11.5).color(Color32::LIGHT_GRAY));
                             if ui.add(egui::Label::new(RichText::new("Open tab »").size(12.0).color(ACCENT)).sense(Sense::click())).clicked() { tab = Tab::Spatial; }
                         }); });
@@ -601,9 +603,12 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     });
                 }
                 Tab::Spatial => {
+                    if effects { ui.label(RichText::new("Pan").size(13.5).strong()); }
                     ui.horizontal_top(|ui| {
                         KNOB_CELL.with(|c| c.set(96.0));
-                        knob_t(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None, None, kind.default_pan() as f32);
+                        if effects {
+                            for (name, p) in crate::PART_NAMES.iter().zip(sl.part_pans()) { knob(ui, RichText::new(*name).size(11.5), p, setter, 48.0, None); }
+                        } else { knob_t(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None, None, kind.default_pan() as f32); }
                         ui.vertical(|ui| {
                             knob(ui, RichText::new("Distance").size(11.5), &sl.distance, setter, 48.0, None);
                             let mut b = sl.distance_level.value();

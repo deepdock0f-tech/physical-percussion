@@ -6,7 +6,7 @@ use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 use nice_plug_egui::{create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use percussion_core::castanets::{DEFAULT_SPREAD, SPREAD_MAX};
-use percussion_core::keymap;
+use percussion_core::{effects, keymap};
 use percussion_core::kind::{Kind, MAX_BEATERS, MAX_SIZES};
 use percussion_core::module::{RollSpeed, SlotSettings};
 use percussion_core::rack::{Event, Msg, Rack, RackSettings, SlotConfig, MAX_SLOTS};
@@ -116,6 +116,9 @@ impl DivP {
     }
 }
 
+/// The Sound Effects' parts, in the order of `effects::KINDS`.
+const PART_NAMES: [&str; effects::PARTS] = ["Slapstick", "Hammer", "Wind", "Large thunder", "Small thunder"];
+
 /// One slot of the rack. Only `kind` rebuilds the slot; everything else applies at once.
 #[derive(Params)]
 pub struct SlotParams {
@@ -133,6 +136,17 @@ pub struct SlotParams {
     /// where the instrument stands across the stage (−100 % left .. +100 % right = ±3 m, seen from the audience)
     #[id = "pan"]
     pub pan: FloatParam,
+    /// the same for each of the Sound Effects, in place of `pan`
+    #[id = "panslap"]
+    pub pan_slapstick: FloatParam,
+    #[id = "panham"]
+    pub pan_hammer: FloatParam,
+    #[id = "panwind"]
+    pub pan_wind: FloatParam,
+    #[id = "panthl"]
+    pub pan_thunder_large: FloatParam,
+    #[id = "panths"]
+    pub pan_thunder_small: FloatParam,
     /// the listener's distance (m), as physical-timpani's Distance
     #[id = "dist"]
     pub distance: FloatParam,
@@ -179,7 +193,9 @@ impl SlotParams {
         // the beater's displayed name depends on the slot's instrument: kept here, updated when the instrument changes
         let kind_now = Arc::new(AtomicU8::new(KindP::from_kind(kind) as u8));
         let (kw, kr, ks) = (kind_now.clone(), kind_now.clone(), kind_now);
+        let part_pan = |i: usize| FloatParam::new(format!("Slot {n} pan {}", PART_NAMES[i].to_lowercase()), effects::default_pans()[i] as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01);
         Self {
+            pan_slapstick: part_pan(0), pan_hammer: part_pan(1), pan_wind: part_pan(2), pan_thunder_large: part_pan(3), pan_thunder_small: part_pan(4),
             kind: EnumParam::new(format!("Slot {n} instrument"), KindP::from_kind(kind)).non_automatable()
                 .with_callback(Arc::new(move |k: KindP| kw.store(k as u8, Ordering::Relaxed))),
             size: IntParam::new(format!("Slot {n} size"), cfg.map_or(0, |c| c.1 as i32), IntRange::Linear { min: 0, max: MAX_SIZES as i32 - 1 }).non_automatable()
@@ -221,12 +237,15 @@ impl SlotParams {
                 .with_value_to_string(Arc::new(|v| if v < 0.02 { "center".into() } else if v > 0.995 { "edge (snare: Auto)".into() } else if v > 0.98 { "edge".into() } else if (v - 0.5).abs() < 0.005 { "normal".into() } else { format!("{v:.2}") })),
         }
     }
+    /// The Sound Effects' pans, in the order of `effects::KINDS`.
+    fn part_pans(&self) -> [&FloatParam; effects::PARTS] { [&self.pan_slapstick, &self.pan_hammer, &self.pan_wind, &self.pan_thunder_large, &self.pan_thunder_small] }
     fn settings(&self) -> SlotSettings {
         SlotSettings {
             channel: (self.channel.value() - 1).clamp(0, 15) as u8,
             base: self.base.value().clamp(0, 116) as u8,
             gain: 10f64.powf(self.gain.value() as f64 / 20.0),
             pan: self.pan.value() as f64,
+            part_pan: self.part_pans().map(|p| p.value() as f64),
             distance: self.distance.value() as f64,
             roll_mode: match self.roll_mode.value() { RollModeP::Free => RollSpeed::Free, RollModeP::Sync => RollSpeed::Sync, RollModeP::Linked => RollSpeed::Linked },
             roll_rate: self.roll_rate.value() as f64,
@@ -478,7 +497,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 21 + 1);
+        assert_eq!(ids.len(), MAX_SLOTS * 26 + 1);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal
