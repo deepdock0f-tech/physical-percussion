@@ -1,6 +1,6 @@
 //! Bell plates: a physical model. docs/BELL_PLATE.md has the reasoning, the sources and the class of every value.
 //!
-//! - 37 aluminium plates (C2 to C5), each hung from two cords. Their free vibrations, the sound these send out and what that costs
+//! - 12 aluminium plates (C2 to B2: the low bells; owner 2026-12-26), each hung from two cords. Their free vibrations, the sound these send out and what that costs
 //!   them are worked out beforehand (`bell_plate_table`, from analysis/bp_modes.py).
 //! - The mallet is a ball with a head that stiffens as it is pressed in. The force follows from both: the plate gives way and throws it back.
 //! - While the mallet pushes, the plate also moves as a whole. That sends out a short thump, which belongs to the stroke (`Thump`).
@@ -196,6 +196,9 @@ impl Voice {
 
 pub struct BellPlates { p: Params, sr: f64, over: usize, voices: Vec<Voice>, pick: usize, press: f64, want: f64, count: u32, rng: u64 }
 
+/// For the screen: the length and width (cm) and the thickness (mm) of the plate on a key
+pub fn plate(key: usize) -> [f32; 3] { let [l, w, h] = PLATE[key.min(PLATES - 1)].size; [l * 100.0, w * 100.0, h * 1000.0] }
+
 impl BellPlates {
     pub fn new(sr: f64) -> Self { Self::with(sr, Params::default()) }
     pub fn with(sr: f64, p: Params) -> Self {
@@ -254,7 +257,7 @@ mod tests {
 
     #[test]
     fn stays_finite_and_below_full_scale() {
-        for sr in [44100.0, 96000.0] { for b in 0..4 { for pos in [0.0, 0.5, 1.0] { for note in (0..PLATES as u8).step_by(4) {
+        for sr in [44100.0, 96000.0] { for b in 0..4 { for pos in [0.0, 0.5, 1.0] { for note in (0..PLATES as u8).step_by(2) {
             let mut t = BellPlates::new(sr); t.pick(note); let mut p = 0f64;
             for i in 0..(0.5 * sr) as usize {
                 if i % (sr as usize / 6) == 0 { t.strike(Stroke { position: pos, ..st(1.0, b) }); }
@@ -336,7 +339,7 @@ mod tests {
     #[test]
     fn falls_silent_and_wakes() {
         let mut t = BellPlates::new(SR); assert!(t.is_silent());
-        t.pick(30); t.press(1.0); t.strike(st(0.5, 0)); assert!(!t.is_silent()); run(&mut t, SR, 6.0); assert!(t.is_silent());
+        t.pick(11); t.press(1.0); t.strike(st(0.5, 0)); assert!(!t.is_silent()); run(&mut t, SR, 6.0); assert!(t.is_silent());
         t.press(0.0); run(&mut t, SR, 0.01); t.strike(st(0.5, 0)); run(&mut t, SR, 0.5); assert!(rms(&run(&mut t, SR, 0.1)) > 1e-4);
         t.silence(); assert!(run(&mut t, SR, 0.01).iter().all(|x| *x == 0.0));
     }
