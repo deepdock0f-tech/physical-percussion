@@ -42,21 +42,47 @@ DIRS = [(0.0, 10.0)] + [((137.508 * k) % 360.0, float(np.degrees(np.arcsin((k + 
 
 TOP_FMAX, TOP_G, FACE = 10000.0, 0.6e9, 0.045   # the struck top above FMAX: highest frequency, shear across its layers (Pa, D), radius that is pressed at a blow (m)
 
+# where the sound is taken: azimuth, elevation (degrees). The top throws its high sound steeply upwards (bending waves faster than sound), and a
+# hall sends that back; straight from the side, at 5 to 15 degrees, almost nothing above 1 kHz would be left (docs/HAMMER.md §15)
+EAR = (20.0, 68.0)
+# the arrival times (ms, 0: the middle of the top) into which the surface is sorted: finely for the top, coarsely for walls and floor
+NEAR, FAR = np.arange(-12, 13) * 0.0625, np.arange(-2, 11) * 0.4
+FAR_FMAX = 1250.0   # walls and floor are left out above: the coarse times would blur them there
+
+def taps(P, q, times):
+    """q (points x modes), volume acceleration per unit modal acceleration at the places P (m, from the middle of the top) -> times x modes"""
+    az, el = np.radians(EAR); u = np.array([np.sin(az)*np.cos(el), np.cos(az)*np.cos(el), np.sin(el)]); t = -(P @ u) / C * 1e3
+    x = np.clip((t - times[0]) / (times[1] - times[0]), 0, len(times) - 1.001); i = x.astype(int); a = (x - i)[:, None]; out = np.zeros((len(times), q.shape[1]))
+    np.add.at(out, i, (1 - a) * q); np.add.at(out, i + 1, a * q); return RHO / 2 / np.pi * out
+
+def box_taps(S, B, v, fm):
+    """the sound of box modes (v: outward motion of each surface element, for what lies on the top) at the two sets of times"""
+    H = S["box"][2]; N, F = [], []; X = B["xyz"]; g = (np.arange(3) + 0.5) / 3
+    for k, (nd, (e1, e2, n), _, mid, s, a, b) in enumerate(B["el"]):
+        if mid[2] > H - 1e-9 and not S["block"]:
+            w = B["U"][nd, 2]
+            for x in g:
+                for y in g: N.append((mid + (x-.5)*a*e1 + (y-.5)*b*e2, a*b/9 * ((1-x)*(1-y)*w[0] + x*(1-y)*w[1] + x*y*w[2] + (1-x)*y*w[3])))
+        else: (N if mid[2] > H - 1e-9 else F).append((mid, a*b * v[k]))
+    z = np.array([0, 0, H]); f = lambda Q, t: taps(np.array([p for p, _ in Q]) - z, np.array([q for _, q in Q]), t)
+    return np.concatenate([f(N, NEAR), f(F, FAR) * (fm < FAR_FMAX)])
+
 # ---------------------------------------------------------------- box
 def top_high(S):
     """the top alone above FMAX, held along its edges, with shear: frequencies, |p| per unit acceleration, motion at the struck places.
     Far above the frequency (about 400 Hz) where bending waves outrun sound, so it radiates as a flat piston does; averaged over the half space"""
     from scipy.special import j1
-    (W, D, _), t, b = S["box"], S["top"], S["board"]; m = b["rho"] * t; B = b["ex"] * t**3 / 12 / (1 - b["nu"]**2); f, st = [], []
+    (W, D, _), t, b = S["box"], S["top"], S["board"]; m = b["rho"] * t; B = b["ex"] * t**3 / 12 / (1 - b["nu"]**2); f, st, q0 = [], [], []; xx, yy = (np.arange(48)+.5)/48*W, (np.arange(36)+.5)/36*D; P = np.array([(x-W/2, y-D/2, 0) for x in xx for y in yy])
     for i in range(1, 160):
         for j in range(1, 120):
             kx, ky = i*np.pi/W, j*np.pi/D; k2 = kx*kx + ky*ky; q = np.sqrt(B * k2*k2 / m / (1 + k2 * (B / (5/6*TOP_G*t) + t*t/12))) / 2 / np.pi
             if not FMAX <= q < TOP_FMAX: continue
             z = np.sqrt(k2) * FACE; g = 2 * j1(z) / z * 2 / np.sqrt(m*W*D)
-            f.append(q); st.append([[g * np.sin(kx*(W/2*(1+x)+a)) * np.sin(ky*(D/2*(1+y)+c)) for a, c in PATCH] for x, y in SPOTS])
-    f, st = np.array(f), np.array(st); o = np.argsort(f); f, st = f[o], st[o]; keep = abs(st).max((1, 2)) > 0.15 * abs(st).max(); f, st = f[keep], st[keep]
+            f.append(q); q0.append((i, j)); st.append([[g * np.sin(kx*(W/2*(1+x)+a)) * np.sin(ky*(D/2*(1+y)+c)) for a, c in PATCH] for x, y in SPOTS])
+    f, st = np.array(f), np.array(st); o = np.argsort(f); f, st, q0 = f[o], st[o], np.array(q0)[o]; keep = abs(st).max((1, 2)) > 0.15 * abs(st).max(); f, st = f[keep], st[keep]
     p = RHO * C * np.sqrt(1 / (2*np.pi * m)) / (2*np.pi*f)
-    return f, p * np.exp(-0.5j*np.pi), st.transpose(1, 2, 0)
+    q0 = q0[keep]; heard = taps(P, np.array([np.outer(np.sin(i*np.pi*xx/W), np.sin(j*np.pi*yy/D)).ravel() for i, j in q0]).T * 2 / np.sqrt(m*W*D) * W*D/len(P), NEAR)
+    return f, p * np.exp(-0.5j*np.pi), st.transpose(1, 2, 0), np.concatenate([heard, np.zeros((len(FAR), len(f)))])
 
 def plate_element(a, b, t, s):
     """stiffness and mass of a rectangle a x b: nodes (0,0) (a,0) (a,b) (0,b), each u v w tx ty tz (tx = dw/dy, ty = -dw/dx)"""
@@ -199,8 +225,9 @@ def deck():
             for az, el in DIRS:
                 u = np.cos(np.radians(el)) * np.array([np.sin(np.radians(az)), np.cos(np.radians(az))]); X, Y = np.meshgrid((x - a)*W, (y - b)*L, indexing="ij")
                 p.append(RHO / 2 / np.pi * (s * np.exp(1j*k*(X*u[0] + Y*u[1]))).sum() * dA)
-            p = np.array(p); out.append((f, np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[0])), np.sin(i*np.pi*a) * np.sin(j*np.pi*b) * 2 / np.sqrt(DECK["m"] * W * L)))
-    out.sort(key=lambda o: o[0]); return np.array([o[0] for o in out]), np.array([o[1] for o in out]), np.array([o[2] for o in out])
+            mid = np.array([((u-a)*W, (v-b)*L, -SETS[1]["box"][2]) for u in x for v in y]); near = taps(mid, s.reshape(-1, 1) * dA, FAR)[:, 0]
+            p = np.array(p); out.append((f, np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[0])), np.sin(i*np.pi*a) * np.sin(j*np.pi*b) * 2 / np.sqrt(DECK["m"] * W * L), near))
+    out.sort(key=lambda o: o[0]); return np.array([o[0] for o in out]), np.array([o[1] for o in out]), np.array([o[2] for o in out]), np.concatenate([np.zeros((len(NEAR), len(out))), np.array([o[3] for o in out]).T])
 
 def solve(S, pool):
     B = kept(S); P, n, A = surface(B); W, D, H = S["box"]; rng = np.random.default_rng(1); inside = (rng.random((60, 3)) - [0.5, 0.5, 0]) * [W, D, H] * 0.9 + [0, 0, 0.03]
@@ -229,8 +256,8 @@ def solve(S, pool):
             p = (1-a) * (T[i] @ v[:, q]) + a * (T[i+1] @ v[:, q])
             out.append(np.sqrt((abs(p)**2).mean()) * np.exp(1j*np.angle(p[0])))
         return np.array(out)
-    res["p"] = heard(B["f"], vel)
-    if bl: res["pb"] = heard(res["fb"], vb)
+    res["p"] = heard(B["f"], vel); res["t"] = box_taps(S, B, vel, B["f"])
+    if bl: res["pb"] = heard(res["fb"], vb); res["tb"] = box_taps(S, B, vb, res["fb"])
     return res
 
 if __name__ == "__main__":
@@ -241,17 +268,18 @@ if __name__ == "__main__":
         if S["block"]: print("  block %.1f kg, %d modes" % (r["mb"], len(r["fb"])), np.round(r["fb"][:30]), np.round(abs(r["pb"][:10]), 3))
     if sys.argv[1:] == ["write"]:
         o = ["//! Generated by analysis/ham_modes.py write. Do not edit. All shapes are for a modal mass of 1 kg.", "#![allow(clippy::all)]", "use crate::hammer::Mode;",
-             "/// struck places (share of half the length / depth)", f"pub const SPOTS: [(f64, f64); {len(SPOTS)}] = {SPOTS};".replace("[(", "[(", 1), f"pub const SEATS: usize = {NX*NY};"]
+             "/// struck places (share of half the length / depth)", f"pub const SPOTS: [(f64, f64); {len(SPOTS)}] = {SPOTS};".replace("[(", "[(", 1), f"pub const SEATS: usize = {NX*NY};",
+             "/// arrival times (ms) of `Mode::heard`", f"pub const TIMES: [f64; {len(NEAR)+len(FAR)}] = [{', '.join('%.4f' % t for t in np.append(NEAR, FAR))}];"]
         num = lambda v: "[" + ", ".join("%.4g" % x if "." in "%.4g" % x or "e" in "%.4g" % x else "%.4g.0" % x for x in v) + "]"
-        def table(name, f, p, struck, seat, base):
+        def table(name, f, p, struck, seat, base, heard):
             o.append(f"pub static {name}: [Mode; {len(f)}] = [")
-            for k in range(len(f)): o.append("    Mode { f: %s, p: %s, struck: %s, seat: %s, base: %s }," % (num([f[k]])[1:-1], num([p[k].real, p[k].imag]), "[" + ", ".join(num(q) for q in struck[:, :, k]) + "]", num(seat[:, k]), num([base[k]])[1:-1]))
+            for k in range(len(f)): o.append("    Mode { f: %s, p: %s, struck: %s, seat: %s, base: %s, heard: %s }," % (num([f[k]])[1:-1], num([p[k].real, p[k].imag]), "[" + ", ".join(num(q) for q in struck[:, :, k]) + "]", num(seat[:, k]), num([base[k]])[1:-1], num(heard[:, k])))
             o.append("];")
         for S, r in zip(SETS, R):
             f = r["B"]["f"]; none = np.zeros((NX*NY, len(f)))
-            if S["block"]: table("BOX", f, r["p"], np.zeros((len(SPOTS), 4, len(f))), r["under"], r["B"]["base"]); table("BLOCK", r["fb"], r["pb"], r["struck"], r["seat"], np.zeros(len(r["fb"])))
+            if S["block"]: table("BOX", f, r["p"], np.zeros((len(SPOTS), 4, len(f))), r["under"], r["B"]["base"], r["t"]); table("BLOCK", r["fb"], r["pb"], r["struck"], r["seat"], np.zeros(len(r["fb"])), r["tb"])
             else:
-                fh, ph, sh = top_high(S); n = len(fh); print("  top above: %d modes" % n)
-                table(S["name"], np.append(f, fh), np.append(r["p"], ph), np.concatenate([r["struck"], sh], 2), np.zeros((NX*NY, len(f) + n)), np.append(r["B"]["base"], np.zeros(n)))
-        f, p, at = deck(); table("DECK", f, p, np.zeros((len(SPOTS), 4, len(f))), np.zeros((NX*NY, len(f))), at)
+                fh, ph, sh, th = top_high(S); n = len(fh); print("  top above: %d modes" % n)
+                table(S["name"], np.append(f, fh), np.append(r["p"], ph), np.concatenate([r["struck"], sh], 2), np.zeros((NX*NY, len(f) + n)), np.append(r["B"]["base"], np.zeros(n)), np.concatenate([r["t"], th], 1))
+        f, p, at, td = deck(); table("DECK", f, p, np.zeros((len(SPOTS), 4, len(f))), np.zeros((NX*NY, len(f))), at, td)
         open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src/hammer_table.rs"), "w").write("\n".join(o) + "\n")
