@@ -849,6 +849,26 @@ mod tests {
             for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 4800); } } assert!(rack.is_idle(), "key {key} goes on");
         }
     }
+    /// The wind machine in a slot: C is one push, C# goes on as long as its key is held; the other keys are silent; nothing clips. A held
+    /// note keeps its velocity whatever CC11 stood at before, until CC11 moves.
+    #[test]
+    fn wind_machine_in_a_slot() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::WindMachine, 0)); let (rs, mut ss) = settings(); ss[0].distance = 0.0;
+        for key in 0..12u8 {
+            let mut rack = Rack::new(&cfg, SR); rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 1.0 } }); let p = run(&mut rack, &rs, &ss, 96000);
+            assert!(if key < 2 { p > 0.01 && p < 0.89 } else { p == 0.0 }, "key {key}: {p}");
+            let on = run(&mut rack, &rs, &ss, 96000); assert!(if key == 1 { on > 0.5 * p } else { on < 0.5 * p || p == 0.0 }, "key {key}: {on} after {p}");
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 24 + key } });
+            for _ in 0..30 { run(&mut rack, &rs, &ss, 4800); } assert!(rack.is_idle(), "key {key} goes on");
+        }
+        let held = |before: Option<u8>, after: Option<u8>| {
+            let mut rack = Rack::new(&cfg, SR); if let Some(v) = before { cc(&mut rack, 0, 11, v); }
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 25, vel: 0.5 } }); run(&mut rack, &rs, &ss, 72000);
+            if let Some(v) = after { cc(&mut rack, 0, 11, v); } run(&mut rack, &rs, &ss, 72000); run(&mut rack, &rs, &ss, 24000)
+        };
+        let plain = held(None, None); assert_eq!(plain, held(Some(127), None)); assert_eq!(plain, held(Some(10), None));
+        assert!(held(None, Some(127)) > 1.5 * plain && held(Some(127), Some(10)) < 0.6 * plain);
+    }
     /// The Slapstick in a slot: C sounds, the other keys do not; nothing clips at 127;
     /// it ends by itself.
     #[test]

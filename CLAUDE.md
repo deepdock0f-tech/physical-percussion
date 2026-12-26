@@ -7,12 +7,12 @@
 1. この CLAUDE.md
 2. **docs/SPEC.md** — 操作仕様（鍵の割り当て、スロット、ロール）。「決定」と「提案」を区別してある
 3. CHANGELOG.md
-3b. Gran Cassa に触るときは docs/GRAN_CASSA.md、Tomtom に触るときは docs/TOMTOM.md、Snare Drum に触るときは docs/SNARE.md、Suspended Cymbal に触るときは docs/SUSP_CYMBAL.md、Piatti に触るときは docs/PIATTI.md、Tamtam に触るときは docs/TAMTAM.md、Triangle に触るときは docs/TRIANGLE.md、Woodblocks に触るときは docs/WOODBLOCK.md、Castanets に触るときは docs/CASTANETS.md、Sleigh Bells に触るときは docs/SLEIGH_BELLS.md、Tambourine に触るときは docs/TAMBOURINE.md、Almglocken に触るときは docs/ALMGLOCKEN.md、Bell Plates に触るときは docs/BELL_PLATE.md、Slapstick に触るときは docs/SLAPSTICK.md
+3b. Gran Cassa に触るときは docs/GRAN_CASSA.md、Tomtom に触るときは docs/TOMTOM.md、Snare Drum に触るときは docs/SNARE.md、Suspended Cymbal に触るときは docs/SUSP_CYMBAL.md、Piatti に触るときは docs/PIATTI.md、Tamtam に触るときは docs/TAMTAM.md、Triangle に触るときは docs/TRIANGLE.md、Woodblocks に触るときは docs/WOODBLOCK.md、Castanets に触るときは docs/CASTANETS.md、Sleigh Bells に触るときは docs/SLEIGH_BELLS.md、Tambourine に触るときは docs/TAMBOURINE.md、Almglocken に触るときは docs/ALMGLOCKEN.md、Bell Plates に触るときは docs/BELL_PLATE.md、Slapstick に触るときは docs/SLAPSTICK.md、Wind Machine に触るときは docs/WIND_MACHINE.md
 4. 物理モデルに手を付けるときは、physical-timpani の PHYSICS.md・CLAUDE.md（音色を変える手順、パラメータの分類 A〜D）も読む
 
 ## 一番大事なこと
 - **あなたは音を聴けない。** 音色の良し悪しは、測定と持ち主の A/B 試聴の両方で判断する。どちらもないまま「良くなった」「リアルになった」と書かない
-- Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates・Slapstick・Hammer 以外の今の音（`src/placeholder.rs`）は仮のもの。物理モデルだと書かない
+- Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates・Slapstick・Hammer・Wind Machine 以外の今の音（`src/placeholder.rs`）は仮のもの。物理モデルだと書かない
 - 音色を変えるときは physical-timpani の PHYSICS.md §9 の手順に従う（基準を保存 → 根拠を説明できる変更を1つ → 前後の差を見せる → 持ち主が選ぶまで既定にしない）
 - git で1変更1コミット
 
@@ -21,7 +21,7 @@
 - `src/keymap.rs` — 1オクターブの鍵の割り当て（白鍵 = 単打、黒鍵 = ロール）
 - `src/model.rs` — 楽器モデルの共通の形（`Model`: strike / damp / silence / tick）と `build`
 - `src/modal.rs` — 太鼓に共通のモードの計算（単精度、SIMD は `src/simd.rs`）、消えたモードを止める仕組み、撥の接触の解き方。計算の重さの記録は **docs/CPU.md**（測定は `src/bin/rack_load.rs`）
-- `src/placeholder.rs` — 仮の音（Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates・Slapstick・Hammer 以外）
+- `src/placeholder.rs` — 仮の音（Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Woodblocks・Castanets・Sleigh Bells・Tambourine・Almglocken・Bell Plates・Slapstick・Hammer・Wind Machine 以外）
 - `src/gran_cassa.rs` — Gran Cassa の物理モデル。`src/gran_cassa_table.rs` は `analysis/gc_modes.py` が生成する（手で書き換えない）。説明・出典・分類は **docs/GRAN_CASSA.md**
 - `src/tomtom.rs` — Tomtom。Gran Cassa の計算（`gran_cassa::Spec`）に、`src/tomtom_table.rs`（`analysis/tom_modes.py` が生成）と値を渡すだけ。説明は **docs/TOMTOM.md**。測定は `src/bin/tom_measure.rs`
 - `src/bin/gc_measure.rs` — Gran Cassa の測定と WAV（`cargo run --release --bin gc_measure -- --wav DIR`）
@@ -38,6 +38,7 @@
 - `src/bell_plate.rs` — Bell Plates の物理モデル（C2〜C5 の 37 枚、鍵 = 音の高さ）。`src/bell_plate_table.rs` は `analysis/bp_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/BELL_PLATE.md**、測定は `src/bin/bp_measure.rs`
 - `src/slapstick.rs` — Slapstick の物理モデル（丁番でつないだ板2枚と、あいだから押し出される空気）。`src/slapstick_table.rs` は `analysis/slap_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/SLAPSTICK.md**、測定は `src/bin/slap_measure.rs`
 - `src/hammer.rs` — Hammer（マーラーのハンマー）の物理モデル。`src/hammer_table.rs` は `analysis/ham_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/HAMMER.md**、測定は `src/bin/ham_measure.rs`
+- `src/wind_machine.rs` — Wind Machine の物理モデル（クランクで回すドラムと布の摩擦）。説明・出典・分類は **docs/WIND_MACHINE.md**、測定は `src/bin/wind_measure.rs`
 - `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
@@ -54,6 +55,7 @@
 - Almglocken は鍵 = 鐘（12 鍵に大きさの違う 12 個。すべて単打、ロールなし。群れの表現は DAW で打ち込む。持ち主、2026-12-25）
 - Slapstick は C の単打だけ（ロールも F もなし。持ち主、2026-12-25）
 - Bell Plates は鍵 = 音の高さ（基準ノートから 37 鍵、既定 C2〜C5。すべて単打、ロールなし。持ち主、2026-12-25）
+- Wind Machine は C# 押しているあいだ回す、C ひと押し。ベロシティ = 出だし、CC11 = そのあと（持ち主、2026-12-26）。どちらも音量でなく奏者の手につなぐ（鍵と細部は提案）
 - ダンプとミュートは CC64 とスロットのパラメータ mute（ティンパニと同じ。63 以下で手を置く、64 以上で離す。既定は離す）、スナッピーのオン/オフはスロットのパラメータと CC22（docs/SPEC.md §4h）
 - CC の番号は固定（設定で変えられない）: 11 ロールの強さ、19 速さ、20 打点、21 撥、22 スナッピー、23 カスタネットの両手のずれ（提案、2026-12-24）、64 手。画面のタブ Keys はキースイッチの説明だけ
 - 全体の設定は Master（音量）だけ。スロットの画面に全スロット共通の設定を置かない
