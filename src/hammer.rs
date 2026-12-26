@@ -4,7 +4,8 @@
 //!   How box and block vibrate and how that is heard is worked out beforehand (`hammer_table`, from analysis/ham_modes.py).
 //! - The mallet meets the wood as a slightly crowned face does (Hertz, with loss), is thrown back, and falls again under its weight and
 //!   the hands, until they catch it. Block and top are joined in twelve places by stiff springs with loss.
-//! - The mallet's face comes down a little out of level and bears in four quarters, which touch one after the other.
+//! - The mallet's face comes down all but level and bears in four quarters: a soft blow meets the wood with the whole face as a hard one does.
+//!   The air under the face is driven out and stops when the face is down.
 //! - What the wood radiates is taken over all directions, and spread over the few ms its width takes to be heard.
 //! - The box stands on the hollow floor of a stage, which vibrates and sounds as well.
 //!
@@ -64,6 +65,8 @@ pub struct Params {
     pub edge_k: f64, pub edge_loss: f64, pub eta_deck: f64,
     /// C: how strongly the width of the top spreads the sound in time (0 to 0.7)
     pub spread: f64,
+    /// B: the air driven out from under the face at the first touch, 1 as computed; and how long it takes to stop (s), about radius / speed of sound
+    pub slap: f64, pub slap_t: f64,
     /// D: loss under a hand (1/s)
     pub hand: f64,
     /// level only: output per Pa at 1 m (docs/LEVELS.md)
@@ -71,8 +74,8 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, pitch: 0.05, roll: 0.16, crown: 25.0, wood: 4.0e9, lambda: 0.3, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
-            eta_box: 0.07, eta_block: 0.04, eta_fall: 0.0, alone: 300.0, step: 0.4, edge_k: 5.0e7, edge_loss: 8e-4, eta_deck: 0.2, spread: 0.6, hand: 60.0, gain: 0.0141 }
+        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, pitch: 0.02, roll: 0.02, crown: 100.0, wood: 4.0e9, lambda: 0.2, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
+            eta_box: 0.085, eta_block: 0.04, eta_fall: 0.0, alone: 250.0, step: 0.45, edge_k: 5.0e7, edge_loss: 8e-4, eta_deck: 0.2, spread: 0.62, slap: 1.0, slap_t: 1.0e-4, hand: 60.0, gain: 0.0141 }
     }
 }
 
@@ -109,7 +112,7 @@ pub struct Hammer {
     // mallet: height, speed, mass, first length vibration of the head
     x: f64, u: f64, m: f64, kc: f64, d0: [f64; 4],
     /// its angles across and along the handle, their speeds, 1 / inertia, half the width of the face's quarters
-    ang: [f64; 2], spin: [f64; 2], inv: [f64; 2], arm: f64, ring: (f64, f64), rw: f64, rg: f64, rs: f64,
+    ang: [f64; 2], spin: [f64; 2], inv: [f64; 2], arm: f64, ring: (f64, f64), air: [f64; 2], landed: bool, dc: f64, area: f64, rw: f64, rg: f64, rs: f64,
     blow: f64, present: bool, silent: bool, age: f64, held: f64, holding: bool, count: u32, rng: u64,
 }
 
@@ -155,7 +158,7 @@ impl Hammer {
             hq: row(&|m, _| -m.p[0] * w(m).powi(2)), hv: row(&|m, b| -2.0 * loss(m, b) * m.p[0] - m.p[1] * w(m)),
             seat_p: seat.iter().map(|r| dot32(r, &pa)).collect(), base_p: dot32(&base, &pa), struck_p: [0.0; 4], pa,
             struck: spots[0].clone(), seat, base, spots,
-            seat_d: [0.0; SEATS], x: 0.0, u: 0.0, m: 1.0, kc: 0.0, d0: [0.0; 4], ang: [0.0; 2], spin: [0.0; 2], inv: [0.0; 2], arm: 0.05, ring: (0.0, 0.0), rw: 1.0, rg: 0.0, rs: 0.0,
+            seat_d: [0.0; SEATS], x: 0.0, u: 0.0, m: 1.0, kc: 0.0, d0: [0.0; 4], ang: [0.0; 2], spin: [0.0; 2], inv: [0.0; 2], arm: 0.05, ring: (0.0, 0.0), air: [0.0; 2], landed: true, dc: 1.0, area: 0.0, rw: 1.0, rg: 0.0, rs: 0.0,
             blow: 0.0, present: false, silent: true, age: 0.0, held: 1.0, holding: false, count: 0, rng: 0x9E37_79B9_7F4A_7C15, p, sr, over, h,
         }
     }
@@ -171,6 +174,10 @@ impl Hammer {
         // the head's face in series with the struck wood; hardness 1: end grain, 0.5: leather and felt, 100 times softer
         let face = 1.3e10 * 10f64.powf(-6.0 * (1.0 - b.hardness.clamp(0.0, 1.0)));
         self.kc = 4.0 / 3.0 / (1.0 / face + 1.0 / self.p.wood) * (self.p.crown * b.radius_mm / 72.5).max(1e-3).sqrt();
+        // up to this depth only the middle of the crown touches; beyond it the whole face does, and it is as stiff as a flat one
+        self.dc = (b.radius_mm * 1e-3).powi(2) / (self.p.crown * b.radius_mm / 72.5).max(1e-3);
+        // the air under the face leaves at the speed of the mallet until the face is down
+        self.area = std::f64::consts::PI * (b.radius_mm * 1e-3).powi(2); self.air = [self.area * speed; 2]; self.landed = false;
         // the head as a rod: hornbeam 4050 m/s along the grain, length 3.86 radii; its ends move sqrt(2 / m) for a modal mass of 1
         self.rw = std::f64::consts::PI * 4050.0 / (3.86 * b.radius_mm.max(10.0) * 1e-3); self.rg = 0.01 * self.rw; self.rs = (2.0 / self.m).sqrt();
         // the head turns easily about the handle, hardly at all along it (a handle of 1 m and 0.8 kg goes with it)
@@ -206,10 +213,14 @@ impl Hammer {
             let (rx, rv) = self.ring; let end = self.x - self.rs * rx;
             for q in 0..4 {
                 let d = dot32(&self.struck[q], &self.q) - end - self.lean(q);
-                if d > 0.0 { hits[q] = (0.25 * self.kc * d * d.sqrt() * (1.0 + self.p.lambda * (d - self.d0[q]) / h)).max(0.0); }
+                if d > 0.0 { hits[q] = (0.25 * self.kc * (if d < self.dc { d * d.sqrt() } else { self.dc.sqrt() * (1.5 * d - 0.5 * self.dc) }) * (1.0 + self.p.lambda * (d - self.d0[q]) / h)).max(0.0); }
                 self.d0[q] = d;
             }
             blow = hits.iter().sum();
+            let open = if self.landed { 0.0 } else { hits.iter().filter(|f| **f == 0.0).count() as f64 / 4.0 }; self.landed |= open == 0.0;
+            let out = self.area * open * (-self.u).max(0.0); let a = h / self.p.slap_t;
+            self.air[0] += a * (out - self.air[0]); self.air[1] += a * (self.air[0] - self.air[1]);
+            direct += self.p.slap * RHO / std::f64::consts::TAU * (self.air[0] - self.air[1]) / self.p.slap_t;
             for (k, l, r) in [(0, 0, 1), (1, 2, 3)] { self.spin[k] += self.inv[k] * self.arm * (hits[r] - hits[l]) * h; self.ang[k] += self.spin[k] * h; }
             // the weight and the hands that still follow
             let down = self.m * G + self.p.hands;
@@ -305,7 +316,7 @@ mod tests {
             assert!(!t.is_silent()); run(&mut t, 4.0); assert!(t.is_silent(), "{sr} {size} {b} {pos}"); assert_eq!(t.tick(), 0.0);
         } } } }
     }
-    /// the sound carries a small part of what the mallet brings (computed: 1 to 2 % on the block, 5 to 7 % on the large box's thin top)
+    /// the sound carries a small part of what the mallet brings (well under 15 %)
     #[test]
     fn radiates_less_than_the_mallet_brings() {
         for size in 0..2 { for b in 0..3 { for vel in [0.4, 1.0] {
@@ -358,6 +369,14 @@ mod tests {
         let mut t = Hammer::with(1, SR, still()); t.strike(st(1.0, 0, 0.5)); let x = run(&mut t, 0.06);
         let l: Vec<f64> = (0..48).map(|i| { let f = 2000.0 * 2f64.powf(i as f64 / 24.0); 10.0 * (band(&x, f * 0.9857, f * 1.0145) / (f * 0.0288)).log10() }).collect();
         for i in 6..42 { let m = l[i - 6..=i + 6].iter().sum::<f64>() / 13.0; assert!(l[i] - m < 8.0, "{:.0} Hz: {:.1} dB", 2000.0 * 2f64.powf(i as f64 / 24.0), l[i] - m); }
+    }
+    /// a soft blow meets the wood with the same face: it is softer, not thinner (the owner's seventh audition, docs/HAMMER.md §14)
+    #[test]
+    fn a_soft_blow_keeps_its_slap() {
+        for size in 0..2 {
+            let l = |vel| { let mut t = Hammer::with(size, SR, still()); t.strike(st(vel, 0, 0.5)); let x = run(&mut t, 0.05); 10.0 * (band(&x, 3000.0, 10000.0) / band(&x, 100.0, 1000.0)).log10() };
+            let d = l(1.0) - l(35.0 / 127.0); assert!(d < 5.0, "size {size}: {d:.1} dB");
+        }
     }
     #[test]
     fn a_hand_stops_it() {

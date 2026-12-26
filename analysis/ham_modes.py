@@ -29,7 +29,7 @@ BLOCK_FMAX = 9000.0
 # width (left to right), depth, height, thickness of the top, of the walls; the block on it: length, depth, height (photos; docs §3)
 SETS = [
     dict(name="BLOCK", box=(0.64, 0.60, 0.70), top=0.065, board=BOARD, wall=0.018, block=(0.48, 0.38, 0.09), mesh=0.037),
-    dict(name="LARGE", box=(1.22, 0.91, 1.07), top=0.036, board=PLY, wall=0.024, block=None, mesh=0.056),
+    dict(name="LARGE", box=(1.22, 0.91, 1.07), top=0.054, board=PLY, wall=0.024, block=None, mesh=0.056),
 ]
 # the stage: one field of decking between its beams, width, depth (m), bending stiffness (N m), weight (kg/m2); where the box stands (share)
 DECK = dict(size=(2.4, 1.8), b=2.5e5, m=60.0, at=(0.42, 0.45), fmax=400.0)

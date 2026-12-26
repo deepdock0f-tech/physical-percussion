@@ -323,8 +323,8 @@ impl Kind {
             // computed: 144 dB at 1 m at velocity 127, up to 145 by chance. As loud as fits under full scale from a close microphone:
             // it is over in a few ms, and still sounds softer than its peak (docs/LEVELS.md)
             Kind::Slapstick => -15.5,
-            // computed: 146.5 dB peak at 1 m on the large box; set so that the heaviest blow stays unclipped (docs/HAMMER.md §7)
-            Kind::Hammer => -23.0,
+            // computed: 148.5 dB peak at 1 m on the large box; set so that the heaviest blow stays unclipped (docs/HAMMER.md §7)
+            Kind::Hammer => -24.0,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
