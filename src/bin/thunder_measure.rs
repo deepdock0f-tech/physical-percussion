@@ -37,7 +37,8 @@ fn main() {
     let mut p = params(size);
     macro_rules! set { ($($f:ident)*) => { $( if let Some(v) = get(stringify!($f)) { p.$f = v; } )* } }
     if let Some(v) = get("size_m") { p.size = v; }
-    set!(width length thick bar grip reach reach_p rate rate_up arm_k arm_d arm_m rise fall uneven brake twist start jerk once fold share snap spread yield_at shift bang rattle edge unlike decades chain delay fork pop pitch dry least rest curl dent patch glow broad apart stay wander flow4 flow3 flow2 far loss drag leak low_hz top_hz gain);
+    if let Some(v) = get("across") { p.across = v as usize; }
+    set!(width length thick bar grip reach reach_p rate rate_up arm_k arm_d arm_m rise fall uneven brake twist start jerk once fold share snap spread yield_at shift bang rattle edge unlike decades chain delay fork least rest curl dent patch glow broad apart stay wander flow4 flow3 flow2 far loss steep drag leak low_hz top_hz gain);
     // (sample, what, value)
     let mut ev: Vec<(usize, u8, f64)> = vec![]; let at = |t: f64| (t * sr) as usize;
     for s in &a { if let Some((k, v)) = s.split_once('=') {
