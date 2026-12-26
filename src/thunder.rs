@@ -3,6 +3,8 @@
 //! - The player's hands push and pull the sheet through arms that give way (`Arm`); velocity and CC11 set how hard they work, not
 //!   how loud it is. The whole sheet follows as a hanging, slightly stiff band (`Band`): waves run along it.
 //! - Where it bends fast, folds form and snap over. Each snap takes the energy which the bending lost there, and shakes the plate.
+//! - The facets between the folds buckle over to the other side when they are bent hard enough: a bang, or a burst of them, at no
+//!   regular times. This is the crackle; the highs come from it, and fade before the next one.
 //! - The plate's own modes (flat steel, thousands of them) take that up. Large bending couples them: the energy climbs to higher and
 //!   higher ones (wave turbulence, as in `cymbal`), which takes time: the sound swells and brightens.
 //! - A bent sheet is a stiffer sheet: the bend raises the pitch of the modes that run across it, and lets them radiate. Their
@@ -46,9 +48,10 @@ pub struct Params {
     pub fold: f64, pub share: f64,
     /// energy of a usual snap (J), size of the fold that moves (m), how far along the sheet it is felt at once (m)
     pub snap: f64, pub size: f64, pub spread: f64,
-    /// the sharp points of the folds: how strongly a snap shakes the waves shorter than the fold, against the long ones (power),
-    /// where it is strongly bent; a gently bent sheet has no such points
-    pub crack: f64,
+    /// facets between the folds buckle over to the other side, with a bang: the bend it usually takes (1/m), how soon
+    /// that changes as the sheet bends to and fro (per `yield_at` of bending), what share of the bending
+    /// energy of a facet is heard as sound, how long one goes on crackling (s), how sharp the edges that move are (m)
+    pub yield_at: f64, pub shift: f64, pub bang: f64, pub rattle: f64, pub edge: f64,
     /// bend that is always there (1/m); share of the full stiffening by a bend that a sheet with free edges gets
     pub rest: f64, pub curl: f64,
     /// how much a strong bend gathers in narrow folds: the bend there against the smooth one, per 1/m
@@ -61,6 +64,8 @@ pub struct Params {
     pub flow4: f64, pub flow3: f64,
     /// loss in the steel and its edges: 1/s at 0 Hz, and per Hz (amplitude)
     pub loss: f64, pub loss_f: f64,
+    /// above this the loss rises no further (Hz)
+    pub loss_top: f64,
     /// loss of the sheet's swinging as a whole (1/s)
     pub drag: f64,
     /// sound that a wave slower than sound gives off at the edges
@@ -74,13 +79,13 @@ pub struct Params {
 pub fn params(size: u8) -> Params {
     let large = Params {
         width: 1.0, length: 3.0, thick: 0.5e-3, bar: 0.8, grip: 1.0,
-        reach: 0.266, reach_p: 0.8, rate: 2.2, rate_up: 1.2,
-        arm_k: 545.0, arm_d: 40.0, arm_m: 3.0, rise: 0.25, fall: 0.15, uneven: 0.269, start: 0.75, jerk: 1.4, once: 1.6,
-        fold: 0.045, share: 0.078, snap: 1.3e-4, size: 0.029, spread: 0.309, crack: 3e-4, rest: 0.277, curl: 0.874, focus: 1.11, stay: 0.293, wander: 0.15,
-        flow4: 1.5e9, flow3: 58.0, loss: 1.07, loss_f: 5.7e-3, drag: 0.988, leak: 2.85, top_hz: 6040.0, gain: 1.0,
+        reach: 0.332, reach_p: 0.8, rate: 2.2, rate_up: 1.2,
+        arm_k: 523.0, arm_d: 40.0, arm_m: 3.0, rise: 0.25, fall: 0.15, uneven: 0.219, start: 0.75, jerk: 1.4, once: 1.6,
+        fold: 0.0243, share: 0.0668, snap: 1.47e-4, size: 0.0231, spread: 0.27, yield_at: 3.5, shift: 0.3, bang: 0.65, rattle: 0.02, edge: 0.0109, rest: 0.639, curl: 0.699, focus: 0.669, stay: 0.361, wander: 0.15,
+        flow4: 4e5, flow3: 1.48, loss: 1.14, loss_f: 0.0095, loss_top: 1700.0, drag: 0.988, leak: 3.01, top_hz: 14000.0, gain: 1.0,
     };
     if size == 0 { large } else {
-        Params { width: 0.6, length: 1.4, thick: 0.45e-3, bar: 0.0, grip: 0.275, reach: 0.069, rate: 3.0, rate_up: 1.6, arm_k: 386.0, arm_m: 1.5, ..large }
+        Params { width: 0.6, length: 1.4, thick: 0.45e-3, bar: 0.0, grip: 0.231, reach: 0.0824, rate: 3.0, rate_up: 1.6, arm_k: 404.0, arm_m: 1.5, yield_at: 2.4, ..large }
     }
 }
 
@@ -90,6 +95,13 @@ fn rnd(r: &mut u64) -> f64 { *r ^= *r << 13; *r ^= *r >> 7; *r ^= *r << 17; (*r 
 #[derive(Clone, Copy, Default)]
 struct Arm { work: f64, want: f64, held: bool, single: bool, phase: f64, amp: f64, speed: f64, out: f64 }
 
+/// A part of the sheet between folds: buckled to one side or the other, or (0) still flat.
+#[derive(Clone, Copy)]
+struct Facet { side: f64, holds: f64, left: f64 }
+
+/// facets across the width
+const ACROSS: usize = 4;
+
 /// The sheet as a hanging band: way sideways and speed at N + 1 places from the top down.
 #[derive(Clone, Copy)]
 struct Band { u: [f64; N + 1], v: [f64; N + 1], bend: [f64; N + 1], store: [f64; N + 1], next: [f64; N + 1], folds: [[f64; N + 1]; 2] }
@@ -97,11 +109,11 @@ struct Band { u: [f64; N + 1], v: [f64; N + 1], bend: [f64; N + 1], store: [f64;
 pub struct Thunder {
     p: Params, sr: f64, n: usize, nz: usize,
     dz: f64, rs: f64, d: f64, drive: usize,
-    arm: Arm, band: Band,
+    arm: Arm, band: Band, facets: [[Facet; ACROSS]; N + 1],
     // the modes: ω × displacement and velocity (unit modal mass), at the start of the next block
     y: Vec<f32>, v: Vec<f32>,
     w: Vec<f32>, o: Vec<f32>, // pitch (rad/s) and loudness as they are now
-    w02: Vec<f32>, cross: Vec<f32>, ik: Vec<f32>, edge: Vec<f32>, loss: Vec<f32>, near: Vec<u8>, sharp: Vec<f32>, own: Vec<f32>, late: Vec<f32>, stray: Vec<f32>, kick: Vec<f32>, snap: Vec<f32>, seed: Vec<u32>,
+    w02: Vec<f32>, cross: Vec<f32>, ik: Vec<f32>, edge: Vec<f32>, loss: Vec<f32>, near: Vec<u8>, sharp: Vec<f32>, own: Vec<f32>, late: Vec<f32>, stray: Vec<f32>, kick: Vec<f32>, bang: Vec<f32>, seed: Vec<u32>,
     nb: usize, b0: [usize; MAX_BANDS + 1], fc: [f64; MAX_BANDS], real: [f64; MAX_BANDS], per_hz: f64,
     ramp: [f32; STEP], buf: [f64; STEP], at: usize,
     rng: u64, silent: bool, hand: f64, human: f64,
@@ -120,10 +132,11 @@ impl Thunder {
         let (e, rho, nu) = (200e9, 7850.0, 0.3);
         let rs = rho * p.thick; let d = e * p.thick.powi(3) / (12.0 * (1.0 - nu * nu)); let cb = (d / rs).sqrt();
         let mut rng = 0x9E37_79B9_7F4A_7C15u64 ^ ((seed as u64 + 1) << 32);
-        let fmax = (0.44 * sr).min(11000.0);
+        let fmax = (0.36 * sr).min(16500.0);
         let kmax = (tau * fmax / cb).sqrt();
         // every mode up to `full` Hz; above, one in `x` stands for its neighbours, with their energy
         let full = 260.0; let area = p.width * p.length; let per_hz = area / (2.0 * cb);
+        let apart = 6.0; // no further apart than this (Hz), or a bang has a pitch
         let spare = 1300.0; let per_ln = spare / (fmax / full).ln();
         let mut l: Vec<(f64, f64, f64, f64)> = vec![]; // f, k, cross, stands for
         for m in 0..=(kmax * p.width / pi) as usize { for n in 0..=(kmax * p.length / pi) as usize {
@@ -131,7 +144,7 @@ impl Thunder {
             if m + n < 2 { continue; }
             let (kx, kz) = (pi * m as f64 / p.width, pi * n as f64 / p.length); let k2 = kx * kx + kz * kz; let f = cb * k2 / tau;
             if f > fmax { continue; }
-            let x = (per_hz * f / per_ln).max(1.0); if f > full && (0.5 + 0.5 * rnd(&mut rng)) * x > 1.0 { continue; }
+            let x = (per_hz * (f / per_ln).min(apart)).max(1.0); if f > full && (0.5 + 0.5 * rnd(&mut rng)) * x > 1.0 { continue; }
             let x = if f > full { x } else { 1.0 };
             // hammer marks and dents: no pitch is exact
             l.push((f * (1.0 + 0.01 * rnd(&mut rng)), k2.sqrt(), (kx * kx / k2).powi(2), x));
@@ -141,26 +154,29 @@ impl Thunder {
         let nz = ((p.length / 0.12).round() as usize).clamp(4, N);
         let mut q = Thunder {
             p, sr, n, nz, dz: p.length / nz as f64, rs, d, drive: ((p.grip * nz as f64).round() as usize).clamp(1, nz),
-            arm: Arm::default(), band: Band { u: [0.0; N + 1], v: [0.0; N + 1], bend: [0.0; N + 1], store: [0.0; N + 1], next: [1.0; N + 1], folds: [[0.0; N + 1]; 2] },
-            y: z(), v: z(), w: vec![1.0; n], o: z(), w02: vec![1.0; n], cross: z(), ik: z(), edge: z(), loss: vec![100.0; n], near: vec![0; n], sharp: z(), own: z(), late: z(), stray: z(), kick: z(), snap: z(), seed: vec![1; n],
+            arm: Arm::default(), band: Band { u: [0.0; N + 1], v: [0.0; N + 1], bend: [0.0; N + 1], store: [0.0; N + 1], next: [1.0; N + 1], folds: [[0.0; N + 1]; 2] }, facets: [[Facet { side: 1.0, holds: 1.0, left: 0.0 }; ACROSS]; N + 1],
+            y: z(), v: z(), w: vec![1.0; n], o: z(), w02: vec![1.0; n], cross: z(), ik: z(), edge: z(), loss: vec![100.0; n], near: vec![0; n], sharp: z(), own: z(), late: z(), stray: z(), kick: z(), bang: z(), seed: vec![1; n],
             nb: 0, b0: [0; MAX_BANDS + 1], fc: [0.0; MAX_BANDS], real: [0.0; MAX_BANDS], per_hz,
             ramp: std::array::from_fn(|i| 0.5 - 0.5 * (pi * (i as f64 + 0.5) / STEP as f64).cos() as f32), buf: [0.0; STEP], at: STEP,
             rng, silent: true, hand: 0.0, human: 1.0,
         };
-        let mut total = [0f64; N + 1];
+        let (mut total, mut wide) = ([0f64; N + 1], [0f64; N + 1]);
         for (i, &(f, k, cross, x)) in l.iter().enumerate() {
             q.w02[i] = (tau * f).powi(2) as f32; q.w[i] = (tau * f) as f32; q.cross[i] = cross as f32; q.ik[i] = (1.0 / k) as f32;
             q.edge[i] = (p.leak * 2.0 * (p.width + p.length) / (pi * k * area)) as f32;
-            q.loss[i] = (p.loss + p.loss_f * f) as f32;
+            q.loss[i] = (p.loss + p.loss_f * f / (1.0 + f / p.loss_top)) as f32;
             let j = ((0.5 + 0.5 * rnd(&mut q.rng)) * nz as f64) as usize + 1; let j = j.min(nz); q.near[i] = j as u8;
             // no two modes lie on the same folds: how strongly bent it is where this one is, and whether it stays on folds that open soon or late
             q.own[i] = (0.5 * (1.0 - (0.5 + 0.5 * rnd(&mut q.rng)).max(0.05).ln())) as f32; q.late[i] = (0.5 + 0.5 * rnd(&mut q.rng)) as f32;
             q.sharp[i] = -(0.5 + 0.5 * rnd(&mut q.rng)).max(0.05).ln() as f32;
-            let e = x * (-(k * p.size).powi(2)).exp(); q.snap[i] = (x * p.crack) as f32; q.kick[i] = e as f32; total[j] += e;
+            let e = x * (-(k * p.size).powi(2)).exp();
+            // a patch that starts to move at once: what it gives falls with the cube of the wave number beyond its size
+            let e2 = x * (1.0 + (k * p.edge).powi(2)).powf(-1.5); q.bang[i] = e2 as f32; wide[j] += e2; q.kick[i] = e as f32; total[j] += e;
             q.seed[i] = (rnd(&mut q.rng) * 2e9) as i64 as u32 | 1;
         }
         // what a snap at a place gives to the modes at home there; the spread along the sheet is in `strike_plate`
-        for i in 0..l.len() { let t = total[q.near[i] as usize]; for x in [&mut q.kick[i], &mut q.snap[i]] { *x = (2.0 * 3.0 * *x as f64 / t).sqrt() as f32; } } // uniform numbers: variance 1/3
+        for i in 0..l.len() { let t = total[q.near[i] as usize]; q.kick[i] = (2.0 * 3.0 * q.kick[i] as f64 / t).sqrt() as f32; q.bang[i] = (2.0 * 3.0 * q.bang[i] as f64 / wide[q.near[i] as usize]).sqrt() as f32; }
+        q.settle(); // uniform numbers: variance 1/3
         let nc = n / CH; let f_of = |c: usize| l[(c * CH).min(l.len() - 1)].0;
         let mut b = vec![0usize]; for c in 1..nc { if b.len() < MAX_BANDS && f_of(c) > 1.14 * f_of(*b.last().unwrap()) { b.push(c); } } b.push(nc);
         q.nb = b.len() - 1;
@@ -172,6 +188,12 @@ impl Thunder {
         q
     }
 
+    /// how much bend the next buckling takes: no two alike, a few hold on for long
+    fn barrier(&mut self) -> f64 { self.p.yield_at * (0.2 - (0.5 + 0.5 * rnd(&mut self.rng)).max(1e-3).ln()) }
+    /// a sheet at rest is flat: no facets yet
+    fn settle(&mut self) {
+        for j in 0..=N { for c in 0..ACROSS { self.facets[j][c] = Facet { side: 0.0, holds: self.barrier(), left: 0.0 }; } }
+    }
     /// One step of the hands: the force on the sheet where they hold it (N).
     fn hands(&mut self, dt: f64) -> f64 {
         let p = &self.p; let a = &mut self.arm; let uneven = p.uneven * self.human;
@@ -222,20 +244,47 @@ impl Thunder {
     /// One block: the hands and the band move on, folds snap, the energy flows, and the modes ring for `STEP` samples.
     fn block(&mut self) {
         let dt = STEP as f64 / self.sr; let p = self.p;
-        for _ in 0..4 { self.swing(0.25 * dt); }
+        let was = self.band.bend; for _ in 0..4 { self.swing(0.25 * dt); }
         // folds that have stored enough snap
-        let (mut hit, mut points) = ([0f64; N + 1], [0f64; N + 1]); let mut any = false;
+        let mut hit = [0f64; N + 1]; let mut any = false;
         let n = self.nz;
         for j in 1..n {
             if self.band.store[j] > self.band.next[j] * p.snap * (self.band.bend[j].powi(2) + p.rest * p.rest) {
                 let e = self.band.store[j]; self.band.store[j] = 0.0; any = true;
                 self.band.next[j] = (-(0.5 + 0.5 * rnd(&mut self.rng)).max(1e-4).ln()).powf(1.5);
                 let r = p.spread / self.dz; let sum: f64 = (1..=n).map(|i| (-((i as f64 - j as f64) / r).powi(2)).exp()).sum();
-                let sharp = (p.focus * self.band.bend[j]).powi(4); let sharp = sharp / (1.0 + sharp);
-                for i in 1..=n { let e = e * (-((i as f64 - j as f64) / r).powi(2)).exp() / sum; hit[i] += e; points[i] += e * sharp; }
+                for i in 1..=n { hit[i] += e * (-((i as f64 - j as f64) / r).powi(2)).exp() / sum; }
             }
         }
-        let [hit, points]: [[f32; N + 1]; 2] = [hit, points].map(|x| x.map(|e| e.sqrt() as f32));
+        // facets that buckle, and those that still crackle
+        let mut bangs = [0f64; N + 1]; let across = p.width / ACROSS as f64;
+        // about as long as they are wide
+        let along = (across / self.dz).round().max(1.0) as usize;
+        for j in (1..n).step_by(along) { for c in 0..ACROSS {
+            let bend = self.band.bend[j];
+            // the more the sheet works, the sooner the folds that hold a facet have moved elsewhere
+            if 0.5 + 0.5 * rnd(&mut self.rng) < p.shift * (bend - was[j]).abs() / p.yield_at { self.facets[j][c].holds = self.barrier(); }
+            let f = self.facets[j][c];
+            // the first bend makes the facet, quietly; it can buckle when the sheet swings back
+            if f.side == 0.0 { if bend.abs() > 0.5 * f.holds { self.facets[j][c].side = bend.signum(); } }
+            else if -f.side * bend > f.holds {
+                // the clicks of a crumpled sheet: energies spread evenly over the decades (E^-1), here over three
+                let e = p.bang * 0.5 * self.d * f.holds * f.holds * across * across * 10f64.powf(1.5 * rnd(&mut self.rng) - 1.5);
+                self.facets[j][c] = Facet { side: -f.side, holds: self.barrier(), left: f.left + e };
+                // its neighbours lose their hold
+                for (a, b) in [(j.saturating_sub(along), c as isize), (j + along, c as isize), (j, c as isize - 1), (j, c as isize + 1)] {
+                    if a >= 1 && a < n && (0..ACROSS as isize).contains(&b) { self.facets[a][b as usize].holds *= 0.75; }
+                }
+            }
+            // one bang is many small ones close together
+            let left = self.facets[j][c].left;
+            if left > 1e-12 && 0.5 + 0.5 * rnd(&mut self.rng) < 3.0 * dt / p.rattle {
+                let part = left * (0.33 + 0.33 * rnd(&mut self.rng)); self.facets[j][c].left -= part; any = true;
+                let r = 0.15 / self.dz; let sum: f64 = (1..=n).map(|i| (-((i as f64 - j as f64) / r).powi(2)).exp()).sum();
+                for i in 1..=n { bangs[i] += part * (-((i as f64 - j as f64) / r).powi(2)).exp() / sum; }
+            } else if left <= 1e-12 { self.facets[j][c].left = 0.0; }
+        } }
+        let [hit, bangs]: [[f32; N + 1]; 2] = [hit, bangs].map(|x| x.map(|e| e.sqrt() as f32));
         let c2 = p.curl * p.curl * 200e9 / 7850.0; let mut k2 = [[0f32; N + 1]; 2];
         for (t, stay) in [0.4 * p.stay, 1.6 * p.stay].into_iter().enumerate() {
             let open = (-dt / stay).exp(); let (f, bend) = (&mut self.band.folds[t], &self.band.bend);
@@ -255,7 +304,7 @@ impl Thunder {
         let still = !self.arm.held && !self.arm.single && self.arm.work < 1e-3 && self.band.v.iter().chain(&self.band.u).all(|x| x.abs() < 2e-4);
         if all < 1e-13 && still && !any {
             self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.at = 0; self.silent = true;
-            self.band.u = [0.0; N + 1]; self.band.v = [0.0; N + 1]; self.arm = Arm::default(); return;
+            self.band.u = [0.0; N + 1]; self.band.v = [0.0; N + 1]; self.arm = Arm::default(); self.settle(); return;
         }
         let bend = self.band.folds[1][1..n].iter().sum::<f64>() / (n - 1) as f64;
         let (mut lo, mut ga) = ([0f64; MAX_BANDS], [0f64; MAX_BANDS]);
@@ -269,7 +318,7 @@ impl Thunder {
         }
         // the modes
         let dt1 = 1.0 / self.sr as f32; let (mut qa, mut qb) = ([[0f32; 8]; STEP], [[0f32; 8]; STEP]);
-        let limit = (1.5 * self.sr) as f32; let cut = (1.0 / (std::f64::consts::TAU * p.top_hz)) as f32;
+        let limit = (2.4 * self.sr) as f32; let cut = (1.0 / (std::f64::consts::TAU * p.top_hz)) as f32;
         let (hold, area) = (14.0 * self.hand as f32, p.width as f32 * 0.25);
         let (rad, heard) = ((AIR.0 / self.rs) as f32, (AIR.0 / (std::f64::consts::TAU * self.rs).sqrt() * p.gain * PER_PA) as f32);
         for i in 0..nb {
@@ -278,9 +327,9 @@ impl Thunder {
             let push = ((3.0 * ga[i] / k as f64).sqrt()) as f32 * (1.0 / 2147483648.0);
             for c in self.b0[i]..self.b0[i + 1] {
                 let near: &[u8; CH] = self.near[c * CH..(c + 1) * CH].try_into().unwrap();
-                let mut kk = [0f32; CH]; let (mut hh, mut pp) = ([0f32; CH], [0f32; CH]);
-                for l in 0..CH { let j = near[l] as usize; let i = c * CH + l; let k = k2[0][j] + (k2[1][j] - k2[0][j]) * self.late[i]; kk[l] = k * (self.own[i] + k * tight * self.sharp[i]) * (1.0 + self.stray[i]).max(0.1); } if any { for l in 0..CH { let j = near[l] as usize; hh[l] = hit[j] * (1.0 / 2147483648.0); pp[l] = points[j] * (1.0 / 2147483648.0); } }
-                let (w02, cross, ik, edge, loss, kick, snap) = (lanes(&self.w02, c), lanes(&self.cross, c), lanes(&self.ik, c), lanes(&self.edge, c), lanes(&self.loss, c), lanes(&self.kick, c), lanes(&self.snap, c));
+                let mut kk = [0f32; CH]; let (mut hh, mut bb) = ([0f32; CH], [0f32; CH]);
+                for l in 0..CH { let j = near[l] as usize; let i = c * CH + l; let k = k2[0][j] + (k2[1][j] - k2[0][j]) * self.late[i]; kk[l] = k * (self.own[i] + k * tight * self.sharp[i]) * (1.0 + self.stray[i]).max(0.1); } if any { for l in 0..CH { let j = near[l] as usize; hh[l] = hit[j] * (1.0 / 2147483648.0); bb[l] = bangs[j] * (1.0 / 2147483648.0); } }
+                let (w02, cross, ik, edge, loss, kick, bang) = (lanes(&self.w02, c), lanes(&self.cross, c), lanes(&self.ik, c), lanes(&self.edge, c), lanes(&self.loss, c), lanes(&self.kick, c), lanes(&self.bang, c));
                 let (y, v) = (lanes_mut(&mut self.y, c), lanes_mut(&mut self.v, c));
                 let (w, o) = (lanes_mut(&mut self.w, c), lanes_mut(&mut self.o, c));
                 let sd: &mut [u32; CH] = (&mut self.seed[c * CH..(c + 1) * CH]).try_into().unwrap();
@@ -299,7 +348,7 @@ impl Thunder {
                     let x = k0 * area; let x = x * x;
                     let sig = (t + (1.0 - t) * edge[l] * r).min(1.0) * x / (1.0 + x);
                     let g = (loss[l] + hold + rad * sig) * dt1 * STEP as f32; let g = give / (1.0 + g + 0.5 * g * g);
-                    let pu = push + (kick[l] * hh[l] + snap[l] * pp[l]) * std::f32::consts::FRAC_1_SQRT_2;
+                    let pu = push + (kick[l] * hh[l] + bang[l] * bb[l]) * std::f32::consts::FRAC_1_SQRT_2;
                     y[l] = y[l] * g * wn / w[l] + pu * r1[l]; v[l] = v[l] * g + pu * r2[l];
                     w[l] = wn; o[l] = { let z = wn * cut; let z = z * z; heard * (sig / (1.0 + z * z)).sqrt() };
                     let (co, si) = turn(wn * dt1);
@@ -331,12 +380,12 @@ impl Thunder {
     pub fn modes(&self) -> usize { self.n }
 }
 
-/// cos and sin up to about 1.6 (11 kHz at 44.1 kHz)
+/// cos and sin up to about 2.4 (16 kHz at 44.1 kHz)
 #[inline(always)]
 fn turn(t: f32) -> (f32, f32) {
     let x = t * t;
-    (1.0 - x * (0.5 - x * (1.0 / 24.0 - x * (1.0 / 720.0 - x * (1.0 / 40320.0 - x / 3628800.0)))),
-     t * (1.0 - x * (1.0 / 6.0 - x * (1.0 / 120.0 - x * (1.0 / 5040.0 - x / 362880.0)))))
+    (1.0 - x * (0.5 - x * (1.0 / 24.0 - x * (1.0 / 720.0 - x * (1.0 / 40320.0 - x * (1.0 / 3628800.0 - x * (1.0 / 479001600.0 - x / 8.71782912e10)))))),
+     t * (1.0 - x * (1.0 / 6.0 - x * (1.0 / 120.0 - x * (1.0 / 5040.0 - x * (1.0 / 362880.0 - x * (1.0 / 39916800.0 - x / 6227020800.0)))))))
 }
 
 impl Model for Thunder {
@@ -359,7 +408,7 @@ impl Model for Thunder {
     fn set_humanize(&mut self, x: f64) { self.human = (x / 0.3).clamp(0.0, 2.0); }
     fn damp(&mut self) { self.hand = 1.0; self.arm.held = false; self.arm.single = false; }
     fn silence(&mut self) {
-        self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.at = STEP; self.silent = true; self.hand = 0.0; self.arm = Arm::default();
+        self.y.fill(0.0); self.v.fill(0.0); self.buf = [0.0; STEP]; self.at = STEP; self.silent = true; self.hand = 0.0; self.arm = Arm::default(); self.settle();
         self.band = Band { u: [0.0; N + 1], v: [0.0; N + 1], bend: [0.0; N + 1], store: [0.0; N + 1], next: [1.0; N + 1], folds: [[0.0; N + 1]; 2] };
     }
     fn is_silent(&self) -> bool { self.silent }
@@ -385,8 +434,10 @@ mod tests {
     fn shake(t: &mut Thunder, level: f64) { t.hold(Some(Hold { art: Hold::ROLL, level })); }
     fn run(t: &mut Thunder, secs: f64) -> Vec<f64> { (0..(secs * SR) as usize).map(|_| t.tick()).collect() }
     fn db(x: &[f64]) -> f64 { 10.0 * (x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64 + 1e-20).log10() }
-    /// what is left above about 2 kHz (four differences in a row)
-    fn high(x: &[f64]) -> f64 { let mut y = x.to_vec(); for _ in 0..4 { y = y.windows(2).map(|w| w[1] - w[0]).collect(); } db(&y) }
+    /// about 2 to 6 kHz: two differences in a row, and two averages over 4 samples, which leave out the single bangs' highest part
+    fn high(x: &[f64]) -> f64 {
+        let mut y = x.to_vec(); for _ in 0..2 { y = y.windows(2).map(|w| w[1] - w[0]).collect(); y = y.windows(4).map(|w| 0.25 * w.iter().sum::<f64>()).collect(); } db(&y)
+    }
 
     #[test]
     fn stays_finite_and_below_full_scale() {
@@ -413,7 +464,32 @@ mod tests {
             let mut t = Thunder::new(size, SR); shake(&mut t, 1.0); let x = run(&mut t, 2.0);
             let (first, soon, later) = (db(&x[..2400]), db(&x[4800..9600]), db(&x[48000..]));
             assert!(first < later - 15.0 && soon < later, "{size}: {first} {soon} {later}");
-            assert!(high(&x[2400..7200]) - db(&x[2400..7200]) < high(&x[48000..]) - later - 3.0, "{size}");
+            // a facet may well buckle in the first shake, and that one bang is not the swell: the middle one of five sheets
+            let mut late: Vec<f64> = (10..15).map(|seed| {
+                let mut t = Thunder::with(SR, params(size), seed); shake(&mut t, 1.0); let x = run(&mut t, 2.0);
+                (high(&x[48000..]) - db(&x[48000..])) - (high(&x[2400..7200]) - db(&x[2400..7200]))
+            }).collect();
+            late.sort_by(f64::total_cmp); assert!(late[2] > 3.0, "{size}: {late:?}");
+        }
+    }
+    /// facets buckle over with a bang, at no regular times, and more of them the harder it is shaken (docs/THUNDER_SHEET.md §5)
+    #[test]
+    fn it_crackles_at_no_regular_times() {
+        let bangs = |size: u8, level: f64| {
+            let mut t = Thunder::new(size, SR); shake(&mut t, level); run(&mut t, 1.0); let mut y = run(&mut t, 12.0);
+            for _ in 0..6 { y = y.windows(2).map(|w| w[1] - w[0]).collect(); } // the highs
+            let l: Vec<f64> = y.chunks(96).map(db).collect(); let top = l.iter().fold(-200f64, |m, x| m.max(*x)); let mut at: Vec<usize> = vec![];
+            for i in 10..l.len() - 4 {
+                let (before, after) = (l[i - 10..i - 1].iter().sum::<f64>() / 9.0, l[i..i + 4].iter().sum::<f64>() / 4.0);
+                if after > before + 9.0 && after > top - 35.0 && at.last().is_none_or(|a| i > a + 15) { at.push(i); }
+            }
+            at
+        };
+        for size in 0..2 {
+            let (soft, hard) = (bangs(size, 0.2), bangs(size, 0.8));
+            assert!(hard.len() >= 12 && hard.len() > soft.len(), "{size}: {} {}", soft.len(), hard.len());
+            let gap: Vec<f64> = hard.windows(2).map(|w| (w[1] - w[0]) as f64).collect(); let mean = gap.iter().sum::<f64>() / gap.len() as f64;
+            let spread = (gap.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gap.len() as f64).sqrt() / mean; assert!(spread > 0.3, "{size}: {spread}");
         }
     }
     /// a jump of CC11 is a change of the arms' work, not of the level
