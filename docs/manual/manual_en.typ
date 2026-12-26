@@ -93,7 +93,7 @@ A stroke therefore hits an instrument that may still be vibrating from the previ
 
 == Download
 + Open #link("https://github.com/deepdock0f-tech/physical-percussion/releases")[the Releases page on GitHub] (`github.com/deepdock0f-tech/physical-percussion/releases`).
-+ From "Assets" of the top (latest) release, download `Physical Percussion.zip`.
++ From "Assets" of the top (latest) release, download #raw("Physical-Percussion-v" + version + ".zip").
 + Double-click the zip to unpack it. You get a folder `Physical Percussion` with `Physical Percussion.vst3` and `install.command` in it.
 
 The plug-in is for Apple Silicon Macs; it does not load on Intel Macs.

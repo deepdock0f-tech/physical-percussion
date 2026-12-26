@@ -99,7 +99,7 @@ Physical Percussion は、録音（サンプル）を使わずに、物理計算
 
 == ダウンロード
 + #link("https://github.com/deepdock0f-tech/physical-percussion/releases")[GitHub の Releases のページ]（`github.com/deepdock0f-tech/physical-percussion/releases`）を開きます。
-+ いちばん上（最新）の版の「Assets」から `Physical Percussion.zip` をダウンロードします。
++ いちばん上（最新）の版の「Assets」から #raw("Physical-Percussion-v" + version + ".zip") をダウンロードします。
 + ダウンロードした zip をダブルクリックして展開します。`Physical Percussion` というフォルダができ、中に `Physical Percussion.vst3` と `install.command` が入っています。
 
 Apple Silicon の Mac 用です。Intel の Mac では読み込めません。

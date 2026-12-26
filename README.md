@@ -38,7 +38,7 @@ Sister project: [Physical Timpani](https://github.com/deepdock0f-tech/physical-t
 
 ## Install
 
-Download `Physical Percussion.zip` from [Releases](https://github.com/deepdock0f-tech/physical-percussion/releases), unpack it, right-click
+Download `Physical-Percussion-v0.1.0.zip` from [Releases](https://github.com/deepdock0f-tech/physical-percussion/releases), unpack it, right-click
 `install.command` and choose *Open*, then restart your DAW.
 The plug-in is **not signed with an Apple Developer ID**, so macOS asks you to confirm it once.
 The installation chapter of the [manual](docs/manual/manual_en.pdf) shows how.
