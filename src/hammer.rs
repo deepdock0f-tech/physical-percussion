@@ -50,7 +50,7 @@ pub struct Params {
     pub pitch: f64, pub roll: f64,
     /// D: radius of the crown of the worn face (m)
     pub crown: f64,
-    /// D: stiffness of the struck surface (E', Pa): wood across the grain under a hard thin sheet
+    /// D: stiffness of the struck surface (E', Pa): plywood or spruce pressed across the grain (docs/HAMMER.md §17)
     pub wood: f64,
     /// C: loss in the contact, wood that is crushed (s/m)
     pub lambda: f64,
@@ -76,8 +76,8 @@ pub struct Params {
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, pitch: 0.02, roll: 0.02, crown: 100.0, wood: 4.0e9, lambda: 0.2, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
-            eta_box: 0.03, eta_block: 0.04, eta_fall: 0.0, edge_k: 5.0e7, edge_loss: 8e-4, eta_deck: 0.2, lift: 2.2, lift_f: 1500.0, slap: 1.5, slap_t: 1.0e-4, hand: 60.0, gain: 0.0141 }
+        Params { speed: 9.0, speed_e: 1.2, vary: 0.04, pitch: 0.02, roll: 0.02, crown: 100.0, wood: 1.2e9, lambda: 0.2, hands: 60.0, catch: 0.01, seat_k: 8.0e6, seat_loss: 5.0e-4,
+            eta_box: 0.03, eta_block: 0.04, eta_fall: 0.0, edge_k: 5.0e7, edge_loss: 1e-4, eta_deck: 0.08, lift: 3.2, lift_f: 1500.0, slap: 1.5, slap_t: 1.0e-4, hand: 60.0, gain: 0.0141 }
     }
 }
 
@@ -117,7 +117,6 @@ impl Hammer {
     pub fn new(size: u8, sr: f64) -> Self { Self::with(size, sr, Params::default()) }
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
         // the block: spruce across the grain, softer than birch plywood
-        let p = if size == 0 { Params { wood: 0.36 * p.wood, ..p } } else { p };
         let (a, b): (&[Mode], &[Mode]) = if size == 0 { (&BOX, &BLOCK) } else { (&LARGE, &[]) };
         let lim = 0.45 * sr;
         let mut all: Vec<(&Mode, Part)> = a.iter().map(|m| (m, Part::Box)).chain(b.iter().map(|m| (m, Part::Block))).chain(DECK.iter().map(|m| (m, Part::Deck))).filter(|m| m.0.f < lim).collect();
@@ -240,7 +239,7 @@ impl Model for Hammer {
     fn strike(&mut self, s: Stroke) {
         let speed = self.p.speed * s.vel.clamp(0.0, 1.0).powf(self.p.speed_e); if speed <= 0.0 { return; }
         // 0 the middle, 0.5 the usual place, about half way out, 1 near a corner
-        let place = (1.0 - (1.0 - s.position.clamp(0.0, 1.0)).powf(2.6)) + self.p.vary * self.rnd(); self.hit(&s.beater, place, speed);
+        let place = (1.0 - (1.0 - s.position.clamp(0.0, 1.0)).powf(2.4)) + self.p.vary * self.rnd(); self.hit(&s.beater, place, speed);
     }
     fn damp(&mut self) { self.holding = true; }
     fn silence(&mut self) { self.quiet(); }
