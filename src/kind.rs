@@ -260,9 +260,9 @@ impl Kind {
             Kind::Almglocken => &[b!("Clappers", 1.0, 130.0, 16.0)],
             // fitted to the owner's recordings (docs/BELL_PLATE.md §5)
             Kind::BellPlates => &[b!("Rubber hammer", 0.52, 600.0, 35.0), b!("Covered disc", 0.48, 1500.0, 60.0), b!("Hard hammer", 0.80, 200.0, 20.0), b!("Small mallet", 0.58, 70.0, 15.0)],
-            // hornbeam, 14.5 x 28 cm, 5 kg with the handle (of which 0.8 kg does not take part); the same with leather and felt round
-            // the head, for the "dumpf" blow Mahler asks for; and the 20 to 22 pounds of the American orchestras (docs/HAMMER.md §2)
-            Kind::Hammer => &[b!("Wooden hammer 5 kg", 1.0, 4200.0, 72.5), b!("Padded hammer", 0.6, 4400.0, 80.0), b!("Wooden hammer 9 kg", 1.0, 8200.0, 90.0)],
+            // the 20 pounds of Boston, whose box is the default; a 5 kg mallet with leather and felt round the head, for the "dumpf" blow Mahler
+            // asks for; and that one bare: hornbeam, 14.5 x 28 cm, 0.8 kg of handle not taking part (docs/HAMMER.md §2)
+            Kind::Hammer => &[b!("Wooden hammer 9 kg", 1.0, 8200.0, 90.0), b!("Padded hammer", 0.6, 4400.0, 80.0), b!("Wooden hammer 5 kg", 1.0, 4200.0, 72.5)],
         }
     }
 
@@ -323,8 +323,8 @@ impl Kind {
             // computed: 144 dB at 1 m at velocity 127, up to 145 by chance. As loud as fits under full scale from a close microphone:
             // it is over in a few ms, and still sounds softer than its peak (docs/LEVELS.md)
             Kind::Slapstick => -15.5,
-            // computed: 155 dB peak at 1 m on the large box, held at 143.5; as loud as leaves the heaviest blow unclipped (docs/HAMMER.md §7)
-            Kind::Hammer => -17.0,
+            // computed: 153.5 dB peak at 1 m on the large box; set so that the heaviest blow stays unclipped (docs/HAMMER.md §7)
+            Kind::Hammer => -25.5,
             Kind::Castanets => 0.0,
             // the shake peaks at about 108 dB at 1 m, the snap at 104, the slap at 101 (estimate, class D; docs/SLEIGH_BELLS.md)
             Kind::SleighBells => -20.0,
