@@ -91,45 +91,31 @@ A stroke therefore hits an instrument that may still be vibrating from the previ
 // ---------------------------------------------------------------- 2
 = Installation <sec-install>
 
-There is no ready-made download yet. You build the plug-in from its source on your own Mac; one script does the work.
+== Download
++ Open #link("https://github.com/deepdock0f-tech/physical-percussion/releases")[the Releases page on GitHub] (`github.com/deepdock0f-tech/physical-percussion/releases`).
++ From "Assets" of the top (latest) release, download `Physical Percussion.zip`.
++ Double-click the zip to unpack it. You get a folder `Physical Percussion` with `Physical Percussion.vst3` and `install.command` in it.
+
 The plug-in is for Apple Silicon Macs; it does not load on Intel Macs.
 
-== Preparation
-+ Open Terminal and install the Xcode command line tools.
-  ```
-  xcode-select --install
-  ```
-+ Install Rust 1.88 or newer.
-  ```
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-  ```
-+ Get the source from #link("https://github.com/deepdock0f-tech/physical-percussion")[GitHub] (`github.com/deepdock0f-tech/physical-percussion`): "Code → Download ZIP", then double-click the zip to unpack it. Or use `git clone`.
-
-== Build and install
-+ Right-click (or Control-click) `build_and_install.command` in the source folder and choose "Open". If a confirmation appears, press "Open" again.
+== Install
++ Right-click (or Control-click) `install.command` in the unpacked folder and choose "Open". If a confirmation appears, press "Open" again.
 + A Terminal window opens and does the following:
-  - builds the plug-in (the first time takes a few minutes)
+  - removes the "downloaded from the internet" mark (quarantine attribute)
   - copies `Physical Percussion.vst3` to `~/Library/Audio/Plug-Ins/VST3/` (an older copy of the same name is replaced)
   - signs it (ad-hoc) on this Mac
-+ When it says it has finished ("完了しました"), press any key to close it. The messages of the script are in Japanese.
++ When it says it has finished ("完了しました"), press any key to close it.
 + Restart REAPER (always restart it if it was running while you installed).
-
-== Installing on another Mac
-The script also makes `dist/Physical Percussion.zip`. On another Apple Silicon Mac you need neither Xcode nor Rust:
-
-+ Copy the zip to that Mac and double-click it. You get a folder `Physical Percussion` with `Physical Percussion.vst3` and `install.command` in it.
-+ Right-click `install.command`, choose "Open", and wait until it says it has finished ("完了しました").
-+ Restart REAPER.
 
 == If macOS blocks it
 The plug-in is not signed with an Apple Developer ID nor notarized, so macOS may refuse to open it.
 
-- If macOS says it cannot open the file or cannot verify the developer and offers no "Open", go to "System Settings → Privacy & Security", press "Open Anyway" near the bottom, and open the `.command` file again.
-- If that does not work, open Terminal, type `zsh` and one space, drag the `.command` file into the window and press Enter (you can always install this way).
+- If macOS says it cannot open the file or cannot verify the developer and offers no "Open", go to "System Settings → Privacy & Security", press "Open Anyway" near the bottom, and open `install.command` again.
+- If that does not work, open Terminal, type `zsh` and one space, drag `install.command` into the window and press Enter (you can always install this way).
   ```
   zsh ~/Downloads/Physical\ Percussion/install.command    # what dragging produces
   ```
-- If you copied the VST3 directly and macOS says it will move it to the Trash, install it again with the script, or run the following in Terminal.
+- If you copied the VST3 directly and macOS says it will move it to the Trash, install it again with `install.command`, or run the following in Terminal.
   ```
   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Physical Percussion.vst3"
   codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Percussion.vst3"
@@ -143,7 +129,7 @@ The plug-in is not signed with an Apple Developer ID nor notarized, so macOS may
 If it is listed but does not load, run the `xattr` and `codesign` lines above and re-scan.
 
 == Updating and removing
-- *Update*: get the new source, run `build_and_install.command` again and restart REAPER.
+- *Update*: download the zip of the new release, install it the same way and restart REAPER. Settings saved in your projects are loaded as before.
 - *Remove*: delete `~/Library/Audio/Plug-Ins/VST3/Physical Percussion.vst3`.
 
 // ---------------------------------------------------------------- 3

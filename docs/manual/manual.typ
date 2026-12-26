@@ -97,45 +97,31 @@ Physical Percussion は、録音（サンプル）を使わずに、物理計算
 // ---------------------------------------------------------------- 2
 = インストール <sec-install>
 
-完成品のダウンロードはまだありません。ソースから、お使いの Mac でビルドします。作業はスクリプト 1 つで済みます。
+== ダウンロード
++ #link("https://github.com/deepdock0f-tech/physical-percussion/releases")[GitHub の Releases のページ]（`github.com/deepdock0f-tech/physical-percussion/releases`）を開きます。
++ いちばん上（最新）の版の「Assets」から `Physical Percussion.zip` をダウンロードします。
++ ダウンロードした zip をダブルクリックして展開します。`Physical Percussion` というフォルダができ、中に `Physical Percussion.vst3` と `install.command` が入っています。
+
 Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 
-== 準備
-+ ターミナルを開き、Xcode のコマンドラインツールを入れます。
-  ```
-  xcode-select --install
-  ```
-+ Rust 1.88 以上を入れます。
-  ```
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-  ```
-+ #link("https://github.com/deepdock0f-tech/physical-percussion")[GitHub]（`github.com/deepdock0f-tech/physical-percussion`）の「Code → Download ZIP」でソースをダウンロードし、zip をダブルクリックして展開します。`git clone` でもかまいません。
-
-== ビルドとインストール
-+ ソースのフォルダの `build_and_install.command` を右クリック（または Control キーを押しながらクリック）し、「開く」を選びます。確認の画面が出たら、もう一度「開く」を押します。
+== インストール
++ 展開したフォルダの `install.command` を右クリック（または Control キーを押しながらクリック）し、「開く」を選びます。確認の画面が出たら、もう一度「開く」を押します。
 + ターミナルが開き、次を順に行います。
-  - プラグインをビルドする（初回は数分かかります）
+  - ダウンロードしたファイルに付く印（隔離属性）を外す
   - `Physical Percussion.vst3` を `~/Library/Audio/Plug-Ins/VST3/` にコピーする（同じ名前の古い版は置き換え）
-  - その Mac で署名（ad-hoc）を付ける
+  - その Mac で署名（ad-hoc）を付け直す
 + 「完了しました」と出たら、何かキーを押して閉じます。
 + REAPER を再起動します（起動中に入れ替えた場合は必ず再起動してください）。
-
-== ほかの Mac に入れる
-スクリプトは `dist/Physical Percussion.zip` も作ります。ほかの Apple Silicon の Mac には、Xcode や Rust なしで入れられます。
-
-+ zip をその Mac にコピーし、ダブルクリックして展開します。`Physical Percussion` というフォルダができ、中に `Physical Percussion.vst3` と `install.command` が入っています。
-+ `install.command` を右クリックして「開く」を選び、「完了しました」と出るまで待ちます。
-+ REAPER を再起動します。
 
 == 止められたとき
 この音源は Apple の開発者登録（Developer ID）と公証をしていないため、macOS が開くのを止めることがあります。
 
-- 「開けません」「開発元を確認できません」と出て「開く」が選べないときは、「システム設定 → プライバシーとセキュリティ」の下の方に出る「このまま開く」を押してから、もう一度 `.command` のファイルを開きます。
-- それでも開けないときは、ターミナルを開き、`zsh` と空白を1つ打ってから `.command` のファイルをウィンドウにドラッグし、Enter を押します（毎回この方法でもかまいません）。
+- 「開けません」「開発元を確認できません」と出て「開く」が選べないときは、「システム設定 → プライバシーとセキュリティ」の下の方に出る「このまま開く」を押してから、もう一度 `install.command` を開きます。
+- それでも開けないときは、ターミナルを開き、`zsh` と空白を1つ打ってから `install.command` をウィンドウにドラッグし、Enter を押します（毎回この方法でもかまいません）。
   ```
   zsh ~/Downloads/Physical\ Percussion/install.command    # ドラッグするとこの形になる
   ```
-- VST3 を直接コピーして「確認できないためゴミ箱に入れます」と出る場合は、スクリプトで入れ直すか、ターミナルで次を実行します。
+- VST3 を直接コピーして「確認できないためゴミ箱に入れます」と出る場合は、`install.command` で入れ直すか、ターミナルで次を実行します。
   ```
   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Physical Percussion.vst3"
   codesign --force --deep -s - ~/Library/Audio/Plug-Ins/VST3/"Physical Percussion.vst3"
@@ -149,7 +135,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 一覧に出ても読み込めない場合は、上の `xattr` と `codesign` の2行を実行してから再スキャンしてください。
 
 == 更新と削除
-- *更新*: 新しいソースを取ってきて `build_and_install.command` をもう一度実行し、REAPER を再起動します。
+- *更新*: 新しい版の zip をダウンロードして同じ手順で入れ、REAPER を再起動します。プロジェクトに保存した設定はそのまま読み込まれます。
 - *削除*: `~/Library/Audio/Plug-Ins/VST3/Physical Percussion.vst3` を削除します。
 
 // ---------------------------------------------------------------- 3

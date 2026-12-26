@@ -8,7 +8,7 @@ echo "== Physical Percussion: ビルドとインストール =="
 # Rust
 [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
 if ! command -v cargo >/dev/null 2>&1; then
-  echo "Rust（cargo）が見つかりません。README.md の手順で Rust を入れてから、もう一度実行してください。"
+  echo "Rust（cargo）が見つかりません。https://rustup.rs の手順で Rust を入れてから、もう一度実行してください。"
   read -k1 "?何かキーを押すと閉じます"; exit 1
 fi
 echo "Rust: $(rustc --version)"
