@@ -155,6 +155,9 @@ impl Kind {
     /// Turned with a crank: no strokes, so no roll speed, strike position or beater; CC11 is how fast the player means to turn it.
     pub fn is_cranked(self) -> bool { self == Kind::WindMachine }
 
+    /// so large that its parts reach the listener over the floor and the walls on different ways (`Model::mixtures`)
+    pub fn is_wide(self) -> bool { self == Kind::ThunderSheet }
+
     /// Nothing is struck: the hands keep the instrument itself moving, so no strike position and no roll speed; CC11 is how hard they shake.
     pub fn is_shaken(self) -> bool { self == Kind::ThunderSheet }
 

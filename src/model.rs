@@ -41,6 +41,9 @@ impl Hold {
     pub const ROLL: u8 = 255;
 }
 
+/// how many ways the sound of a large instrument is mixed for its reflections
+pub const MIXTURES: usize = 7;
+
 pub trait Model: Send {
     fn strike(&mut self, s: Stroke);
     /// a tuned instrument (`Kind::is_tuned`): which of its notes the next stroke is for, 0 = the lowest
@@ -63,6 +66,9 @@ pub trait Model: Send {
     fn silence(&mut self);
     /// one mono sample (the slot pans it)
     fn tick(&mut self) -> f64;
+    /// The sample just returned by `tick` as the walls and the floor hear it, `MIXTURES` times with the instrument's parts mixed
+    /// otherwise (only where `Kind::is_wide`): as loud as `tick`'s, but like it in nothing else.
+    fn mixtures(&self) -> [f64; MIXTURES] { [0.0; MIXTURES] }
     /// nothing sounds: `tick` returns 0 and changes nothing until the next `strike` (the rack then skips the slot)
     fn is_silent(&self) -> bool { false }
     /// the listener's distance (m, docs/SPEC.md §4g): a model with a near field changes its sound (no allocation)

@@ -64,7 +64,7 @@
 | Hammer | −25.5 | 約 128 dB（大きい箱、9 kg。計算では約 153.5 dB） | D（いちばん強い組み合わせが割れない大きさ。大きい箱の 400 ms の音の大きさは、127 で Gran Cassa とほぼ同じ。docs/HAMMER.md §7・§17） |
 | Bell Plates | −3 | 121 dB（C2、ゴムの槌。硬い槌は 128.5 dB） | B/D 計算より 3 dB 下げた（硬い槌の強打を続けたときの余裕のため。今は 0 dBFS まで 4 dB）。撥の速さと重さは推定で、比べる測定はない（docs/BELL_PLATE.md §6） |
 | Wind Machine | 0 | 114 dB（C# を最速で。実効値は約 98 dB） | D（測定の資料はない。係数は目盛りと同じ 0.0141。docs/WIND_MACHINE.md §7） |
-| Thunder Sheet | +3 | 測っていない | D（揺すり続けが Wind Machine より 4〜5 dB 大きく、大が割れない大きさ。測定の資料はない。docs/THUNDER_SHEET.md §8） |
+| Thunder Sheet | +3 | 測っていない | D（大の揺すり続けが Wind Machine より約 5 dB 大きく、大が割れない大きさ。測定の資料はない。docs/THUNDER_SHEET.md §8） |
 
 ロールと一打の差、撥や大きさによる差は、モデルが出すまま。
 

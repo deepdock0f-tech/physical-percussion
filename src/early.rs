@@ -99,6 +99,8 @@ pub struct Early {
     sbuf: Vec<Vec<f32>>,
     staps: Vec<Vec<(usize, f32, f32)>>,
     scatter: Vec<bool>,
+    /// `parted`: slot k plays only the images k, k + slots, k + 2 slots ..
+    parted: bool,
 }
 
 /// Samples worked on at a time.
@@ -119,9 +121,14 @@ impl Early {
             taps: vec![[(0, 0.0, 0.0); 2 * room::MAX_IMAGES]; slots], n: vec![0; slots],
             key: vec![(f64::NAN, f64::NAN); slots], energy: vec![0.0; slots], sr,
             sbuf: vec![vec![0.0; len]; slots], staps: (0..slots).map(|_| Vec::with_capacity(2 * room::MAX_IMAGES * SCATTER_PULSES)).collect(),
-            scatter: vec![false; slots],
+            scatter: vec![false; slots], parted: false,
         }
     }
+
+    /// The reflections of one large instrument, whose parts are not equally far from the listener's mirror images: each
+    /// image is fed by another mixture of the parts (one slot per mixture), so that direct sound and reflections do not
+    /// form a comb, as those of a point would.
+    pub fn parted(mixtures: usize, sr: f64) -> Self { Early { parted: true, ..Early::new(mixtures, sr) } }
 
     /// Also play the part of each reflection that the surfaces scatter instead of mirroring (off by default).
     pub fn set_scatter(&mut self, k: usize, on: bool) {
@@ -137,7 +144,8 @@ impl Early {
         let (mut c, mut e) = (0, 0.0);
         for side in 0..2 {
             let m = room::images(pan * room::PAN_TO_X, dist, (side as f64 - 0.5) * room::MIC_SPACING, &mut im);
-            for &(dt, g, order) in im[..m].iter() {
+            for (i, &(dt, g, order)) in im[..m].iter().enumerate() {
+                if self.parted && i % self.n.len() != k { continue; }
                 let d = (dt * self.sr).round() as usize;
                 if d == 0 || d > self.mask - BLOCK { continue; }
                 let d = d + (order as usize - 1) * (self.mask + 1);

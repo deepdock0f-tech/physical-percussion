@@ -9,6 +9,7 @@ use crate::kind::Kind;
 pub type SlotConfig = Option<(Kind, u8)>;
 use crate::module::{ChannelState, Module, SlotSettings};
 use crate::early::{self, Early};
+use crate::model::MIXTURES;
 
 pub const MAX_SLOTS: usize = 12;
 const MAX_EVENTS: usize = 2048;
@@ -62,6 +63,8 @@ pub struct Rack {
     chans: [ChannelState; 16],
     events: Vec<Event>,
     early: Early,
+    /// the reflections of a large instrument (`Kind::is_wide`) instead of `early`'s, and the air's state for its mixtures
+    wide: Vec<Option<(Early, [(f64, f64); MIXTURES])>>,
     /// air absorption per slot: first-order low-pass (b0, b1, a1) and its state (x[n−1], y[n−1])
     air: [(f64, f64, f64, f64, f64); MAX_SLOTS],
     /// per slot: samples of silence still to run until its reflections have died away (`Early::drain`); 0 = the lines
@@ -79,7 +82,7 @@ fn pan_gains(p: f64) -> (f64, f64) {
 impl Rack {
     /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
     pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], tail: [0; MAX_SLOTS], sr }
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), wide: config.iter().map(|c| c.filter(|c| c.0.is_wide()).map(|_| (Early::parted(MIXTURES, sr), [(0.0, 0.0); MIXTURES]))).collect(), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], tail: [0; MAX_SLOTS], sr }
     }
 
     pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
@@ -96,6 +99,7 @@ impl Rack {
         self.events.clear();
         for m in self.slots.iter_mut().flatten() { m.reset(); }
         self.early.reset();
+        for w in self.wide.iter_mut().flatten() { w.0.reset(); w.1 = [(0.0, 0.0); MIXTURES]; }
         for a in self.air.iter_mut() { a.3 = 0.0; a.4 = 0.0; }
         self.tail = [0; MAX_SLOTS];
     }
@@ -164,6 +168,7 @@ impl Rack {
         if self.events.is_empty() && self.is_idle() {
             out_l.fill(0.0); out_r.fill(0.0);
             self.early.skip(out_l.len());
+            for w in self.wide.iter_mut().flatten() { w.0.skip(out_l.len()); }
             return;
         }
         let drain = self.early.drain();
@@ -183,6 +188,7 @@ impl Rack {
             let is_snare = self.slots[j].as_ref().map_or(false, |m| m.kind == crate::kind::Kind::Snare);
             self.early.set_scatter(j, rs.snare_scatter && is_snare);
             self.early.update(j, raw.max(early::CLOSE_D), pan);
+            if let Some(w) = &mut self.wide[j] { for q in 0..MIXTURES { w.0.update(q, raw.max(early::CLOSE_D), pan); } }
             let r = if close { 0.0 } else { 1.0 };
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
             // average over frequency), as physical-timpani
@@ -211,12 +217,16 @@ impl Rack {
                 let s = &ss[j];
                 let ch = &self.chans[(s.channel & 15) as usize];
                 let mut run = 0;
+                let mut mixed = [[0.0f64; early::BLOCK]; MIXTURES];
                 while run < len {
                     // a slot that sounds feeds its reflections; a silent one runs on until they have died away, then is skipped
                     if !m.is_silent() { self.tail[j] = drain; } else if self.tail[j] == 0 { break; } else {
                         self.tail[j] -= 1;
                         // the close microphone does not feed the lines: whatever an earlier distance left there goes now
-                        if self.tail[j] == 0 && refl[j] == 0.0 { self.early.clear(j); }
+                        if self.tail[j] == 0 && refl[j] == 0.0 {
+                            self.early.clear(j);
+                            if let Some(w) = &mut self.wide[j] { for q in 0..MIXTURES { w.0.clear(q); } }
+                        }
                     }
                     let y0 = m.tick(s, ch, rs.tempo_bpm);
                     // air absorption over the distance (the direct sound and the reflections alike)
@@ -224,16 +234,28 @@ impl Rack {
                     let v = ap.0 * y0 + ap.1 * ap.3 - ap.2 * ap.4;
                     ap.3 = y0; ap.4 = v;
                     y[run] = v;
+                    if let Some(w) = &mut self.wide[j] {
+                        for ((x, z), out) in m.mixtures().into_iter().zip(&mut w.1).zip(&mut mixed) {
+                            let v = ap.0 * x + ap.1 * z.0 - ap.2 * z.1;
+                            *z = (x, v); out[run] = v;
+                        }
+                    }
                     run += 1;
                 }
                 if run == 0 { continue; }
                 for q in 0..run { l[q] += y[q] * gains[j].0; r[q] += y[q] * gains[j].1; }
-                if refl[j] != 0.0 {
+                if let (Some(w), true) = (&mut self.wide[j], refl[j] != 0.0) {
+                    for (q, x) in mixed.iter().enumerate() {
+                        w.0.block(q, &x[..run], &mut el, &mut er);
+                        for q in 0..run { l[q] += el[q] as f64 * refl[j]; r[q] += er[q] as f64 * refl[j]; }
+                    }
+                } else if refl[j] != 0.0 {
                     self.early.block(j, &y[..run], &mut el, &mut er);
                     for q in 0..run { l[q] += el[q] as f64 * refl[j]; r[q] += er[q] as f64 * refl[j]; }
                 }
             }
             self.early.skip(len);
+            for w in self.wide.iter_mut().flatten() { w.0.skip(len); }
             for q in 0..len { out_l[i + q] = l[q] as f32; out_r[i + q] = r[q] as f32; }
             i = end;
         }

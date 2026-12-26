@@ -39,7 +39,7 @@
 - `src/slapstick.rs` — Slapstick の物理モデル（丁番でつないだ板2枚と、あいだから押し出される空気）。`src/slapstick_table.rs` は `analysis/slap_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/SLAPSTICK.md**、測定は `src/bin/slap_measure.rs`
 - `src/hammer.rs` — Hammer（マーラーのハンマー）の物理モデル。`src/hammer_table.rs` は `analysis/ham_modes.py write` が生成する（手で書き換えない）。説明・出典・分類は **docs/HAMMER.md**、測定は `src/bin/ham_measure.rs`
 - `src/wind_machine.rs` — Wind Machine の物理モデル（クランクで回すドラムと布の摩擦）。説明・出典・分類は **docs/WIND_MACHINE.md**、測定は `src/bin/wind_measure.rs`
-- `src/thunder.rs` — Thunder Sheet（カミナリマシン、大小）の物理モデル（両手で揺する上の横棒、波打つ鋼の板、低い響きから高い響きへの流れ）。説明・出典・分類は **docs/THUNDER_SHEET.md**、測定は `src/bin/thunder_measure.rs`
+- `src/thunder.rs` — Thunder Sheet（カミナリマシン、大小）の物理モデル（両手で揺する横棒、波打つ鋼の板、低い響きから高い響きへの流れ）。説明・出典・分類は **docs/THUNDER_SHEET.md**、測定は `src/bin/thunder_measure.rs`
 - `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
