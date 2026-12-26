@@ -18,6 +18,7 @@
 //! - `woodblock` (+ `woodblock_table`): the woodblocks' physical model (docs/WOODBLOCK.md)
 //! - `slapstick` (+ `slapstick_table`): the slapstick's physical model (docs/SLAPSTICK.md)
 //! - `almglocken` (+ `almglocken_table`): a herd of cow bells, a physical model (docs/ALMGLOCKEN.md)
+//! - `wind_machine`: the wind machine's physical model (docs/WIND_MACHINE.md)
 //! - `module`: one slot (model + roll + channel / base note / level / pan)
 //! - `rack`: all slots, MIDI routing by channel and base note, stereo mix; `early`: early reflections per slot
 
@@ -62,5 +63,6 @@ pub mod tomtom;
 pub mod tomtom_table;
 pub mod triangle;
 pub mod triangle_table;
+pub mod wind_machine;
 pub mod woodblock;
 pub mod woodblock_table;
