@@ -58,6 +58,27 @@ impl Default for RackSettings {
     fn default() -> Self { RackSettings { tempo_bpm: 120.0, out_gain: 1.0, snare_scatter: true } }
 }
 
+/// One of the Sound Effects on its way to the listener: it has its own place on the stage, so its own reflections.
+struct Voice {
+    /// one line, or one per mixture where the instrument is large (`Kind::is_wide`)
+    early: Early,
+    wide: bool,
+    /// the air's state for the direct sound and for the mixtures
+    air: [(f64, f64); 1 + MIXTURES],
+    tail: u32,
+    /// direct sound left and right, reflections
+    gains: (f64, f64),
+    refl: f64,
+}
+impl Voice {
+    fn new(kind: Kind, sr: f64) -> Self {
+        let wide = kind.is_wide();
+        Voice { early: if wide { Early::parted(MIXTURES, sr) } else { Early::new(1, sr) }, wide, air: [(0.0, 0.0); 1 + MIXTURES], tail: 0, gains: (0.0, 0.0), refl: 0.0 }
+    }
+    fn lines(&self) -> usize { if self.wide { MIXTURES } else { 1 } }
+    fn reset(&mut self) { self.early.reset(); self.air = [(0.0, 0.0); 1 + MIXTURES]; self.tail = 0; }
+}
+
 pub struct Rack {
     pub slots: Vec<Option<Module>>,
     chans: [ChannelState; 16],
@@ -65,6 +86,8 @@ pub struct Rack {
     early: Early,
     /// the reflections of a large instrument (`Kind::is_wide`) instead of `early`'s, and the air's state for its mixtures
     wide: Vec<Option<(Early, [(f64, f64); MIXTURES])>>,
+    /// the Sound Effects' parts, in the slots that hold them
+    voices: Vec<Option<Vec<Voice>>>,
     /// air absorption per slot: first-order low-pass (b0, b1, a1) and its state (x[n−1], y[n−1])
     air: [(f64, f64, f64, f64, f64); MAX_SLOTS],
     /// per slot: samples of silence still to run until its reflections have died away (`Early::drain`); 0 = the lines
@@ -82,7 +105,7 @@ fn pan_gains(p: f64) -> (f64, f64) {
 impl Rack {
     /// `config[k]` = the instrument and size in slot k (None = empty). Allocates.
     pub fn new(config: &[SlotConfig; MAX_SLOTS], sr: f64) -> Self {
-        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), wide: config.iter().map(|c| c.filter(|c| c.0.is_wide()).map(|_| (Early::parted(MIXTURES, sr), [(0.0, 0.0); MIXTURES]))).collect(), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], tail: [0; MAX_SLOTS], sr }
+        Rack { slots: config.iter().map(|c| c.map(|(k, s)| Module::new(k, s, sr))).collect(), chans: [ChannelState::default(); 16], events: Vec::with_capacity(MAX_EVENTS), early: Early::new(MAX_SLOTS, sr), wide: config.iter().map(|c| c.filter(|c| c.0.is_wide()).map(|_| (Early::parted(MIXTURES, sr), [(0.0, 0.0); MIXTURES]))).collect(), voices: config.iter().map(|c| c.filter(|c| c.0 == Kind::SoundEffects).map(|_| crate::effects::KINDS.iter().map(|&k| Voice::new(k, sr)).collect())).collect(), air: [(1.0, 0.0, 0.0, 0.0, 0.0); MAX_SLOTS], tail: [0; MAX_SLOTS], sr }
     }
 
     pub fn config(&self) -> [SlotConfig; MAX_SLOTS] {
@@ -100,6 +123,7 @@ impl Rack {
         for m in self.slots.iter_mut().flatten() { m.reset(); }
         self.early.reset();
         for w in self.wide.iter_mut().flatten() { w.0.reset(); w.1 = [(0.0, 0.0); MIXTURES]; }
+        for v in self.voices.iter_mut().flatten().flatten() { v.reset(); }
         for a in self.air.iter_mut() { a.3 = 0.0; a.4 = 0.0; }
         self.tail = [0; MAX_SLOTS];
     }
@@ -169,6 +193,7 @@ impl Rack {
             out_l.fill(0.0); out_r.fill(0.0);
             self.early.skip(out_l.len());
             for w in self.wide.iter_mut().flatten() { w.0.skip(out_l.len()); }
+            for v in self.voices.iter_mut().flatten().flatten() { v.early.skip(out_l.len()); }
             return;
         }
         let drain = self.early.drain();
@@ -192,15 +217,22 @@ impl Rack {
             let r = if close { 0.0 } else { 1.0 };
             // without the 1/d level, direct + reflections together keep the energy the direct sound alone had (on
             // average over frequency), as physical-timpani
-            let e = r * self.early.energy(j);
-            let (norm, lvl) = if s.distance_level { (1.0, early::REF_DIST / dist) } else { ((1.0 / (1.0 + e)).sqrt(), 1.0) };
+            let level = |energy: f64| if s.distance_level { early::REF_DIST / dist } else { (1.0 / (1.0 + r * energy)).sqrt() };
             let (b0, b1, a1) = early::air_lowpass(dist, self.sr);
             self.air[j].0 = b0; self.air[j].1 = b1; self.air[j].2 = a1;
             let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
             let balance = self.slots[j].as_ref().map_or(1.0, |m| 10f64.powf(m.kind.balance_db() / 20.0));
-            let g = s.gain * balance * rs.out_gain * norm * lvl;
+            let g = s.gain * balance * rs.out_gain * level(self.early.energy(j));
             gains[j] = (l * g, rr * g);
             refl[j] = g * r;
+            if let Some(voices) = &mut self.voices[j] { for (v, pan) in voices.iter_mut().zip(s.part_pan) {
+                let pan = pan.clamp(-1.0, 1.0);
+                let lines = v.lines();
+                for q in 0..lines { v.early.update(q, raw.max(early::CLOSE_D), pan); }
+                let (l, rr) = pan_gains(early::direct_pan(pan, if close { 0.0 } else { raw }));
+                let g = s.gain * rs.out_gain * level((0..lines).map(|q| v.early.energy(q)).sum());
+                v.gains = (l * g, rr * g); v.refl = g * r;
+            } }
         }
         let mut k = 0;
         // in pieces of at most early::BLOCK samples that begin at an event
@@ -216,6 +248,41 @@ impl Rack {
                 let Some(m) = m else { continue };
                 let s = &ss[j];
                 let ch = &self.chans[(s.channel & 15) as usize];
+                if let Some(voices) = &mut self.voices[j] {
+                    let mut dry = [[0.0f64; early::BLOCK]; crate::effects::PARTS];
+                    let mut mixed = [[[0.0f64; early::BLOCK]; MIXTURES]; crate::effects::PARTS];
+                    let mut sounds = [false; crate::effects::PARTS];
+                    for q in 0..len {
+                        if m.is_silent() { break; }
+                        for (i, s) in sounds.iter_mut().enumerate() { *s |= !m.part_silent(i); }
+                        m.tick(s, ch, rs.tempo_bpm);
+                        for (i, v) in voices.iter().enumerate() {
+                            if !sounds[i] { continue; }
+                            dry[i][q] = m.part(i);
+                            if v.wide { for (out, x) in mixed[i].iter_mut().zip(m.part_mixtures(i)) { out[q] = x; } }
+                        }
+                    }
+                    let (b0, b1, a1) = (self.air[j].0, self.air[j].1, self.air[j].2);
+                    self.tail[j] = 0;
+                    for (i, v) in voices.iter_mut().enumerate() {
+                        // as below: a silent part runs on until its reflections have died away
+                        if sounds[i] { v.tail = drain; } else if v.tail == 0 { continue; } else {
+                            v.tail = v.tail.saturating_sub(len as u32);
+                            if v.tail == 0 && v.refl == 0.0 { for q in 0..v.lines() { v.early.clear(q); } }
+                        }
+                        self.tail[j] = self.tail[j].max(v.tail);
+                        let air = |x: &mut [f64], z: &mut (f64, f64)| for x in x { let y = b0 * *x + b1 * z.0 - a1 * z.1; *z = (*x, y); *x = y; };
+                        air(&mut dry[i][..len], &mut v.air[0]);
+                        for q in 0..len { l[q] += dry[i][q] * v.gains.0; r[q] += dry[i][q] * v.gains.1; }
+                        if v.wide { for (x, z) in mixed[i].iter_mut().zip(&mut v.air[1..]) { air(&mut x[..len], z); } }
+                        if v.refl == 0.0 { continue; }
+                        for k in 0..v.lines() {
+                            v.early.block(k, if v.wide { &mixed[i][k][..len] } else { &dry[i][..len] }, &mut el, &mut er);
+                            for q in 0..len { l[q] += el[q] as f64 * v.refl; r[q] += er[q] as f64 * v.refl; }
+                        }
+                    }
+                    continue;
+                }
                 let mut run = 0;
                 let mut mixed = [[0.0f64; early::BLOCK]; MIXTURES];
                 while run < len {
@@ -256,6 +323,7 @@ impl Rack {
             }
             self.early.skip(len);
             for w in self.wide.iter_mut().flatten() { w.0.skip(len); }
+            for v in self.voices.iter_mut().flatten().flatten() { v.early.skip(len); }
             for q in 0..len { out_l[i + q] = l[q] as f32; out_r[i + q] = r[q] as f32; }
             i = end;
         }
@@ -939,6 +1007,71 @@ mod tests {
             assert!(if key < 2 { p > 0.02 && p < 0.95 } else { p == 0.0 }, "size {size} key {key}: {p}");
             if key == 1 { let q = run(&mut rack, &rs, &ss, 96000); assert!(q > 0.3 * p); rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOff { key: 25 } }); run(&mut rack, &rs, &ss, 144000); let q = run(&mut rack, &rs, &ss, 4800); assert!(q < 0.05 * p, "{q} {p}"); }
         } }
+    }
+    /// What a slot of `kind` plays (both channels) for the events `ev` = (seconds, message), at 8 m or close up.
+    fn play(kind: Kind, size: u8, distance: f64, secs: f64, ev: &[(f64, Msg)]) -> Vec<f32> {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((kind, size)); let (rs, mut ss) = settings();
+        ss[0].distance = distance; ss[0].pan = kind.default_pan(); ss[0].humanize = 0.3;
+        let mut rack = Rack::new(&cfg, SR); let n = (secs * SR) as usize; let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+        for &(t, msg) in ev { rack.push_event(Event { t: (t * SR) as u32, ch: 0, msg }); }
+        rack.process(&rs, &ss, &mut l, &mut r); l.extend(r); l
+    }
+    fn on(key: u8, vel: f32) -> Msg { Msg::NoteOn { key, vel } }
+    fn off(key: u8) -> Msg { Msg::NoteOff { key } }
+    /// (key of the Sound Effects, the instrument, its size, its key there)
+    const PARTS: [(u8, Kind, u8, u8); 8] = [(24, Kind::Slapstick, 0, 24), (26, Kind::Hammer, 1, 24), (29, Kind::WindMachine, 0, 24), (30, Kind::WindMachine, 0, 25),
+        (31, Kind::ThunderSheet, 0, 24), (32, Kind::ThunderSheet, 0, 25), (33, Kind::ThunderSheet, 1, 24), (34, Kind::ThunderSheet, 1, 25)];
+    /// `a` is `b` up to the rounding of the output
+    fn same(a: &[f32], b: &[f32]) -> bool {
+        let top = b.iter().fold(0f32, |m, x| m.max(x.abs()));
+        top > 1e-3 && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5 * top)
+    }
+
+    /// Every key of the Sound Effects sounds as the instrument does in a slot of its own, near and far, CC11 and the hand included;
+    /// the other keys are silent.
+    #[test]
+    fn sound_effects_are_the_instruments_themselves() {
+        for (key, kind, size, own) in PARTS { for distance in [0.0, 8.0] {
+            let ev = |k: u8| [(0.0, on(k, 0.8)), (1.0, Msg::Cc { cc: CC_ROLL_DYN, value: 0.3 }), (2.0, off(k)), (2.2, Msg::Cc { cc: CC_DAMP, value: 0.0 })];
+            assert!(same(&play(Kind::SoundEffects, 1, distance, 3.0, &ev(key)), &play(kind, size, distance, 3.0, &ev(own))), "key {key} at {distance} m");
+        } }
+        assert!(same(&play(Kind::SoundEffects, 0, 8.0, 1.0, &[(0.0, on(26, 1.0))]), &play(Kind::Hammer, 0, 8.0, 1.0, &[(0.0, on(24, 1.0))])), "the hammer's other size");
+        for key in [25, 27, 28, 35] { assert!(play(Kind::SoundEffects, 1, 0.0, 0.5, &[(0.0, on(key, 1.0))]).iter().all(|x| *x == 0.0), "key {key}"); }
+    }
+    /// All of them at once are the sum of the single ones: the wind and both sheets are held side by side, and each ends with its own key.
+    #[test]
+    fn sound_effects_sound_together() {
+        let ev = |k: u8, at: f64, to: f64| vec![(at, on(k, 0.7)), (to, off(k))];
+        let notes = [(30u8, 0.0, 3.0), (32, 0.5, 2.0), (34, 1.0, 2.5), (24, 1.2, 1.3), (26, 1.5, 1.6)];
+        let all: Vec<_> = notes.iter().flat_map(|&(k, a, b)| ev(k, a, b)).collect();
+        let mut sum = vec![0f32; 2 * 4 * SR as usize];
+        for (k, a, b) in notes { for (s, x) in sum.iter_mut().zip(play(Kind::SoundEffects, 1, 8.0, 4.0, &ev(k, a, b))) { *s += x; } }
+        assert!(same(&play(Kind::SoundEffects, 1, 8.0, 4.0, &all), &sum));
+    }
+    /// Every part has its own place: moving one moves it (direct sound and reflections, as the instrument's own slot does) and no other.
+    #[test]
+    fn sound_effects_pan_each_part() {
+        let take = |kind: Kind, size: u8, key: u8, set: &dyn Fn(&mut SlotSettings)| {
+            let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((kind, size)); let (rs, mut ss) = settings(); ss[0].pan = kind.default_pan(); set(&mut ss[0]);
+            let mut rack = Rack::new(&cfg, SR); let (mut l, mut r) = (vec![0f32; 24000], vec![0f32; 24000]);
+            rack.push_event(Event { t: 0, ch: 0, msg: on(key, 0.8) }); rack.process(&rs, &ss, &mut l, &mut r); l.extend(r); l
+        };
+        for (part, (key, kind, size, own)) in [PARTS[0], PARTS[1], PARTS[2], PARTS[4], PARTS[6]].into_iter().enumerate() {
+            let usual = take(Kind::SoundEffects, 1, key, &|_| {});
+            for moved in 0..crate::effects::PARTS {
+                let x = take(Kind::SoundEffects, 1, key, &|s| s.part_pan[moved] = 0.7);
+                if moved == part { assert!(same(&x, &take(kind, size, own, &|s| s.pan = 0.7)) && !same(&x, &usual), "key {key}"); } else { assert_eq!(x, usual, "key {key}, part {moved}"); }
+            }
+            assert_eq!(usual, take(Kind::SoundEffects, 1, key, &|s| s.pan = 0.7), "the slot's own pan does nothing");
+        }
+    }
+    /// The slot falls asleep when all its parts have ended.
+    #[test]
+    fn sound_effects_come_to_rest() {
+        let mut cfg = [None; MAX_SLOTS]; cfg[0] = Some((Kind::SoundEffects, 1)); let (rs, ss) = settings(); let mut rack = Rack::new(&cfg, SR); assert!(rack.is_idle());
+        for (key, ..) in PARTS { rack.push_event(Event { t: 0, ch: 0, msg: on(key, 0.8) }); } run(&mut rack, &rs, &ss, 48000);
+        for (key, ..) in PARTS { rack.push_event(Event { t: 0, ch: 0, msg: off(key) }); }
+        for _ in 0..60 { if !rack.is_idle() { run(&mut rack, &rs, &ss, 48000); } } assert!(rack.is_idle());
     }
     /// CC23 sets how far apart the Castanets' two hands are, on its channel only; the slot's parameter takes over when it moves.
     #[test]
