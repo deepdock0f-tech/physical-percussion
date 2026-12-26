@@ -140,13 +140,14 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.mute, kind.default_mute() as i32);
         // the same for every instrument: the parameter's own default
         for p in [&sl.gain, &sl.distance, &sl.humanize, &sl.custom_hardness, &sl.custom_mass, &sl.custom_radius] { set(setter, p, p.default_plain_value()); }
+        for p in sl.part_pans() { set(setter, p, p.default_plain_value()); }
         for p in [&sl.muffle, &sl.distance_level] { set(setter, p, p.default_plain_value()); }
         set(setter, &sl.roll_mode, sl.roll_mode.default_plain_value());
         set(setter, &sl.roll_div, sl.roll_div.default_plain_value());
     }
 }
 
-const KIND_NAMES: [&str; 18] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Almglocken", "Bell Plates", "Wind Machine", "Thunder Sheet"];
+const KIND_NAMES: [&str; 19] = ["Off", "Gran Cassa", "Snare Drum", "Tomtom", "Triangle", "Suspended Cymbal", "Piatti", "Tamtam", "Slapstick", "Woodblocks", "Tambourine", "Hammer", "Castanets", "Sleigh Bells", "Almglocken", "Bell Plates", "Wind Machine", "Thunder Sheet", "Sound Effects"];
 
 /// A drop-down for an integer parameter over `values`, named by `name`.
 fn int_combo(ui: &mut egui::Ui, id: (&str, usize), p: &IntParam, setter: &ParamSetter, width: f32, values: impl Iterator<Item = i32>, name: &dyn Fn(i32) -> String) {
@@ -218,6 +219,7 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
     for (x, y) in [(&a.size, &b.size), (&a.base, &b.base), (&a.beater, &b.beater), (&a.mute, &b.mute)] { set(setter, y, x.value()); }
     for (x, y) in [(&a.gain, &b.gain), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position), (&a.humanize, &b.humanize),
         (&a.spread, &b.spread), (&a.custom_hardness, &b.custom_hardness), (&a.custom_mass, &b.custom_mass), (&a.custom_radius, &b.custom_radius)] { set(setter, y, x.value()); }
+    for (x, y) in a.part_pans().into_iter().zip(b.part_pans()) { set(setter, y, x.value()); }
     set(setter, &b.roll_mode, a.roll_mode.value());
     set(setter, &b.roll_div, a.roll_div.value());
     set(setter, &b.muffle, a.muffle.value());
@@ -242,10 +244,11 @@ fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
     let y = |rows: f32| r.bottom() - rows * ROW;
     // name and description of each key ("" = free)
     let (hit, roll) = kind.hit_about();
+    let effects = kind == percussion_core::kind::Kind::SoundEffects;
     let row = |off: usize| -> (String, String) {
         if kind == percussion_core::kind::Kind::Almglocken { let (w, f) = percussion_core::almglocken::bell(off); return (format!("{w:.0} cm bell"), format!("lowest tone about {f:.0} Hz")); }
         match off {
-            0 => (if kind.is_cranked() { "Push" } else if kind.is_shaken() { "Shake once" } else { "Hit" }.into(), hit.into()),
+            0 => (if effects { "Slapstick" } else if kind.is_cranked() { "Push" } else if kind.is_shaken() { "Shake once" } else { "Hit" }.into(), hit.into()),
             1 if kind.has_roll() => (if kind.is_cranked() { "Turn" } else if kind.is_shaken() { "Shake" } else { "Roll" }.into(), roll.into()),
             5 | 7 | 9 | 11 => { let i = (off as u8 - 5) / 2; if kind.extra_has_single(i) { (kind.extra_names()[i as usize].into(), kind.extra_about(i).into()) } else { Default::default() } }
             2 if kind.extra_has_single(4) => (kind.extra_names()[4].into(), kind.extra_about(4).into()),
@@ -375,7 +378,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
         ui.add_enabled_ui(first_off.is_some(), |ui| {
             ui.spacing_mut().button_padding = Vec2::new(10.0, 5.0);
             ui.menu_button(RichText::new("+ Add instrument").color(ACCENT), |ui| {
-                for (i, &kp) in KIND_P.iter().enumerate().skip(1) {
+                for (i, &kp) in KIND_P.iter().enumerate().filter(|(_, k)| k.offered()) {
                     if ui.button(KIND_NAMES[i]).clicked() {
                         if let Some(k) = first_off { add_slot(p, setter, k, kp); sel = k; }
                         ui.close();
@@ -417,6 +420,8 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                 ui.label(RichText::new("No instrument. Add one with “+ Add instrument” on the left.").color(Color32::GRAY));
                 return;
             };
+            // the Sound Effects: the size, beater and position are the hammer's, nothing rolls, and CC11 is for the wind and the thunder
+            let effects = kind == percussion_core::kind::Kind::SoundEffects;
             // heading: slot number and instrument, Duplicate / Remove at the right
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
@@ -449,12 +454,12 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     col(ui, "Instrument", &mut |ui| {
                         let cur = sl.kind.value();
                         egui::ComboBox::from_id_salt(("kind", sel)).width(cw - 8.0).selected_text(KIND_NAMES[cur as usize]).show_ui(ui, |ui| {
-                            for (i, &kp) in KIND_P.iter().enumerate().skip(1) {
+                            for (i, &kp) in KIND_P.iter().enumerate().filter(|(_, k)| k.offered() || **k == cur) {
                                 if ui.selectable_label(kp == cur, KIND_NAMES[i]).clicked() && kp != cur { set_kind(sl, setter, kp); }
                             }
                         });
                     });
-                    col(ui, "Size", &mut |ui| {
+                    col(ui, if effects { "Hammer strikes" } else { "Size" }, &mut |ui| {
                         if kind.sizes().len() > 1 { int_combo(ui, ("size", sel), &sl.size, setter, cw - 8.0, kind.sizes_in_order().into_iter().map(i32::from), &|v| kind.size(v.max(0) as u8).name.to_string()); }
                         else { ui.add_space(3.0); ui.label(kind.size(0).name); }
                     });
@@ -479,7 +484,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
             match tab {
                 Tab::Playing => {
                     let choice = kind.beaters().iter().filter(|b| !b.is_reserved()).count() > 1; // CC21 has something to choose
-                    ui.label(with_cc("Beater", 13.5, true, choice.then_some(CC_BEATER)));
+                    ui.label(with_cc(if effects { "Hammer" } else { "Beater" }, 13.5, true, choice.then_some(CC_BEATER)));
                     ui.horizontal(|ui| {
                         let cur = sl.beater.value();
                         let nb = kind.beaters().len() as i32;
@@ -512,12 +517,12 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     divider(ui);
                     if !kind.is_tuned() {
                     ui.horizontal(|ui| {
-                        if !kind.is_cranked() && !kind.is_shaken() { ui.label(with_cc("Roll speed", 13.5, true, Some(CC_ROLL_SPEED))); ui.add_space(14.0); }
-                        if kind.has_roll() {
-                            ui.label(with_cc(if kind.is_cranked() { "Turning speed" } else if kind.is_shaken() { "Shaking strength" } else { "Roll strength" }, 11.5, false, Some(CC_ROLL_DYN)));
+                        if !kind.is_cranked() && !kind.is_shaken() && !effects { ui.label(with_cc("Roll speed", 13.5, true, Some(CC_ROLL_SPEED))); ui.add_space(14.0); }
+                        if kind.has_roll() || effects {
+                            ui.label(with_cc(if effects { "Strength of the held wind and thunder" } else if kind.is_cranked() { "Turning speed" } else if kind.is_shaken() { "Shaking strength" } else { "Roll strength" }, 11.5, false, Some(CC_ROLL_DYN)));
                         }
                     });
-                    if !kind.is_cranked() && !kind.is_shaken() { ui.horizontal(|ui| {
+                    if !kind.is_cranked() && !kind.is_shaken() && !effects { ui.horizontal(|ui| {
                         let tips = ["Strokes per second (the knob)", "Strokes per beat of the host tempo", "The knob's speed at middle dynamics, faster when louder"];
                         let cur = sl.roll_mode.value();
                         for (i, n) in ["Free", "Tempo sync", "Linked"].iter().enumerate() {
@@ -538,15 +543,15 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     }
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        KNOB_CELL.with(|c| c.set(84.0));
+                        KNOB_CELL.with(|c| c.set(if effects { 112.0 } else { 84.0 }));
                         // the snare's position at its top is Auto (the spot follows the dynamics, docs/SPEC.md §4b)
                         if kind.is_cranked() || kind.is_shaken() {} // nothing is struck
                         else if kind == percussion_core::kind::Kind::Snare && sl.position.value() as f64 >= percussion_core::snare::POSITION_AUTO {
                             knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, Some(("Auto".to_string(), false)), kind.default_position() as f32);
                         } else {
-                            knob_t(ui, with_cc("Position", 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, None, kind.default_position() as f32);
+                            knob_t(ui, with_cc(if effects { "Hammer spot" } else { "Position" }, 11.5, false, Some(CC_POSITION)), &sl.position, setter, 44.0, None, None, kind.default_position() as f32);
                         }
-                        if kind.is_tuned() || kind.is_cranked() || kind.is_shaken() {} // no rolls
+                        if kind.is_tuned() || kind.is_cranked() || kind.is_shaken() || effects {} // no rolls
                         else if sl.roll_mode.value() == crate::RollModeP::Sync {
                             let t = format!("{} (sync)", DIV_NAMES[sl.roll_div.value() as usize]);
                             knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, Some((t, false)), kind.default_roll_rate() as f32);
@@ -562,7 +567,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             ui.spacing_mut().item_spacing.y = 3.0;
                             ui.set_min_width(ui.available_width().min(140.0));
                             ui.label(RichText::new("Spatial").size(13.0).strong().color(ACCENT));
-                            ui.label(RichText::new(format!("Pan {}", sl.pan.normalized_value_to_string(sl.pan.unmodulated_normalized_value(), true))).size(11.5).color(Color32::LIGHT_GRAY));
+                            ui.label(RichText::new(if effects { "Pan for each sound".to_string() } else { format!("Pan {}", sl.pan.normalized_value_to_string(sl.pan.unmodulated_normalized_value(), true)) }).size(11.5).color(Color32::LIGHT_GRAY));
                             ui.label(RichText::new(format!("Distance {}", sl.distance.normalized_value_to_string(sl.distance.unmodulated_normalized_value(), true))).size(11.5).color(Color32::LIGHT_GRAY));
                             if ui.add(egui::Label::new(RichText::new("Open tab »").size(12.0).color(ACCENT)).sense(Sense::click())).clicked() { tab = Tab::Spatial; }
                         }); });
@@ -598,9 +603,12 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                     });
                 }
                 Tab::Spatial => {
+                    if effects { ui.label(RichText::new("Pan").size(13.5).strong()); }
                     ui.horizontal_top(|ui| {
                         KNOB_CELL.with(|c| c.set(96.0));
-                        knob_t(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None, None, kind.default_pan() as f32);
+                        if effects {
+                            for (name, p) in crate::PART_NAMES.iter().zip(sl.part_pans()) { knob(ui, RichText::new(*name).size(11.5), p, setter, 48.0, None); }
+                        } else { knob_t(ui, RichText::new("Pan").size(11.5), &sl.pan, setter, 48.0, None, None, kind.default_pan() as f32); }
                         ui.vertical(|ui| {
                             knob(ui, RichText::new("Distance").size(11.5), &sl.distance, setter, 48.0, None);
                             let mut b = sl.distance_level.value();
@@ -665,6 +673,15 @@ mod tests {
         assert!(words().contains("2 / 12 slots") && words().contains("SLOT 01"), "{}", words());
         for k in 0..2 { set(&setter, &p.slots[k].kind, KindP::Off); }
         assert!(words().contains("0 / 12 slots"));
+    }
+
+    /// The slapstick, hammer, wind machine and thunder sheet are offered as the Sound Effects only.
+    #[test]
+    fn effects_are_offered_as_one() {
+        let offered: Vec<&str> = KIND_P.iter().zip(KIND_NAMES).filter(|(k, _)| k.offered()).map(|(_, n)| n).collect();
+        assert_eq!(offered.len(), 14);
+        assert!(offered.contains(&"Sound Effects") && !["Off", "Slapstick", "Hammer", "Wind Machine", "Thunder Sheet"].iter().any(|n| offered.contains(n)));
+        for (k, n) in KIND_P.iter().zip(KIND_NAMES).skip(1) { assert_eq!(k.kind().unwrap().name(), n); }
     }
 
     /// Lay the editor out without a window and check the selected slot's panel fits it (the instrument list on the left scrolls).
@@ -790,6 +807,9 @@ mod tests {
         let Ok(path) = std::env::var("GUI_SNAPSHOT") else { return };
         let p = if std::env::var("GUI_EMPTY").is_ok() { PercussionParams::default() } else { full() };
         let fake = Fake; let setter = ParamSetter::new(&fake);
+        // the default set still has instruments that are no longer offered: show the last offered ones in their places
+        let mut rest = KIND_P.iter().rev().filter(|k| k.offered() && !p.slots.iter().any(|s| s.kind.value() == **k)).copied().collect::<Vec<_>>().into_iter();
+        for s in p.slots.iter().filter(|s| s.kind.value().kind().is_some() && !s.kind.value().offered()) { if let Some(k) = rest.next() { set_kind(s, &setter, k); } }
         if std::env::var("GUI_SNARE").is_ok() { set_kind(&p.slots[0], &setter, crate::KindP::Snare); }
         if let Some(k) = std::env::var("GUI_KIND").ok().and_then(|k| k.parse::<usize>().ok()) { set_kind(&p.slots[0], &setter, KIND_P[k]); }
         if std::env::var("GUI_CUSTOM").is_ok() { set(&setter, &p.slots[0].beater, MAX_BEATERS as i32); }

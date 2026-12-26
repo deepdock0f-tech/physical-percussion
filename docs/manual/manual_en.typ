@@ -69,7 +69,7 @@
 Physical Percussion makes its sound without any recordings (samples). For every stroke it computes how the beater, the hand or another part of the instrument meets the drumhead, metal or wood, how the instrument then vibrates, and the sound it sends out.
 A stroke therefore hits an instrument that may still be vibrating from the previous one. Rolls and repeated notes come out of the same calculation, which keeps down the "machine-gun effect" common in other instruments.
 
-- Instruments: 17 (Gran Cassa, Snare Drum, Tomtom, Triangle, Suspended Cymbal, Piatti, Tamtam, Slapstick, Woodblocks, Tambourine, Hammer, Castanets, Sleigh Bells, Almglocken, Bell Plates, Wind Machine, Thunder Sheet)
+- Instruments: 14 (Gran Cassa, Snare Drum, Tomtom, Triangle, Suspended Cymbal, Piatti, Tamtam, Woodblocks, Tambourine, Castanets, Sleigh Bells, Almglocken, Bell Plates, Sound Effects). Sound Effects holds a slapstick, Mahler's hammer, a wind machine and two thunder sheets
 - One plug-in holds up to 12 instruments, each in its own slot (the same instrument may be used more than once)
 - Many instruments come in several sizes and with several beaters (@sec-instruments)
 - Output: one stereo pair (all instruments together; each has its own place on the stage)
@@ -159,7 +159,7 @@ Right after insertion the plug-in is empty and makes no sound. Add the instrumen
 
 #note[
   White keys are single strokes, and the black key above a white key is its roll.
-  Almglocken and Bell Plates are the exceptions: there every key is a bell or a plate of its own (@sec-instruments).
+  Exceptions: in Almglocken and Bell Plates every key is a bell or a plate of its own, and Sound Effects has a different instrument on each white key (@sec-instruments).
 ]
 
 // ---------------------------------------------------------------- 4
@@ -191,7 +191,7 @@ On the left are the level of the whole plug-in and the list of instruments. On t
   [Duplicate], [Copies the slot with all its settings to a free slot, on a MIDI channel of its own],
   [Remove], [Empties the slot],
   [Instrument], [Changes the instrument. All settings go to the new instrument's defaults; MIDI channel and keys stay (except to and from Bell Plates, where the keys change as well)],
-  [Size], [Size of the instrument (@sec-instruments)],
+  [Size], [Size of the instrument (@sec-instruments). For Sound Effects it is called "Hammer strikes": what the hammer falls on],
   [MIDI channel], [The channel the slot listens on (1–16)],
   [Keys], [The keys the slot answers to: 12 keys from the base note up (Bell Plates: 37)],
 )
@@ -200,11 +200,11 @@ After a change of instrument or size, the new instrument is computed in the back
 == Playing
 #table(columns: (auto, 1fr),
   [Control], [Function],
-  [Beater], [The instrument's beaters and "Custom" (@sec-beater). Same as CC21],
+  [Beater], [The instrument's beaters and "Custom" (@sec-beater). Same as CC21. Called "Hammer" for Sound Effects],
   [Muffle], [A cloth on the head (Gran Cassa only)],
   [Snares on], [Snares on or off (Snare Drum only) (@sec-snares). Same as CC22],
   [Free / Tempo sync / Linked], [How the roll speed is set (@sec-roll)],
-  [Position], [Strike position (@sec-position). Same as CC20],
+  [Position], [Strike position (@sec-position). Same as CC20. Called "Hammer spot" for Sound Effects],
   [Roll speed], [Strokes per second in a roll (@sec-roll)],
   [Level], [Level of this slot (−36 to +12 dB)],
   [Humanize], [Variation of the intervals and strengths in rolls (0–1, default 0.30)],
@@ -216,7 +216,7 @@ After a change of instrument or size, the new instrument is computed in the back
 For settings that exist both as a parameter and as a CC, whichever was moved last applies. CC19 is different: it overrides the slot's roll speed until it is set to 0.
 
 == Spatial
-"Pan", "Distance" and "lowers level" (@sec-space).
+"Pan", "Distance" and "lowers level" (@sec-space). Sound Effects has five pans, one for each of its sounds.
 
 == Keys
 Shows what each key of the slot does. Keys marked "free" are silent.
@@ -235,7 +235,7 @@ The keys say what is struck, where and how. The state of the instrument and of t
 #table(columns: (auto, auto, 1fr),
   [Key], [Note number], [Function],
   [#ks[C1] / #ks[C\#1]], [24 / 25], [Single stroke / roll],
-  [#ks[D1] / #ks[D\#1]], [26 / 27], [Free (Suspended Cymbal: edge / its roll)],
+  [#ks[D1] / #ks[D\#1]], [26 / 27], [Free (Suspended Cymbal: edge / its roll; Sound Effects: hammer on #ks[D1])],
   [#ks[E1]], [28], [Free],
   [#ks[F1] / #ks[F\#1]], [29 / 30], [Special stroke 1 / its roll],
   [#ks[G1] / #ks[G\#1]], [31 / 32], [Special stroke 2 / its roll],
@@ -262,8 +262,8 @@ A roll lasts as long as its black key is held. The instrument then rings on.
 The default roll speed is 14 strokes/s. Exceptions: Snare Drum and Tamtam 8, Sleigh Bells 10.5, Tambourine 16.7, Castanets 28.
 
 #note[
-  Some black keys play one continuous sound instead of a row of strokes: the bow and the superball of the Suspended Cymbal, the thumb roll of the Tambourine, and #ks[C\#1] of Piatti, Wind Machine and Thunder Sheet.
-  For these CC11 also changes the strength while the key is held, but the roll speed does nothing.
+  Some black keys play one continuous sound instead of a row of strokes: the bow and the superball of the Suspended Cymbal, the thumb roll of the Tambourine, #ks[C\#1] of Piatti, and the wind and thunder of Sound Effects.
+  For these CC11 also changes the strength while the key is held, but the roll speed does nothing. The wind and the two thunder sheets can be held at the same time.
 ]
 
 == Strike position <sec-position>
@@ -271,7 +271,9 @@ The default roll speed is 14 strokes/s. Exceptions: Snare Drum and Tamtam 8, Sle
 
 On the *Snare Drum* the top (CC20 = 127) is "Auto": the spot follows the strength, nearer the edge when soft and nearer the centre when loud. This is the Snare Drum's default. For the edge itself use 126.
 
-The position has no effect on Piatti, Slapstick, Castanets, Sleigh Bells, Almglocken, Wind Machine and Thunder Sheet, nor on strokes that have a fixed place (such as the edge or bell of the cymbal).
+In *Sound Effects* the position is that of the hammer only.
+
+The position has no effect on Piatti, Castanets, Sleigh Bells and Almglocken, nor on strokes that have a fixed place (such as the edge or bell of the cymbal).
 
 == Beaters <sec-beater>
 Choose the beater with the buttons, by automation or with CC21. The range 0–127 of CC21 is divided evenly among the instrument's beaters:
@@ -291,15 +293,15 @@ CC64 and "Mute" put a hand on the instrument.
 - *Going to 63 or below*: stops what is sounding.
 - *0–63*: #ks[C1], #ks[C\#1] and some special strokes sound muted. A roll that is running goes on, muted; a held sound such as the bow ends.
 
-Several instruments differ:
+#block(sticky: true)[Several instruments differ:]
 
 #table(columns: (30%, 1fr),
   [Instrument], [What CC64 does],
   [Piatti], [Works as a sustain pedal. 0–63 (default): the plates ring while the key is held and are stopped against the chest when it is released. 64–127: they ring on after the key is released],
   [Tamtam, Triangle, Bell Plates], [63 down to 0 is how hard the hand presses: just below 64 lightly, at 0 hardest. The sound fades gradually, faster with more pressure],
-  [Slapstick, Woodblocks, Hammer], [Stops what is sounding; new strokes are not muted],
+  [Woodblocks], [Stops what is sounding; new strokes are not muted],
   [Castanets], [The strokes on the thigh (#ks[C1], #ks[F1] and their rolls) sound as if held down with a finger],
-  [Wind Machine, Thunder Sheet], [Stops the drum or the sheet. Playing again works as usual],
+  [Sound Effects], [Stops all its sounds, held ones too. Playing again works as usual],
   [Sleigh Bells, Almglocken], [No effect],
 )
 
@@ -336,6 +338,8 @@ Two slots with the same channel and overlapping keys both sound.
 Sets where the instrument stands on the stage, seen from the audience: −1.00 is 3 m left of the centre, +1.00 is 3 m right. The farther the listener, the closer to the middle it is heard.
 Each instrument starts at its own place on the left (@tbl-sizes). MIDI CC10 is not used.
 
+Sound Effects has a pan for each of its five sounds in place of the single one: "Slapstick", "Hammer", "Wind", "Large thunder" and "Small thunder". Distance and level are common to all five.
+
 == Distance
 Sets the distance to the listener, 0 to 10 m (default 8 m).
 
@@ -363,16 +367,13 @@ With every "Level" at 0 dB, the instruments are set to be about as loud against 
     [Suspended Cymbal], [14\" thin, 16\" thin, *18\" medium*, 20\" medium], [−0.60],
     [Piatti], [*18\" medium*, 20\" heavy], [−0.70],
     [Tamtam], [28\", *32\"*, 38\"], [−1.00],
-    [Slapstick], [20\" x 4\"], [−0.35],
     [Woodblocks], [Tiny 5 3/4\", Small 6 5/8\", *Medium 8 1/8\"*, Large 8 7/8\", X large 10 1/2\"], [−0.40],
     [Tambourine], [*10\" double row*, 10\" single row, 12\" single row], [−0.40],
-    [Hammer], [Block on a box, *Large box*], [−0.90],
     [Castanets], [2 7/8\"], [−0.40],
     [Sleigh Bells], [25 bells], [−0.40],
     [Almglocken], [12 bells, 7–20 cm], [−0.40],
     [Bell Plates], [C2–C5 (37 plates)], [−0.95],
-    [Wind Machine], [75 cm drum], [−0.90],
-    [Thunder Sheet], [*Large, hung* (1.0 × 3.0 m), Small, hand-held (0.42 × 0.95 m)], [−0.90],
+    [Sound Effects], [What the hammer falls on: Block on a box, *Large box*], [Slapstick −0.35, others −0.90],
   ),
   caption: [Sizes and default places on the stage],
 ) <tbl-sizes>
@@ -388,8 +389,8 @@ With every "Level" at 0 dB, the instruments are set to be about as loud against 
     [Tamtam], [Soft beater, Hard beater, Stick, Plastic mallet, Timpani mallet, Triangle beater],
     [Woodblocks], [Hard rubber mallet, Soft rubber mallet, Plastic mallet, Stick],
     [Tambourine], [Fingertips, Stick, Fist],
-    [Hammer], [Wooden hammer 9 kg, Padded hammer, Wooden hammer 5 kg],
     [Bell Plates], [Rubber hammer, Covered disc, Hard hammer, Small mallet],
+    [Sound Effects], [For the hammer only: Wooden hammer 9 kg, Padded hammer, Wooden hammer 5 kg],
   ),
   caption: [Beaters (instruments not listed have no choice of beater)],
 ) <tbl-beaters>
@@ -451,9 +452,6 @@ A roll with mallets on a hanging cymbal is a Suspended Cymbal slot.
   [#ks[G1]], [Scratch], [a triangle beater drawn once outward over the face; releasing the key early ends it],
 )
 
-== Slapstick (whip, frusta)
-#keys([#ks[C1]], [Hit], [the two boards clapped together])
-
 == Woodblocks
 #keys(
   [#ks[C1] / #ks[C\#1]], [Hit / roll], [the block of the slot's size (the higher one)],
@@ -468,9 +466,6 @@ For more blocks, add another slot of a different size.
   [#ks[F\#1]], [Thumb roll], [the thumb rubbed round the edge of the head as long as the key is held],
   [#ks[A1]], [Jingles only], [held sideways; the other hand taps the holding hand at the root of the thumb],
 )
-
-== Hammer (Mahler, Symphony No. 6)
-#keys([#ks[C1]], [Hit], [a large mallet on a wooden block or box])
 
 == Castanets
 One on a handle in each hand.
@@ -508,21 +503,24 @@ For a herd (Mahler's Herdenglocken), write many bells at irregular times in the 
 37 metal plates, one on each key from C2 (36) to C5 (72), a semitone apart; all single strokes. The key is the pitch as long as the keys stay at C2–C5.
 Plates ring on after the key is released and when other plates are struck. CC64 stops them gradually (@sec-hand).
 
-== Wind Machine
+== Sound Effects
+Five instruments in one slot, each on its own keys. They can all sound together.
 #keys(
-  [#ks[C1]], [Push], [one push of the crank, then it runs out],
-  [#ks[C\#1]], [Turn], [the crank turned as long as the key is held],
+  [#ks[C1]], [Slapstick], [the two boards of a whip (frusta) clapped together],
+  [#ks[D1]], [Hammer], [the hammer of Mahler's Symphony No. 6: a large mallet on a wooden block or box],
+  [#ks[F1]], [Wind: one push], [one push of the crank, then it runs out],
+  [#ks[F\#1]], [Wind: turned], [the crank turned as long as the key is held],
+  [#ks[G1]], [Thunder, large: one shake], [a sheet of 1.0 × 3.0 m hung up, shaken once to and fro],
+  [#ks[G\#1]], [Thunder, large: shaken], [the same, shaken as long as the key is held],
+  [#ks[A1]], [Thunder, small: one shake], [a sheet of 0.42 × 0.95 m held in the hands, shaken once],
+  [#ks[A\#1]], [Thunder, small: shaken], [the same, shaken as long as the key is held],
 )
-Velocity and CC11 are not the level but how fast the player means to turn. The drum is heavy, so even a hard start takes about a second to get up to speed. Faster is louder, higher and brighter.
-The note begins with its velocity; when CC11 moves after that, the speed glides to its value. A CC11 value sent before the note is not used.
 
-== Thunder Sheet
-#keys(
-  [#ks[C1]], [Shake once], [one shake, to and fro],
-  [#ks[C\#1]], [Shake], [shaken as long as the key is held],
-)
-Velocity and CC11 are how hard the arms shake, not the level: the sound swells after a delay. CC11 works as for the Wind Machine.
-"Large, hung" is a sheet hanging from the ceiling, "Small, hand-held" a small one held in the hands.
+- *Hammer*: "Hammer strikes", the "Hammer" buttons (CC21) and "Hammer spot" (CC20) change the hammer only.
+- *Wind*: velocity and CC11 are not the level but how fast the player means to turn. The drum is heavy, so even a hard start takes about a second to get up to speed. Faster is louder, higher and brighter.
+- *Thunder*: velocity and CC11 are how hard the arms shake, not the level. The sound swells after a delay.
+- *CC11*: a held sound begins with its velocity; when CC11 moves after that, it glides to the new value. A CC11 value sent before the note is not used. CC11 moves all held wind and thunder of the slot together. To move them separately, use two Sound Effects slots on different MIDI channels.
+- *Pan*: each of the five sounds has its own on the "Spatial" tab (@sec-space).
 
 // ---------------------------------------------------------------- 9
 #pagebreak(weak: true)
@@ -540,14 +538,11 @@ In brackets: single stroke only. "hold" = one sound as long as the key is held. 
   [Susp. Cymbal], [hit / roll], [edge / roll], [bell / roll], [scratch / superball, hold], [– / bow, hold], [],
   [Piatti], [hit / roll, hold], [], [], [(slide)], [], [],
   [Tamtam], [hit / roll], [], [], [(scratch)], [], [],
-  [Slapstick], [(hit)], [], [], [], [], [],
   [Woodblocks], [high / roll], [], [low / roll], [], [], [],
   [Tambourine], [hit / shake], [], [– / thumb roll, hold], [], [(jingles)], [],
-  [Hammer], [(hit)], [], [], [], [], [],
   [Castanets], [one, thigh / roll], [], [both, thigh / roll], [one, air / roll], [both, air / roll], [],
   [Sleigh Bells], [hit / shake], [], [snap / roll], [(swing down)], [], [],
-  [Wind Machine], [push / turn, hold], [], [], [], [], [],
-  [Thunder Sheet], [once / shake, hold], [], [], [], [], [],
+  [Sound Effects], [(slapstick)], [(hammer)], [wind: push / turn, hold], [large thunder: once / shake, hold], [small thunder: once / shake, hold], [],
 )
 Almglocken: 12 bells on 12 keys. Bell Plates: 37 plates on C2–C5.
 
@@ -556,8 +551,8 @@ Almglocken: 12 bells on 12 keys. Bell Plates: 37 plates on C2–C5.
   [CC], [Setting], [Function],
   [CC11], [–], [Strength of the second and later roll strokes and of held sounds (used as velocity)],
   [CC19], [Roll speed], [Roll speed (1–127 = 6 to 24 strokes/s). 0, or never sent, = the slot's setting],
-  [CC20], [Position], [Strike position (0 centre, 64 usual, 127 edge; Snare Drum: 126 edge, 127 Auto)],
-  [CC21], [Beater], [Beater (@sec-beater)],
+  [CC20], [Position], [Strike position (0 centre, 64 usual, 127 edge; Snare Drum: 126 edge, 127 Auto). In Sound Effects for the hammer only],
+  [CC21], [Beater], [Beater (@sec-beater). In Sound Effects for the hammer only],
   [CC22], [Snares on], [Snares (0–63 off, 64–127 on). Snare Drum only],
   [CC23], [Flam], [How far apart the hands are (0–127 = 0 to 50 ms). Castanets only],
   [CC64], [Mute / Sustain], [Hand on the instrument (0–63 on, 64–127 off); for Piatti a sustain pedal (@sec-hand)],
@@ -565,14 +560,9 @@ Almglocken: 12 bells on 12 keys. Bell Plates: 37 plates on C2–C5.
 A CC applies to all slots on its MIDI channel. The CC numbers cannot be changed.
 
 == Order of events at the same time <sec-order>
-MIDI events at the same instant are processed in this order:
-
-+ CC
-+ note-off
-+ note-on
-
+MIDI events at the same instant are processed in this order: CC, note-off, note-on.
 So a CC placed at the same time as a note already applies to that note.
-Wind Machine and Thunder Sheet are the exception for CC11: only a CC11 that comes after the note counts.
+The wind and thunder of Sound Effects are the exception for CC11: only a CC11 that comes after the note counts.
 
 // ---------------------------------------------------------------- 10
 #pagebreak(weak: true)
@@ -582,12 +572,13 @@ These are the names shown in the host's generic parameter view and in automation
 
 #table(columns: (auto, 1fr, auto, auto),
   [Name], [Range], [Default], [Automatable],
-  [instrument], [Off and the 17 instruments], [Off], [no],
+  [instrument], [Off and the 14 instruments \*\*], [Off], [no],
   [size], [the instrument's sizes], [@tbl-sizes], [no],
   [MIDI channel], [1–16], [the slot's number], [no],
   [base note], [C-1 to G\#8], [C1 (Bell Plates C2) \*], [no],
   [level], [−36 to +12 dB], [0 dB], [yes],
   [pan], [−1.00 to +1.00 (±3 m)], [@tbl-sizes], [yes],
+  [pan slapstick and so on], [−1.00 to +1.00. Sound Effects only, in place of "pan": pan slapstick, pan hammer, pan wind, pan large thunder, pan small thunder], [@tbl-sizes], [yes],
   [distance], [0–10 m (below 0.2 m close microphone)], [8 m], [yes],
   [distance lowers level], [on / off], [off], [yes],
   [roll speed mode], [Free (strokes/s) / Tempo sync / Linked to dynamics], [Free], [yes],
@@ -607,6 +598,8 @@ These are the names shown in the host's generic parameter view and in automation
 )
 \* Defaults that depend on the instrument (size, base note, pan, roll speed, position, mute) are set when you choose the instrument in the editor. Changing "Slot 1 instrument" and so on in the host's parameter view leaves the other settings as they are.
 
+\*\* The host's list also contains Slapstick, Hammer, Wind Machine and Thunder Sheet as separate instruments. They are there so that older projects open as they were saved; the editor offers them only as Sound Effects.
+
 For Piatti the host shows "mute", while the editor shows the same parameter as "Sustain": mute On = Sustain Off.
 
 // ---------------------------------------------------------------- 11
@@ -614,7 +607,7 @@ For Piatti the host shows "mute", while the editor shows the same parameter as "
 
 The sound is computed at every sample, so the plug-in uses more CPU than a typical sample library.
 
-- The load depends on what is sounding. Small instruments such as the Woodblocks need very little; drums, Piatti, Tambourine and Thunder Sheet need the most. An instrument that has died away needs almost nothing.
+- The load depends on what is sounding. Small instruments such as the Woodblocks need very little; drums, Piatti, Tambourine and the thunder sheets need the most. An instrument that has died away needs almost nothing.
 - As a guide, a short march with seven instruments took about 20 % of one core on the development computer (not a Mac), and rolls in all 12 slots at once about 77 %. It has not been measured on a Mac.
 - All slots are computed one after the other on one core. To spread the load, put instruments on several tracks, each with its own copy of the plug-in.
 - If you hear dropouts (clicks), increase the audio buffer size (256 samples or more). REAPER's normal offline render does not drop out for lack of processing time.
@@ -642,7 +635,7 @@ The sound is computed at every sample, so the plug-in uses more CPU than a typic
   [Piatti stop too early], [They stop when the key is released. Write longer notes, or set CC64 to 64 or above],
   [The roll does not follow "Roll speed"], [CC19 has been received and takes its place. Send CC19 = 0],
   [The roll jumps to another strength after the first stroke], [CC11 from earlier on the channel still applies. Put a CC11 value at the start of the roll],
-  [Wind Machine or Thunder Sheet starts late], [This is how they work: the drum or sheet has to get going first. Start the note earlier],
+  [The wind or the thunder starts late], [This is how they work: the drum or sheet has to get going first. Start the note earlier],
   [Two instruments sound at once], [Two slots have the same MIDI channel and overlapping keys],
   [Still the old instrument right after a change], [The new one is built in the background],
   [Dropouts], [Buffer size 256 samples or more. Spread the instruments over several tracks],

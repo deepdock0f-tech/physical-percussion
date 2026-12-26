@@ -50,6 +50,8 @@ pub trait Model: Send {
     fn pick(&mut self, _note: u8) {}
     /// starts a held sound or changes its strength; None: the key was released (the instrument rings on)
     fn hold(&mut self, _h: Option<Hold>) {}
+    /// the key of held sound `art` was released, where several can sound at once (`Kind::held_place`)
+    fn release(&mut self, _art: u8) { self.hold(None); }
     /// the key of a stroke that takes its time (`Kind::extra_drawn`: the scratch) was released: the tip leaves the metal
     fn lift(&mut self) {}
     /// a hand or cloth stops the instrument (the channel's CC64)
@@ -69,6 +71,11 @@ pub trait Model: Send {
     /// The sample just returned by `tick` as the walls and the floor hear it, `MIXTURES` times with the instrument's parts mixed
     /// otherwise (only where `Kind::is_wide`): as loud as `tick`'s, but like it in nothing else.
     fn mixtures(&self) -> [f64; MIXTURES] { [0.0; MIXTURES] }
+    /// Where a slot's sounds stand apart on the stage (`Kind::SoundEffects`): what sound `i` put into the sample just returned by `tick`,
+    fn part(&self, _i: usize) -> f64 { 0.0 }
+    /// whether it is silent, and its `mixtures`
+    fn part_silent(&self, _i: usize) -> bool { true }
+    fn part_mixtures(&self, _i: usize) -> [f64; MIXTURES] { [0.0; MIXTURES] }
     /// nothing sounds: `tick` returns 0 and changes nothing until the next `strike` (the rack then skips the slot)
     fn is_silent(&self) -> bool { false }
     /// the listener's distance (m, docs/SPEC.md §4g): a model with a near field changes its sound (no allocation)
@@ -95,6 +102,7 @@ pub fn build(kind: Kind, size: u8, sr: f64) -> Box<dyn Model> {
         Kind::Almglocken => Box::new(crate::almglocken::Almglocken::new(sr)),
         Kind::WindMachine => Box::new(crate::wind_machine::WindMachine::new(sr)),
         Kind::ThunderSheet => Box::new(crate::thunder::Thunder::new(size, sr)),
+        Kind::SoundEffects => Box::new(crate::effects::Effects::new(size, sr)),
         Kind::Tambourine => Box::new(crate::tambourine::Tambourine::new(size, sr)),
     }
 }

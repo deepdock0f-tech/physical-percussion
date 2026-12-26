@@ -28,6 +28,8 @@ pub enum Kind {
     WindMachine,
     /// a thin sheet of steel, hung up or held, shaken by its edge (R. Strauss, Eine Alpensinfonie)
     ThunderSheet,
+    /// slapstick, hammer, wind machine and both thunder sheets in one slot, each on keys of its own (owner 2026-12-26; src/effects.rs)
+    SoundEffects,
 }
 
 /// A beater: a preset of hardness (0 soft – 1 hard), mass and contact radius. "Custom" sets the three directly.
@@ -59,12 +61,12 @@ pub const MAX_SIZES: usize = 6;
 /// Most beaters any instrument has; the beater parameter's top value (MAX_BEATERS) means Custom.
 pub const MAX_BEATERS: usize = 6;
 
-pub const ALL: [Kind; 17] = [
+pub const ALL: [Kind; 18] = [
     Kind::GranCassa, Kind::Snare, Kind::Tomtom, Kind::Triangle, Kind::SuspCymbal,
     Kind::Piatti, Kind::Tamtam, Kind::Slapstick, Kind::Woodblocks, Kind::Tambourine,
     Kind::Hammer, Kind::Castanets, Kind::SleighBells, Kind::Almglocken, Kind::BellPlates,
     Kind::WindMachine,
-    Kind::ThunderSheet,
+    Kind::ThunderSheet, Kind::SoundEffects,
 ];
 
 impl Kind {
@@ -87,8 +89,13 @@ impl Kind {
             Kind::BellPlates => "Bell Plates",
             Kind::WindMachine => "Wind Machine",
             Kind::ThunderSheet => "Thunder Sheet",
+            Kind::SoundEffects => "Sound Effects",
         }
     }
+
+    /// Now a part of the Sound Effects slot and no longer offered as an instrument of its own (owner 2026-12-26). A project saved with
+    /// one keeps it, on the keys it was written for.
+    pub fn in_effects(self) -> bool { matches!(self, Kind::Slapstick | Kind::Hammer | Kind::WindMachine | Kind::ThunderSheet) }
 
     /// Names of the instrument-specific articulations on F, G, A, B and D (in this order; "" = not used: the key and its roll are silent).
     /// B is single strokes only (it has no black key above it in the octave).
@@ -129,6 +136,8 @@ impl Kind {
             Kind::WindMachine => ["", "", "", "", ""],
             // C one shake, C# shaken as long as the key is held
             Kind::ThunderSheet => ["", "", "", "", ""],
+            // C is the slapstick; the order of `effects::Effects`' parts (keys: owner 2026-12-26)
+            Kind::SoundEffects => ["Wind: one push", "Thunder, large: one shake", "Thunder, small: one shake", "", "Hammer"],
         }
     }
 
@@ -140,6 +149,9 @@ impl Kind {
             (Kind::SuspCymbal, 2) => Some(("Bow", "a string bow drawn across the edge; hold the key")),
             // the thumb skips round the edge of the head as long as the key is held; CC11 presses it harder or softer
             (Kind::Tambourine, 0) => Some(("Thumb roll", "the thumb rubbed round the edge of the head; hold the key")),
+            (Kind::SoundEffects, 0) => Some(("Wind: turned", "as long as the key is held; CC11: how fast")),
+            (Kind::SoundEffects, 1) => Some(("Thunder, large: shaken", "as long as the key is held; CC11: how hard")),
+            (Kind::SoundEffects, 2) => Some(("Thunder, small: shaken", "as long as the key is held; CC11: how hard")),
             _ => None,
         }
     }
@@ -163,7 +175,11 @@ impl Kind {
 
     /// A held sound begins with the note's velocity and keeps it until the channel's CC11 moves: what CC11 stood at before the
     /// note does not count (the first strength is the velocity, what comes after it CC11; proposal 2026-12-26).
-    pub fn holds_velocity(self) -> bool { matches!(self, Kind::WindMachine | Kind::ThunderSheet) }
+    pub fn holds_velocity(self) -> bool { matches!(self, Kind::WindMachine | Kind::ThunderSheet | Kind::SoundEffects) }
+
+    /// Which of the slot's held sounds (`module::HELD`) articulation `i` is. One instrument has one, and a new one takes its place;
+    /// the wind and the two thunder sheets sound at the same time.
+    pub fn held_place(self, i: u8) -> usize { if self == Kind::SoundEffects { i as usize % crate::module::HELD } else { 0 } }
 
     /// The hand (CC64) waits for the key: what is played rings as usual while its key is held and is stopped when the key is
     /// released (owner 2026-12-23: the plates go to the chest; quick passages are then written with the note lengths alone).
@@ -196,6 +212,7 @@ impl Kind {
             Kind::BellPlates => ("one plate per key, a semitone apart", ""),
             Kind::WindMachine => ("one push of the crank, then it runs out", "the crank turned as long as the key is held; CC11: how fast"),
             Kind::ThunderSheet => ("one shake, to and fro", "shaken as long as the key is held"),
+            Kind::SoundEffects => ("the two boards clapped together", ""),
         }
     }
 
@@ -223,6 +240,10 @@ impl Kind {
             (Kind::Tambourine, 2) => "head sideways; the other hand taps the root of the holding thumb",
             (Kind::SleighBells, 0) => "held upright, one quick twist; the roll: turned to and fro, a little softer",
             (Kind::SleighBells, 1) => "swung down and held still",
+            (Kind::SoundEffects, 0) => "of the crank, then it runs out",
+            (Kind::SoundEffects, 1) => "the sheet hung up, to and fro",
+            (Kind::SoundEffects, 2) => "the sheet held in the hands, to and fro",
+            (Kind::SoundEffects, 4) => "on the wooden box",
             _ => "",
         }
     }
@@ -251,6 +272,8 @@ impl Kind {
             (Kind::Tambourine, 2) => false,
             // one movement down
             (Kind::SleighBells, 1) => false,
+            // the hammer (the others' black keys are held sounds)
+            (Kind::SoundEffects, _) => false,
             (k, i) => !k.extra_names()[i as usize % 5].is_empty(),
         }
     }
@@ -293,7 +316,8 @@ impl Kind {
             Kind::ThunderSheet => &[b!("Hands", 0.2, 3000.0, 40.0)],
             // the 20 pounds of Boston, whose box is the default; a 5 kg mallet with leather and felt round the head, for the "dumpf" blow Mahler
             // asks for; and that one bare: hornbeam, 14.5 x 28 cm, 0.8 kg of handle not taking part (docs/HAMMER.md §2)
-            Kind::Hammer => &[b!("Wooden hammer 9 kg", 1.0, 8200.0, 90.0), b!("Padded hammer", 0.6, 4400.0, 80.0), b!("Wooden hammer 5 kg", 1.0, 4200.0, 72.5)],
+            // the Sound Effects': the only part of theirs with a choice
+            Kind::Hammer | Kind::SoundEffects => &[b!("Wooden hammer 9 kg", 1.0, 8200.0, 90.0), b!("Padded hammer", 0.6, 4400.0, 80.0), b!("Wooden hammer 5 kg", 1.0, 4200.0, 72.5)],
         }
     }
 
@@ -322,7 +346,7 @@ impl Kind {
             // the width of the sheet
             Kind::ThunderSheet => &[s!("Large, hung", 100.0, 1.0), s!("Small, hand-held", 42.0, 1.0)],
             // what is struck: a thick block lying on a box (the owner's pictures), or the top of a large box itself (Boston)
-            Kind::Hammer => &[s!("Block on a box", 64.0, 1.0), s!("Large box", 122.0, 1.0)],
+            Kind::Hammer | Kind::SoundEffects => &[s!("Block on a box", 64.0, 1.0), s!("Large box", 122.0, 1.0)],
         }
     }
     /// The usual size (the default, and the size the placeholder's numbers are for).
@@ -335,6 +359,8 @@ impl Kind {
             Kind::Tamtam => -1.0, Kind::GranCassa => -0.8, Kind::Piatti => -0.7, Kind::SuspCymbal => -0.6,
             Kind::Tomtom => -0.55, Kind::Snare => -0.5, Kind::Triangle => -0.45, Kind::Tambourine => -0.4,
             Kind::Woodblocks => -0.4, Kind::Slapstick => -0.35, Kind::Hammer => -0.9, Kind::Castanets => -0.4, Kind::SleighBells => -0.4, Kind::Almglocken => -0.4, Kind::BellPlates => -0.95, Kind::WindMachine => -0.9, Kind::ThunderSheet => -0.9,
+            // not used: every part has its own (`effects::default_pans`)
+            Kind::SoundEffects => -0.9,
         }
     }
 
@@ -369,6 +395,8 @@ impl Kind {
             Kind::WindMachine => 0.0,
             // computed; set so that the large sheet stays unclipped (docs/THUNDER_SHEET.md §8)
             Kind::ThunderSheet => 3.0,
+            // each part has its own instrument's (src/effects.rs)
+            Kind::SoundEffects => 0.0,
             // a hard shake or stroke computes to 108 to 112 dB at 1 m; set to about 108 dB (estimate, class D; docs/TAMBOURINE.md §7)
             Kind::Tambourine => -2.0,
         }
@@ -394,7 +422,7 @@ impl Kind {
     }
 
     pub fn default_size(self) -> u8 {
-        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Hammer => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, _ => 0 }
+        match self { Kind::GranCassa => 2, Kind::Snare | Kind::Triangle | Kind::SuspCymbal | Kind::Tamtam | Kind::Hammer | Kind::SoundEffects => 1, Kind::Woodblocks => 2, Kind::Tomtom => 3, _ => 0 }
     }
     /// The indices of the sizes from small to large, as a list shows them. (A size added later stands at the end of
     /// `sizes`, so that the index a project has saved keeps its meaning.)
@@ -409,7 +437,7 @@ impl Kind {
 
     /// Whether the plain stroke has a roll (C#). If not, that black key is silent.
     pub fn has_roll(self) -> bool {
-        !matches!(self, Kind::Hammer | Kind::Almglocken | Kind::BellPlates | Kind::Slapstick) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell, and bell plates and the slapstick are struck singly (owner 2026-12-25)
+        !matches!(self, Kind::Hammer | Kind::Almglocken | Kind::BellPlates | Kind::Slapstick | Kind::SoundEffects) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell, and bell plates and the slapstick are struck singly (owner 2026-12-25)
     }
 
     /// How many keys the slot takes, from its base note up. The bell plates have three octaves (owner 2026-12-25).
@@ -424,6 +452,6 @@ impl Kind {
 
     /// Whether a hand on the instrument (CC64) changes its plain stroke. If not, C and C# sound the same with it.
     pub fn has_muted(self) -> bool {
-        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells | Kind::Almglocken | Kind::WindMachine | Kind::ThunderSheet)
+        !matches!(self, Kind::Slapstick | Kind::Woodblocks | Kind::Hammer | Kind::Piatti | Kind::SleighBells | Kind::Almglocken | Kind::WindMachine | Kind::ThunderSheet | Kind::SoundEffects)
     }
 }

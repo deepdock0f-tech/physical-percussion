@@ -15,13 +15,14 @@ Sister project: [Physical Timpani](https://github.com/deepdock0f-tech/physical-t
 - Up to 12 instruments in one plug-in, each in its own slot with its own MIDI channel, keys, level
   and place on the stage.
 - The instruments: Gran Cassa, Snare Drum, Tomtom, Triangle, Suspended Cymbal, Piatti, Tamtam,
-  Slapstick, Woodblocks, Tambourine, Hammer (Mahler 6), Castanets, Sleigh Bells, Almglocken,
-  Bell Plates, Wind Machine and Thunder Sheet. Many come in several sizes and with several beaters.
+  Woodblocks, Tambourine, Castanets, Sleigh Bells, Almglocken, Bell Plates and Sound Effects
+  (slapstick, Mahler's hammer, wind machine, and a large and a small thunder sheet in one slot).
+  Many come in several sizes and with several beaters.
 - The sound is worked out from the vibrations of heads, plates, bars, wood and air, and from the
   contact that sets them going: mallets, sticks, snares, jingles, clappers, a bow, a crank.
 - Each stroke hits an instrument that may still be ringing, so rolls and repeated notes come out of
   the same calculation instead of a set of round-robin samples.
-- White keys are single strokes, black keys are rolls that last as long as the key is held.
+- White keys are single strokes, black keys are rolls or sustained sounds that last as long as the key is held.
   Special strokes have keys of their own: rimshots, cross stick, cymbal edge, bell and bow, and more.
 - Strike position, beater, snares and hand damping by automation or MIDI CC.
 - Distance (0–10 m) adds air absorption and the early reflections of a stage, not a long reverb.
@@ -66,7 +67,7 @@ chapter of the manual.
 
 | CC | Function |
 |---|---|
-| 11 | Strength of roll strokes after the first (does not change output level) |
+| 11 | Strength of roll strokes after the first and of held sounds such as bow, wind and thunder (does not change output level) |
 | 19 | Roll speed (1–127 = 6–24 strokes/s; 0 or unsent = the slot's setting) |
 | 20 | Strike position (0 centre, 64 normal, 127 edge; Snare Drum: 126 edge, 127 follows the dynamics) |
 | 21 | Beater |

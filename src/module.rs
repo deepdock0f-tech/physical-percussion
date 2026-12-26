@@ -28,6 +28,8 @@ pub struct SlotSettings {
     /// where the instrument stands across the stage, seen from the audience: -1 (left) ..= 1 (right) = ±3 m
     /// (as physical-timpani); the direct sound is panned by the angle it is seen at from `distance`
     pub pan: f64,
+    /// the same for each of the Sound Effects (in the order of `effects::KINDS`), in place of `pan`
+    pub part_pan: [f64; crate::effects::PARTS],
     /// listener's distance (m, 0..10; below early::CLOSE_D the close microphone, docs/SPEC.md §4g)
     pub distance: f64,
     pub roll_mode: RollSpeed,
@@ -60,7 +62,7 @@ pub struct SlotSettings {
 }
 impl Default for SlotSettings {
     fn default() -> Self {
-        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, spread: crate::castanets::DEFAULT_SPREAD, mute: 127, humanize: 0.3, distance_level: false }
+        SlotSettings { channel: 0, base: 24, gain: 1.0, pan: 0.0, part_pan: crate::effects::default_pans(), distance: crate::early::DEFAULT_DISTANCE, roll_mode: RollSpeed::Free, roll_rate: 14.0, roll_per_beat: 4.0, position: 0.5, beater: 0, custom_hardness: 0.5, custom_mass_g: 60.0, custom_radius_mm: 10.0, muffle: false, snares: true, spread: crate::castanets::DEFAULT_SPREAD, mute: 127, humanize: 0.3, distance_level: false }
     }
 }
 
@@ -89,6 +91,9 @@ pub fn roll_rate(ss: &SlotSettings, tempo_bpm: f64, level: f64, speed_cc: Option
     r.clamp(ROLL_MIN_RATE, ROLL_MAX_RATE)
 }
 
+/// Most held sounds a slot has at once (`Kind::held_place`).
+pub const HELD: usize = 3;
+
 #[derive(Clone, Copy, Debug)]
 struct Roll { key: u8, art: Art, note_vel: f64 }
 
@@ -99,9 +104,9 @@ pub struct Module {
     model: Box<dyn Model>,
     sr: f64,
     roll: Option<Roll>,
-    /// a held sound (`Kind::extra_held`): its key, articulation, the note's velocity, the strength last told to the model
+    /// the held sounds (`Kind::extra_held`), each in its place (`Kind::held_place`): its key, articulation, the note's velocity, the strength last told to the model
     /// (`Kind::holds_velocity`: the CC11 the note found, so that only a change of it is told)
-    held: Option<(u8, u8, f64, f64)>,
+    held: [Option<(u8, u8, f64, f64)>; HELD],
     /// the keys that are down (one bit per MIDI key) and play something, for `Kind::hand_waits`
     down: u128,
     /// the key of a stroke still being drawn (`Kind::extra_drawn`)
@@ -128,7 +133,7 @@ pub struct Module {
 impl Module {
     /// Allocates (builds the model): outside the audio thread.
     pub fn new(kind: Kind, size: u8, sr: f64) -> Self {
-        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: None, down: 0, drawn: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, last_spread_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
+        Module { kind, size, model: model::build(kind, size, sr), sr, roll: None, held: [None; HELD], down: 0, drawn: None, to_next: 0.0, position: kind.default_position(), last_pos_param: None, beater_sel: 0, last_beater_param: None, last_snares_param: None, last_spread_param: None, hand: false, last_mute_param: None, rng: 0x9E3779B97F4A7C15, strokes: 0, last_vel: 0.0 }
     }
 
     pub fn is_rolling(&self) -> bool { self.roll.is_some() }
@@ -184,7 +189,8 @@ impl Module {
             }
             // a black key with a sound of its own that lasts while it is held
             KeyAction::Play { art: Art::Extra(i), roll: true } if self.kind.extra_held(i).is_some() => {
-                self.held = Some((key, i, vel, vel));
+                let seen = if self.kind.holds_velocity() { ch.roll_dyn.unwrap_or(vel) } else { vel };
+                self.held[self.kind.held_place(i)] = Some((key, i, vel, seen));
                 self.model.hold(Some(Hold { art: i, level: vel }));
                 self.strokes += 1; self.last_vel = vel;
             }
@@ -194,7 +200,7 @@ impl Module {
             KeyAction::Play { art: Art::Hit, roll: true } if !self.kind.has_roll() => {}
             KeyAction::Play { art: Art::Hit, roll: true } if self.kind.roll_held() => {
                 let seen = if self.kind.holds_velocity() { ch.roll_dyn.unwrap_or(vel) } else { vel };
-                self.held = Some((key, Hold::ROLL, vel, seen));
+                self.held[0] = Some((key, Hold::ROLL, vel, seen));
                 self.model.hold(Some(Hold { art: Hold::ROLL, level: vel }));
                 self.strokes += 1; self.last_vel = vel;
             }
@@ -209,7 +215,7 @@ impl Module {
 
     pub fn note_off(&mut self, key: u8) {
         if self.roll.map_or(false, |r| r.key == key) { self.roll = None; }
-        if self.held.map_or(false, |h| h.0 == key) { self.held = None; self.model.hold(None); }
+        for h in self.held.iter_mut() { if let Some((k, art, ..)) = *h { if k == key { *h = None; self.model.release(art); } } }
         if self.drawn == Some(key) { self.drawn = None; self.model.lift(); }
         let was = self.down; self.down &= !(1 << key);
         if self.kind.hand_waits() && self.hand && was != 0 && self.down == 0 && !self.model.is_silent() { self.model.damp(); }
@@ -224,7 +230,7 @@ impl Module {
         if self.kind.hand_gradual() { self.model.press((64.0 - v.min(64) as f64) / 64.0); self.hand = hand; return; }
         if hand && !self.hand && !(self.kind.hand_waits() && self.down != 0) {
             // a held sound (bow, ball) ends: the next change of CC11 must not start it again
-            if self.held.take().is_some() { self.model.hold(None); }
+            if self.held.iter().any(|h| h.is_some()) { self.held = [None; HELD]; self.model.hold(None); }
             if !self.model.is_silent() { self.model.damp(); }
         }
         self.hand = hand;
@@ -262,13 +268,18 @@ impl Module {
     /// The channel's position CC arrived (0..1).
     pub fn set_position(&mut self, p: f64) { self.position = p.clamp(0.0, 1.0); }
 
-    pub fn reset(&mut self) { self.roll = None; self.held = None; self.down = 0; self.drawn = None; self.model.silence(); }
+    pub fn reset(&mut self) { self.roll = None; self.held = [None; HELD]; self.down = 0; self.drawn = None; self.model.silence(); }
 
     /// Nothing sounds and no roll is running: `tick` would return 0 and change nothing.
-    pub fn is_silent(&self) -> bool { self.roll.is_none() && self.held.is_none() && self.model.is_silent() }
+    pub fn is_silent(&self) -> bool { self.roll.is_none() && self.held.iter().all(|h| h.is_none()) && self.model.is_silent() }
 
     /// `Model::mixtures` of the sample that `tick` just gave.
     pub fn mixtures(&self) -> [f64; crate::model::MIXTURES] { self.model.mixtures() }
+
+    /// `Model::part`, `Model::part_silent` and `Model::part_mixtures`.
+    pub fn part(&self, i: usize) -> f64 { self.model.part(i) }
+    pub fn part_silent(&self, i: usize) -> bool { self.model.part_silent(i) }
+    pub fn part_mixtures(&self, i: usize) -> [f64; crate::model::MIXTURES] { self.model.part_mixtures(i) }
 
     /// One sample (mono, before gain and pan).
     pub fn tick(&mut self, ss: &SlotSettings, ch: &ChannelState, tempo: f64) -> f64 {
@@ -283,8 +294,8 @@ impl Module {
                 self.to_next += next;
             }
         }
-        // the channel's roll dynamics CC is also the strength of a held sound
-        if let (Some(h), Some(v)) = (&mut self.held, ch.roll_dyn) { if v != h.3 { h.3 = v; let art = h.1; self.model.hold(Some(Hold { art, level: v })); } }
+        // the channel's roll dynamics CC is also the strength of the held sounds
+        if let Some(v) = ch.roll_dyn { for h in self.held.iter_mut().flatten() { if v != h.3 { h.3 = v; self.model.hold(Some(Hold { art: h.1, level: v })); } } }
         self.model.tick()
     }
 }

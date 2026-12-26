@@ -75,7 +75,7 @@ Physical Percussion は、録音（サンプル）を使わずに、物理計算
 打つたびに、撥や手などが膜・金属・木に当たる様子、そのあとの楽器の振動、そこから出る音を計算します。
 そのため、続けて打つと、前の振動が残った楽器を打つことになります。ロールや連打の音もこの計算から出るので、一般的な音源にありがちな「マシンガン効果」が抑えられます。
 
-- 楽器: 17 種類（Gran Cassa、Snare Drum、Tomtom、Triangle、Suspended Cymbal、Piatti、Tamtam、Slapstick、Woodblocks、Tambourine、Hammer、Castanets、Sleigh Bells、Almglocken、Bell Plates、Wind Machine、Thunder Sheet）
+- 楽器: 14 種類（Gran Cassa、Snare Drum、Tomtom、Triangle、Suspended Cymbal、Piatti、Tamtam、Woodblocks、Tambourine、Castanets、Sleigh Bells、Almglocken、Bell Plates、Sound Effects）。Sound Effects には、むち、マーラーのハンマー、ウィンドマシン、大小のカミナリマシンが入っています
 - 1 つのプラグインに 12 個まで楽器を入れられます。楽器 1 つが「スロット」1 つに入ります（同じ楽器を複数使うこともできます）
 - 多くの楽器で、大きさと撥を選べます（@sec-instruments）
 - 出力: ステレオ 1 系統（全楽器をまとめて出力。楽器ごとに舞台上の位置を設定）
@@ -165,7 +165,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 
 #note[
   白鍵が単打、そのすぐ上の黒鍵がロールです。
-  例外は Almglocken と Bell Plates で、キー 1 つが鐘 1 個、板 1 枚に当たります（@sec-instruments）。
+  例外は、キー 1 つが鐘 1 個、板 1 枚に当たる Almglocken と Bell Plates、白鍵ごとに違う楽器が入っている Sound Effects です（@sec-instruments）。
 ]
 
 // ---------------------------------------------------------------- 4
@@ -197,7 +197,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
   [Duplicate], [スロットを設定ごと、空いているスロットに写します。MIDI チャンネルは空いているものになります],
   [Remove], [スロットを空にします],
   [Instrument], [楽器を替えます。設定はすべて新しい楽器の初期値になり、MIDI チャンネルとキーの範囲は残ります（Bell Plates に替えるときと、Bell Plates から替えるときは、キーの範囲も変わります）],
-  [Size], [楽器の大きさ（@sec-instruments）],
+  [Size], [楽器の大きさ（@sec-instruments）。Sound Effects では「Hammer strikes」と出て、ハンマーで打つものを選びます],
   [MIDI channel], [スロットが受ける MIDI チャンネル（1〜16）],
   [Keys], [スロットが受けるキーの範囲。基準ノートから 12 鍵（Bell Plates は 37 鍵）],
 )
@@ -206,11 +206,11 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 == Playing
 #table(columns: (auto, 1fr),
   [項目], [内容],
-  [Beater], [楽器ごとの撥と「Custom」（@sec-beater）。CC21 と同じもの],
+  [Beater], [楽器ごとの撥と「Custom」（@sec-beater）。CC21 と同じもの。Sound Effects では「Hammer」と出ます],
   [Muffle], [膜に布を載せる（Gran Cassa のみ）],
   [Snares on], [響き線のオン／オフ（Snare Drum のみ）（@sec-snares）。CC22 と同じもの],
   [Free / Tempo sync / Linked], [ロールの速さの決め方（@sec-roll）],
-  [Position], [打点（@sec-position）。CC20 と同じもの],
+  [Position], [打点（@sec-position）。CC20 と同じもの。Sound Effects では「Hammer spot」と出ます],
   [Roll speed], [ロールの 1 秒あたりの打数（@sec-roll）],
   [Level], [このスロットの音量（−36〜+12 dB）],
   [Humanize], [ロールの間隔と強さのばらつき（0〜1、初期 0.30）],
@@ -222,7 +222,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 パラメータと CC の両方がある項目は、最後に動かした方の値が使われます。CC19 だけは別で、0 に戻すまで、スロットのロールの速さより優先されます。
 
 == Spatial
-「Pan」「Distance」「lowers level」があります（@sec-space）。
+「Pan」「Distance」「lowers level」があります（@sec-space）。Sound Effects では、Pan が音ごとに 5 つあります。
 
 == Keys
 スロットの各キーの奏法が表示されます。「free」のキーは鳴りません。
@@ -241,7 +241,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 #table(columns: (auto, auto, 1fr),
   [キー], [ノート番号], [働き],
   [#ks[C1] / #ks[C\#1]], [24 / 25], [単打 / ロール],
-  [#ks[D1] / #ks[D\#1]], [26 / 27], [空き（Suspended Cymbal だけ、エッジ / そのロール）],
+  [#ks[D1] / #ks[D\#1]], [26 / 27], [空き（Suspended Cymbal はエッジ / そのロール、Sound Effects は #ks[D1] がハンマー）],
   [#ks[E1]], [28], [空き],
   [#ks[F1] / #ks[F\#1]], [29 / 30], [楽器固有の奏法 1 / そのロール],
   [#ks[G1] / #ks[G\#1]], [31 / 32], [楽器固有の奏法 2 / そのロール],
@@ -268,8 +268,8 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 ロールの速さの初期値は 14 打/秒です。ただし Snare Drum と Tamtam は 8、Sleigh Bells は 10.5、Tambourine は 16.7、Castanets は 28 です。
 
 #note[
-  黒鍵の中には、打の連続ではなく、ひと続きの音になるものがあります。Suspended Cymbal の弓とスーパーボール、Tambourine の親指ロール、Piatti・Wind Machine・Thunder Sheet の #ks[C\#1] です。
-  押しているあいだ CC11 で強さが変わるのは同じですが、ロールの速さは効きません。
+  黒鍵の中には、打の連続ではなく、ひと続きの音になるものがあります。Suspended Cymbal の弓とスーパーボール、Tambourine の親指ロール、Piatti の #ks[C\#1]、Sound Effects の風とカミナリです。
+  押しているあいだ CC11 で強さが変わるのは同じですが、ロールの速さは効きません。風と大小のカミナリは、同時に続けられます。
 ]
 
 == 打点 <sec-position>
@@ -277,7 +277,9 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 
 *Snare Drum* では、いちばん上（CC20 の 127）が「Auto」です。打点が強さに合わせて動き、弱いと縁寄り、強いと中心寄りになります。Snare Drum の初期値はこの Auto です。縁を打つときは 126 にします。
 
-Piatti、Slapstick、Castanets、Sleigh Bells、Almglocken、Wind Machine、Thunder Sheet と、打つ場所の決まった奏法（シンバルのエッジやカップなど）では、打点は効きません。
+*Sound Effects* では、ハンマーの打点だけが変わります。
+
+Piatti、Castanets、Sleigh Bells、Almglocken と、打つ場所の決まった奏法（シンバルのエッジやカップなど）では、打点は効きません。
 
 == 撥 <sec-beater>
 画面のボタン、オートメーション、CC21 で選びます。CC21 は、0〜127 を楽器の撥の数で等分します。
@@ -297,15 +299,15 @@ CC64 と「Mute」で、楽器に手を置きます。
 - *63 以下になったとき*: 鳴っている音を止めます。
 - *0〜63 のあいだ*: #ks[C1]・#ks[C\#1] と一部の奏法が、ミュートした音になります。続いているロールは、ミュートしたロールになって続きます。弓のようなひと続きの音は終わります。
 
-次の楽器は働きが違います。
+#block(sticky: true)[次の楽器は働きが違います。]
 
 #table(columns: (30%, 1fr),
   [楽器], [CC64 の働き],
   [Piatti], [サステインペダルと同じです。0〜63（初期設定）ではキーを押しているあいだ響き、離すと胸に当てて止めます。64〜127 では、離しても響き続けます],
   [Tamtam・Triangle・Bell Plates], [63〜0 が押さえる強さです。64 のすぐ下はごく軽く、0 がいちばん強く押さえます。音は少しずつ消え、強く押さえるほど速く消えます],
-  [Slapstick・Woodblocks・Hammer], [鳴っている音を止めます。新しく打つ音は変わりません],
+  [Woodblocks], [鳴っている音を止めます。新しく打つ音は変わりません],
   [Castanets], [太ももに当てる奏法（#ks[C1]・#ks[F1] とそのロール）が、指で押さえた音になります],
-  [Wind Machine・Thunder Sheet], [ドラムや板を止めます。もう一度弾けば普通に鳴ります],
+  [Sound Effects], [続いている音も含めて、全部の音を止めます。もう一度弾けば普通に鳴ります],
   [Sleigh Bells・Almglocken], [効きません],
 )
 
@@ -342,6 +344,8 @@ CC はチャンネルごとに独立しているので、クレッシェンド�
 楽器が舞台のどこに立つかを、客席から見て決めます。−1.00 が中央から左に 3 m、+1.00 が右に 3 m です。聴く位置が遠いほど、中央に寄って聞こえます。
 初期値は楽器ごとに違い、どれも左側です（@tbl-sizes）。MIDI の CC10 は使っていません。
 
+Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer」「Wind」「Large thunder」「Small thunder」の 5 つがあります。Distance と Level は 5 つの音に共通です。
+
 == Distance
 聴く位置までの距離を 0〜10 m で決めます（初期 8 m）。
 
@@ -369,16 +373,13 @@ CC はチャンネルごとに独立しているので、クレッシェンド�
     [Suspended Cymbal], [14\" thin、16\" thin、*18\" medium*、20\" medium], [−0.60],
     [Piatti], [*18\" medium*、20\" heavy], [−0.70],
     [Tamtam], [28\"、*32\"*、38\"], [−1.00],
-    [Slapstick], [20\" x 4\"], [−0.35],
     [Woodblocks], [Tiny 5 3/4\"、Small 6 5/8\"、*Medium 8 1/8\"*、Large 8 7/8\"、X large 10 1/2\"], [−0.40],
     [Tambourine], [*10\" double row*（ジングル 2 列）、10\" single row（1 列）、12\" single row], [−0.40],
-    [Hammer], [Block on a box（箱に載せた木の台）、*Large box*（大きい箱）], [−0.90],
     [Castanets], [2 7/8\"], [−0.40],
     [Sleigh Bells], [25 bells（鈴 25 個）], [−0.40],
     [Almglocken], [12 bells（7〜20 cm の鐘 12 個）], [−0.40],
     [Bell Plates], [C2〜C5（37 枚）], [−0.95],
-    [Wind Machine], [75 cm drum（直径 75 cm のドラム）], [−0.90],
-    [Thunder Sheet], [*Large, hung*（吊り下げ、1.0 × 3.0 m）、Small, hand-held（手で持つ、0.42 × 0.95 m）], [−0.90],
+    [Sound Effects], [ハンマーで打つもの: Block on a box（箱に載せた木の台）、*Large box*（大きい箱）], [Slapstick −0.35、ほか −0.90],
   ),
   caption: [大きさと、舞台上の位置の初期値],
 ) <tbl-sizes>
@@ -394,8 +395,8 @@ CC はチャンネルごとに独立しているので、クレッシェンド�
     [Tamtam], [Soft beater（柔らかいビーター）、Hard beater（硬い）、Stick、Plastic mallet、Timpani mallet、Triangle beater],
     [Woodblocks], [Hard rubber mallet（硬いゴム）、Soft rubber mallet（柔らかいゴム）、Plastic mallet、Stick],
     [Tambourine], [Fingertips（指先）、Stick、Fist（こぶし）],
-    [Hammer], [Wooden hammer 9 kg（木のハンマー）、Padded hammer（革やフェルトを巻いたハンマー）、Wooden hammer 5 kg],
     [Bell Plates], [Rubber hammer（ゴムの槌）、Covered disc（布をかぶせた円盤）、Hard hammer（硬い槌）、Small mallet（小さいマレット）],
+    [Sound Effects], [ハンマーだけに効く: Wooden hammer 9 kg（木のハンマー）、Padded hammer（革やフェルトを巻いたハンマー）、Wooden hammer 5 kg],
   ),
   caption: [撥（表にない楽器には、撥の選択がありません）],
 ) <tbl-beaters>
@@ -457,9 +458,6 @@ CC はチャンネルごとに独立しているので、クレッシェンド�
   [#ks[G1]], [Scratch], [トライアングルビーターで、面を外へ 1 回こする。途中でキーを離すと、そこで終わる],
 )
 
-== Slapstick（むち、frusta）
-#keys([#ks[C1]], [単打], [2 枚の板を打ち合わせる])
-
 == Woodblocks（ウッドブロック）
 #keys(
   [#ks[C1] / #ks[C\#1]], [単打 / ロール], [スロットの大きさのブロック（高い方）],
@@ -474,9 +472,6 @@ CC はチャンネルごとに独立しているので、クレッシェンド�
   [#ks[F\#1]], [Thumb roll（親指ロール）], [押しているあいだ、膜の縁を親指でこする],
   [#ks[A1]], [Jingles only], [面を横に向け、持っている手の親指の付け根を、反対の手で叩く],
 )
-
-== Hammer（マーラー 交響曲第 6 番のハンマー）
-#keys([#ks[C1]], [単打], [大きな槌で、木の台や箱を打つ])
 
 == Castanets（カスタネット）
 柄つきのカスタネットを、両手に 1 つずつ持ちます。
@@ -514,21 +509,24 @@ CC23 または「Flam」で、#ks[F1]・#ks[A1] とそのロールの、両手�
 金属の板 37 枚を、C2（36）から C5（72）まで半音ずつ、1 鍵に 1 枚並べてあります。すべて単打です。キーの範囲が C2〜C5 のままなら、キーの音名が鳴る高さです。
 キーを離しても、ほかの板を打っても鳴り続けます。CC64 で少しずつ止められます（@sec-hand）。
 
-== Wind Machine（ウィンドマシン）
+== Sound Effects（効果音）
+5 つの楽器を 1 つのスロットに入れ、キーを分けてあります。全部を重ねて鳴らせます。
 #keys(
-  [#ks[C1]], [Push], [クランクをひと押しして、手を離す],
-  [#ks[C\#1]], [Turn], [押しているあいだ、クランクを回す],
+  [#ks[C1]], [Slapstick（むち、frusta）], [2 枚の板を打ち合わせる],
+  [#ks[D1]], [Hammer（ハンマー）], [マーラーの交響曲第 6 番のハンマー。大きな槌で、木の台や箱を打つ],
+  [#ks[F1]], [Wind: one push], [ウィンドマシンのクランクをひと押しして、手を離す],
+  [#ks[F\#1]], [Wind: turned], [押しているあいだ、クランクを回す],
+  [#ks[G1]], [Thunder, large: one shake], [吊り下げた 1.0 × 3.0 m の板を、ひと揺すり],
+  [#ks[G\#1]], [Thunder, large: shaken], [同じ板を、押しているあいだ揺すり続ける],
+  [#ks[A1]], [Thunder, small: one shake], [手で持った 0.42 × 0.95 m の板を、ひと揺すり],
+  [#ks[A\#1]], [Thunder, small: shaken], [同じ板を、押しているあいだ揺すり続ける],
 )
-ベロシティと CC11 は音量ではなく、奏者がめざす回転の速さです。ドラムが重いので、強く弾いても速さが乗るまでに約 1 秒かかります。速く回るほど、大きく、高く、明るい音になります。
-出だしはベロシティで決まり、そのあと CC11 が動くと、なめらかにその値へ移ります。ノートより前に送った CC11 の値は使いません。
 
-== Thunder Sheet（カミナリマシン）
-#keys(
-  [#ks[C1]], [Shake once], [ひと揺すり],
-  [#ks[C\#1]], [Shake], [押しているあいだ、揺すり続ける],
-)
-ベロシティと CC11 は音量ではなく、腕の力の入れ具合です。音は遅れて膨らみます。CC11 の働き方は Wind Machine と同じです。
-大きさは、天井から吊り下げた大きい板（Large, hung）と、手で持つ小さい板（Small, hand-held）の 2 種類です。
+- *ハンマー*: 「Hammer strikes」、「Hammer」のボタン（CC21）、「Hammer spot」（CC20）は、ハンマーだけに効きます。
+- *風*: ベロシティと CC11 は音量ではなく、奏者がめざす回転の速さです。ドラムが重いので、強く弾いても速さが乗るまでに約 1 秒かかります。速く回るほど、大きく、高く、明るい音になります。
+- *カミナリ*: ベロシティと CC11 は音量ではなく、腕の力の入れ具合です。音は遅れて膨らみます。
+- *CC11*: 続く音の出だしはベロシティで決まり、そのあと CC11 が動くと、なめらかにその値へ移ります。ノートより前に送った CC11 の値は使いません。CC11 は、そのスロットで続いている風とカミナリの全部に効きます。別々に動かすときは、Sound Effects を 2 つのスロットに入れ、MIDI チャンネルを分けます。
+- *Pan*: 5 つの音それぞれの位置を、「Spatial」タブで決めます（@sec-space）。
 
 // ---------------------------------------------------------------- 9
 #pagebreak(weak: true)
@@ -546,14 +544,11 @@ CC23 または「Flam」で、#ks[F1]・#ks[A1] とそのロールの、両手�
   [Susp. Cymbal], [単打 / ロール], [縁 / ロール], [カップ / ロール], [スクラッチ / スーパーボール（持続）], [– / 弓（持続）], [],
   [Piatti], [単打 / ロール（持続）], [], [], [（スライド）], [], [],
   [Tamtam], [単打 / ロール], [], [], [（スクラッチ）], [], [],
-  [Slapstick], [（単打）], [], [], [], [], [],
   [Woodblocks], [高 / ロール], [], [低 / ロール], [], [], [],
   [Tambourine], [単打 / 振る], [], [– / 親指ロール（持続）], [], [（ジングル）], [],
-  [Hammer], [（単打）], [], [], [], [], [],
   [Castanets], [片手・太もも / ロール], [], [両手・太もも / ロール], [片手・振る / ロール], [両手・振る / ロール], [],
   [Sleigh Bells], [単打 / 振る], [], [ひねる / ロール], [（振り下ろす）], [], [],
-  [Wind Machine], [ひと押し / 回す（持続）], [], [], [], [], [],
-  [Thunder Sheet], [ひと揺すり / 揺する（持続）], [], [], [], [], [],
+  [Sound Effects], [（むち）], [（ハンマー）], [風: ひと押し / 回す（持続）], [カミナリ大: ひと揺すり / 揺する（持続）], [カミナリ小: ひと揺すり / 揺する（持続）], [],
 )
 Almglocken は 12 鍵に鐘 12 個、Bell Plates は C2〜C5 に板 37 枚です。
 
@@ -562,8 +557,8 @@ Almglocken は 12 鍵に鐘 12 個、Bell Plates は C2〜C5 に板 37 枚です
   [CC], [画面の項目], [働き],
   [CC11], [–], [ロールの 2 打目以降と、持続する音の強さ（ベロシティとして使う）],
   [CC19], [Roll speed], [ロールの速さ（1〜127 で 6〜24 打/秒）。0 または送らなければスロットの設定],
-  [CC20], [Position], [打点（0 中心、64 普通、127 縁。Snare Drum は 126 が縁、127 が Auto）],
-  [CC21], [Beater], [撥（@sec-beater）],
+  [CC20], [Position], [打点（0 中心、64 普通、127 縁。Snare Drum は 126 が縁、127 が Auto）。Sound Effects ではハンマーだけ],
+  [CC21], [Beater], [撥（@sec-beater）。Sound Effects ではハンマーだけ],
   [CC22], [Snares on], [響き線（0〜63 オフ、64〜127 オン）。Snare Drum のみ],
   [CC23], [Flam], [両手のずれ（0〜127 で 0〜50 ms）。Castanets のみ],
   [CC64], [Mute / Sustain], [楽器に手を置く（0〜63 置く、64〜127 離す）。Piatti ではサステインペダル（@sec-hand）],
@@ -571,14 +566,9 @@ Almglocken は 12 鍵に鐘 12 個、Bell Plates は C2〜C5 に板 37 枚です
 CC は、同じ MIDI チャンネルのスロットすべてに効きます。CC の番号は変えられません。
 
 == 同じ時刻の処理の順 <sec-order>
-同じ時刻にある MIDI は、次の順に処理します。
-
-+ CC
-+ ノートオフ
-+ ノートオン
-
+同じ時刻にある MIDI は、CC、ノートオフ、ノートオンの順に処理します。
 このため、ノートと同じ時刻に置いた CC は、そのノートから効きます。
-例外は Wind Machine と Thunder Sheet の CC11 で、ノートより後に来たものだけが効きます。
+例外は Sound Effects の風とカミナリの CC11 で、ノートより後に来たものだけが効きます。
 
 // ---------------------------------------------------------------- 10
 #pagebreak(weak: true)
@@ -588,12 +578,13 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
 
 #table(columns: (auto, 1fr, auto, auto),
   [名前], [範囲], [初期値], [自動化],
-  [instrument], [Off と 17 種類の楽器], [Off], [不可],
+  [instrument], [Off と 14 種類の楽器 \*\*], [Off], [不可],
   [size], [楽器ごとの大きさ], [@tbl-sizes], [不可],
   [MIDI channel], [1〜16], [スロットの番号], [不可],
   [base note], [C-1〜G\#8], [C1（Bell Plates は C2）\*], [不可],
   [level], [−36〜+12 dB], [0 dB], [可],
   [pan], [−1.00〜+1.00（±3 m）], [@tbl-sizes], [可],
+  [pan slapstick など], [−1.00〜+1.00。Sound Effects だけで、「pan」の代わり: pan slapstick、pan hammer、pan wind、pan large thunder、pan small thunder], [@tbl-sizes], [可],
   [distance], [0〜10 m（0.2 m 未満は近くのマイク）], [8 m], [可],
   [distance lowers level], [オン / オフ], [オフ], [可],
   [roll speed mode], [Free (strokes/s) / Tempo sync / Linked to dynamics], [Free], [可],
@@ -613,6 +604,8 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
 )
 \* 楽器によって違う初期値（size、base note、pan、roll speed、strike position、mute）は、画面で楽器を選んだときに入ります。DAW のパラメータ画面で「Slot 1 instrument」などを変えたときは、ほかの設定は変わりません。
 
+\*\* DAW の一覧には、Slapstick、Hammer、Wind Machine、Thunder Sheet も単独の楽器として出ます。前に保存したプロジェクトをそのまま開くためのもので、画面では Sound Effects としてだけ選べます。
+
 Piatti では、DAW に「mute」と出るパラメータが、画面では「Sustain」になります。mute の On が Sustain の Off です。
 
 // ---------------------------------------------------------------- 11
@@ -620,7 +613,7 @@ Piatti では、DAW に「mute」と出るパラメータが、画面では「Su
 
 音を毎サンプル計算するため、一般的なサンプル音源より CPU を使います。
 
-- 負荷は、鳴っている楽器で変わります。Woodblocks のような小さい楽器はごく軽く、太鼓、Piatti、Tambourine、Thunder Sheet は重めです。鳴り終わった楽器は、ほとんど CPU を使いません。
+- 負荷は、鳴っている楽器で変わります。Woodblocks のような小さい楽器はごく軽く、太鼓、Piatti、Tambourine、カミナリマシンは重めです。鳴り終わった楽器は、ほとんど CPU を使いません。
 - 目安として、開発用のコンピュータ（Mac ではありません）では、7 つの楽器の短い行進曲で 1 コアの約 20%、12 スロットすべてで同時にロールすると約 77% でした。Mac では測っていません。
 - 全スロットを 1 つのコアで順に計算します。負荷を分けたいときは、楽器を複数のトラックに分け、それぞれにプラグインを挿入してください。
 - 音切れ（プチッという音）が出るときは、オーディオのバッファサイズを大きく（256 サンプル以上）してください。REAPER の通常の書き出し（オフラインの Render）では、処理が間に合わないことによる音切れは起きません。
@@ -648,7 +641,7 @@ Piatti では、DAW に「mute」と出るパラメータが、画面では「Su
   [Piatti がすぐ止まる], [キーを離すと止まります。音符を長くするか、CC64 を 64 以上にします],
   [ロールが「Roll speed」の速さにならない], [CC19 を受けていると、そちらが優先されます。CC19 = 0 を送ります],
   [ロールの 2 打目から強さが急に変わる], [前に送った CC11 の値が残っています。ロールの始まりに CC11 を書きます],
-  [Wind Machine や Thunder Sheet の出だしが遅れる], [ドラムや板が動き出すまでに時間がかかる作りです。ノートを早めに始めます],
+  [風やカミナリの出だしが遅れる], [ドラムや板が動き出すまでに時間がかかる作りです。ノートを早めに始めます],
   [2 つの楽器が同時に鳴る], [MIDI チャンネルが同じで、キーの範囲が重なっているスロットがあります],
   [楽器を変えた直後に前の音のまま], [新しい楽器は裏で作るので、少し時間がかかります],
   [音切れする], [バッファサイズを 256 サンプル以上に。楽器を複数のトラックに分ける],
