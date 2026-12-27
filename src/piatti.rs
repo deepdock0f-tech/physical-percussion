@@ -60,6 +60,8 @@ pub struct Params {
     pub roll_press_max: f64, pub roll_slide_max: f64,
     /// time within which the hands even out the unsteadiness of the press (s)
     pub roll_even: f64,
+    /// how soon the hands follow the strength asked for, and how long the turning takes to get going (s)
+    pub roll_follow: f64, pub roll_begin: f64,
     /// how firmly the hands steer the approach (kg/s): loose ones would let the plates part and slam together again
     pub roll_hold: f64,
     /// the brush (one edge drawn once across the other plate's face): time on the metal at the softest and the strongest (s), way (m), press (N)
@@ -70,7 +72,7 @@ impl Default for Params {
     fn default() -> Self {
         Params { plate: Plate { flow: 1.43e5, flow_max: 0.115, loss: 0.974, loss_exp: 0.519, g_max: 2.36, mix: 0.666, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 1.04, rc: 1.0e-3, v0: 0.05, v1: 3.44, tilt: 0.140, twist: 0.011, kiss: 0.423, kiss_v: 0.232, dwell_v: 0.0, tilt_v: 0.814, knuckle: 45.0, strap: 1.64,
             hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0724, part: 0.34, slide: 1.10, groove: 5.8e-4, rough: 2.28e-5,
-            roll_lean: 0.03, roll_turn: 2.1, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.0, roll_rough: 2.5e-5, roll_hold: 100.0, roll_press_max: 2.7, roll_slide_max: 2.9, roll_even: 0.12,
+            roll_lean: 0.03, roll_turn: 2.1, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.0, roll_rough: 2.5e-5, roll_hold: 100.0, roll_press_max: 2.7, roll_slide_max: 2.9, roll_even: 0.12, roll_follow: 0.06, roll_begin: 0.5,
             brush_t0: 0.40, brush_t1: 0.23, brush_way: 0.14, brush_press: 22.5, brush_hold: 32.0, brush_lean: 0.062, brush_groove: 5.5e-4, brush_rough: 3.1e-5 }
     }
 }
@@ -167,8 +169,10 @@ impl Piatti {
         if self.roll < 0.0 {
             self.now();
             self.brush = 0.0; self.level = 0.0; self.damp_at = f64::MAX; self.stat = Stat::default(); self.t = 0.0;
-            // brought near from outside, about a millimetre open
-            for w in &mut self.whole { w.x = [0.0005 + 0.5 * self.p.roll_lean * self.a, 0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()]; w.v = [0.0; 3]; }
+            // the plates are held ready: the edge is a hair from the other plate, so that the sound begins with the key
+            let lean = [0.5 * self.p.roll_lean * self.lean.cos(), 0.5 * self.p.roll_lean * self.lean.sin()];
+            let near = self.places.iter().map(|q| q.rest + (0..2).map(|i| lean[0] * q.pos[i].0 + lean[1] * q.pos[i].1).sum::<f64>()).fold(f64::MAX, f64::min);
+            for w in &mut self.whole { w.x = [0.5 * (5e-5 - near), lean[0], lean[1]]; w.v = [0.0; 3]; }
             self.clear();
             for q in &mut self.places { q.d_prev = 0.0; q.f = 0.0; q.wait = 0; } self.clock = 0;
             if !self.near { self.near = true; for c in &mut self.plates { c.meet(true); } }
@@ -226,9 +230,9 @@ impl Piatti {
         self.slow += (1.58 * self.sway - self.slow) * dt / 0.1;
         // the hands correct what goes on for longer: without this the loudness would wander over a second, and hide a crescendo
         self.drift += (self.slow - self.drift) * dt / p.roll_even; let sway = self.slow - self.drift;
-        self.level += ((0.15 + 0.85 * self.roll) - self.level) * dt / 0.35;
+        self.level += ((0.15 + 0.85 * self.roll) - self.level) * dt / p.roll_follow;
         // the turning starts slowly, so that the first touch is no blow
-        self.lean += std::f64::consts::TAU * p.roll_turn * (self.t / 1.2).min(1.0) * (1.0 + 0.3 * sway).max(0.0) * dt;
+        self.lean += std::f64::consts::TAU * p.roll_turn * (self.t / p.roll_begin).min(1.0) * (1.0 + 0.3 * sway).max(0.0) * dt;
         // above the strength of the recorded roll (about 80 of 127) the hands press and rub harder and harder: room for a crescendo
         let more = ((self.level - 0.686) / 0.314).max(0.0).powf(1.2);
         let press = p.roll_press * p.roll_press_max.powf(more) * self.level * (1.0 + p.roll_sway * sway).max(0.05);
