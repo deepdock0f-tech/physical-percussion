@@ -231,6 +231,10 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
 
 fn keys_text(base: i32, span: u8) -> String { format!("{} – {}", note_name(base.clamp(0, 116) as u8), note_name((base + span as i32 - 1).clamp(11, 127) as u8)) }
 
+/// The base notes the "Keys" menu offers: only the Cs, so that the C of the layout is a C of the keyboard (owner 2026-12-27), and
+/// only where all the slot's keys fit. A project saved with another note keeps it until an octave is chosen.
+fn octaves(span: u8) -> impl Iterator<Item = i32> { (0..=128 - span as i32).step_by(12) }
+
 /// The slot's key switches: its octave as an upright keyboard at the left, as in a piano roll (B at the top), and on each
 /// key's row the note, the stroke's name and a few words on it. Free keys are dim.
 fn key_list(ui: &mut egui::Ui, kind: percussion_core::kind::Kind, base: i32) {
@@ -464,7 +468,7 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                         else { ui.add_space(3.0); ui.label(kind.size(0).name); }
                     });
                     col(ui, "MIDI channel", &mut |ui| { int_combo(ui, ("ch", sel), &sl.channel, setter, cw - 8.0, 1..=16, &|v| v.to_string()); });
-                    col(ui, "Keys", &mut |ui| { int_combo(ui, ("base", sel), &sl.base, setter, cw - 8.0, 0..=116, &|b| keys_text(b, kind.span())); });
+                    col(ui, "Keys", &mut |ui| { int_combo(ui, ("base", sel), &sl.base, setter, cw - 8.0, octaves(kind.span()), &|b| keys_text(b, kind.span())); });
                 });
             });
             ui.add_space(8.0);
@@ -780,6 +784,23 @@ mod tests {
     }
 
     /// Duplicate goes to the first Off slot on a free MIDI channel; Add takes a free channel when the slot's own is in use.
+    /// The "Keys" menu goes by octaves; a base note from an older project that is not a C stays as saved.
+    #[test]
+    fn keys_go_by_octaves() {
+        let v: Vec<i32> = octaves(12).collect();
+        assert_eq!((v.len(), v[0], v[9]), (10, 0, 108));
+        for k in KIND_P.iter().filter_map(|k| k.kind()) {
+            assert!(octaves(k.span()).all(|b| b % 12 == 0 && b + k.span() as i32 <= 128));
+            assert!(octaves(k.span()).any(|b| b == k.default_base() as i32));
+        }
+        let p = full();
+        let fake = Fake; let setter = ParamSetter::new(&fake);
+        set(&setter, &p.slots[0].base, 29);
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| { draw(ui, &p, &setter, None); });
+        assert_eq!(p.slots[0].settings().base, 29);
+    }
+
     #[test]
     fn duplicate_and_add() {
         let p = full();
