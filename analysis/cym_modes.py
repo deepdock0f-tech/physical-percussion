@@ -30,6 +30,8 @@ SIZES = {
 PIATTI = {
     '18in': dict(SIZES['18in'], tc=1.85e-3, te=0.90e-3),
     '20in': dict(SIZES['20in'], tc=2.30e-3, te=1.20e-3),
+    # flatter than the suspended 16": its rings then lie at 410-890 Hz, as strong in the ring of the recorded pair as 440-510 Hz are
+    '16in': dict(SIZES['16in'], h=0.036, tc=1.72e-3, te=0.84e-3),
 }
 HOLE = 0.006
 # strike radii of the table, r / a

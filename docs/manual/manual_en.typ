@@ -351,7 +351,7 @@ With every "Level" at 0 dB, the instruments are set to be about as loud against 
     [Tomtom], [6\", 8\", 10\", *12\"*, 14\", 16\" (two-headed)], [−0.55],
     [Triangle], [6\", *8\"*, 10\"], [−0.45],
     [Suspended Cymbal], [14\" thin, 16\" thin, *18\" medium*, 20\" medium], [−0.60],
-    [Piatti], [*18\" medium*, 20\" heavy], [−0.70],
+    [Piatti], [16\" medium, *18\" medium*, 20\" heavy], [−0.70],
     [Tamtam], [28\", *32\"*, 38\"], [−1.00],
     [Woodblocks], [Tiny 5 3/4\", Small 6 5/8\", *Medium 8 1/8\"*, Large 8 7/8\", X large 10 1/2\"], [−0.40],
     [Tambourine], [*10\" double row*, 10\" single row, 12\" single row], [−0.40],
@@ -426,7 +426,7 @@ The velocity sets the speed of the scratch: loud is fast and short. CC11 changes
 == Piatti (clash cymbals)
 #keys(
   [#ks[C1]], [Hit (a2)], [the two plates struck together; soft clashes with a soft velocity],
-  [#ks[C\#1]], [Roll], [the two plates rubbed together as long as the key is held],
+  [#ks[C\#1]], [Roll], [the two plates rubbed together as long as the key is held; swell with CC11],
   [#ks[G1]], [Slide (zischend)], [one edge drawn once across the other plate],
 )
 The plates are stopped when the key is released (secco). To let them ring, write long notes or set CC64 to 64 or above (@sec-hand).
@@ -596,7 +596,7 @@ For Piatti the host shows "mute", while the editor shows the same parameter as "
 The sound is computed at every sample, so the plug-in uses more CPU than a typical sample library.
 
 - The load depends on what is sounding. Small instruments such as the Woodblocks need very little; drums, Piatti, Tambourine and the thunder sheets need the most. An instrument that has died away needs almost nothing.
-- As a guide, a short march with seven instruments took about 20 % of one core on the development computer (not a Mac), and rolls in all 12 slots at once about 77 %. It has not been measured on a Mac.
+- As a guide, a short march with seven instruments took about 20 % of one core on the development computer (not a Mac), and fairly loud rolls in all 12 slots at once about 77 %. The heaviest single sound measured, a Piatti roll at full strength, took about 40 %. It has not been measured on a Mac.
 - All slots are computed one after the other on one core. To spread the load, put instruments on several tracks, each with its own copy of the plug-in.
 - If you hear dropouts (clicks), increase the audio buffer size (256 samples or more). REAPER's normal offline render does not drop out for lack of processing time.
 

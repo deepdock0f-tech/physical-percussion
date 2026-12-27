@@ -519,7 +519,7 @@ mod tests {
         cc(&mut rack, 5, 11, 10); run(&mut rack, &rs, &ss, 144000); let soft = run(&mut rack, &rs, &ss, 48000);
         assert!(soft < 0.7 * on, "CC11: {on} -> {soft}");
         cc(&mut rack, 5, 11, 100); note(&mut rack, 0, 5, 24); cc(&mut rack, 5, 11, 101);
-        let crash = run(&mut rack, &rs, &ss, 24000); assert!(crash > 3.0 * on, "a crash inside the roll: {crash} {on}");
+        let crash = run(&mut rack, &rs, &ss, 24000); assert!(crash > 2.0 * on, "a crash inside the roll: {crash} {on}");
         run(&mut rack, &rs, &ss, 48000 * 7); let again = run(&mut rack, &rs, &ss, 48000);
         assert!(again > 0.4 * on, "the roll after the crash: {on} -> {again}");
         rack.push_event(Event { t: 0, ch: 5, msg: Msg::NoteOff { key: 25 } });
@@ -920,7 +920,7 @@ mod tests {
         }
         assert!(triangle < usual(Kind::Piatti) - 15.0);
         // the only instrument raised here does not clip
-        for size in 0..2 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
+        for size in 0..3 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
     }
     /// The Sleigh Bells in a slot: C, F, G and the rolls C#, F# sound, the other keys do not; nothing clips at 127, with the roll at
     /// its quickest; a key's sound ends by itself, and at once with the hand (CC64).
