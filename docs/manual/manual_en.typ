@@ -179,7 +179,7 @@ On the left are the level of the whole plug-in and the list of instruments. On t
   [Instrument], [Changes the instrument. All settings go to the new instrument's defaults; MIDI channel and keys stay (except to and from Bell Plates, where the keys change as well)],
   [Size], [Size of the instrument (@sec-instruments). For Sound Effects it is called "Hammer strikes": what the hammer falls on],
   [MIDI channel], [The channel the slot listens on (1–16)],
-  [Keys], [The keys the slot answers to: 12 keys from the base note up],
+  [Keys], [The keys the slot answers to: 12 keys, one octave from a C up. Chosen by the octave, from C-1 to C8],
 )
 After a change of instrument or size, the new instrument is computed in the background. Until it is ready the previous one keeps playing.
 
@@ -309,7 +309,7 @@ Leave all slots on the same keys (C1–B1) and give each its own MIDI channel. T
 CCs work per channel, so every instrument can have its own crescendo, strike position and beater changes.
 
 == All instruments on one channel
-Give all slots the same MIDI channel and move the "Keys" of each by an octave. All instruments on the channel then share the same CCs.
+Give all slots the same MIDI channel and give each its own octave in "Keys". Ten octaves are available. All instruments on the channel then share the same CCs.
 
 == The same instrument twice
 Use "Duplicate" and change the size, for example for a large and a small suspended cymbal or a set of tomtoms.
@@ -561,10 +561,10 @@ These are the names shown in the host's generic parameter view and in automation
   [instrument], [Off and the 14 instruments \*\*], [Off], [no],
   [size], [the instrument's sizes], [@tbl-sizes], [no],
   [MIDI channel], [1–16], [the slot's number], [no],
-  [base note], [C-1 to G\#8], [C1 (Bell Plates C2) \*], [no],
+  [base note], [C-1 to G\#8 (editor: only Cs)], [C1 (Bell Plates C2) \*], [no],
   [level], [−36 to +12 dB], [0 dB], [yes],
   [pan], [−1.00 to +1.00 (±3 m)], [@tbl-sizes], [yes],
-  [pan slapstick and so on], [−1.00 to +1.00. Sound Effects only, in place of "pan": pan slapstick, pan hammer, pan wind, pan large thunder, pan small thunder], [@tbl-sizes], [yes],
+  [pan slapstick and so on], [−1.00 to +1.00 (Sound Effects) \*\*\*], [@tbl-sizes], [yes],
   [distance], [0–10 m (below 0.2 m close microphone)], [8 m], [yes],
   [distance lowers level], [on / off], [off], [yes],
   [roll speed mode], [Free (strokes/s) / Tempo sync / Linked to dynamics], [Free], [yes],
@@ -585,6 +585,8 @@ These are the names shown in the host's generic parameter view and in automation
 \* Defaults that depend on the instrument (size, base note, pan, roll speed, position, mute) are set when you choose the instrument in the editor. Changing "Slot 1 instrument" and so on in the host's parameter view leaves the other settings as they are.
 
 \*\* The host's list also contains Slapstick, Hammer, Wind Machine and Thunder Sheet as separate instruments. They are there so that older projects open as they were saved; the editor offers them only as Sound Effects.
+
+\*\*\* Five parameters that take the place of "pan" in Sound Effects: "pan slapstick", "pan hammer", "pan wind", "pan large thunder" and "pan small thunder".
 
 For Piatti the host shows "mute", while the editor shows the same parameter as "Sustain": mute On = Sustain Off.
 

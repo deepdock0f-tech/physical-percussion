@@ -185,7 +185,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
   [Instrument], [楽器を替えます。設定はすべて新しい楽器の初期値になり、MIDI チャンネルとキーの範囲は残ります（Bell Plates に替えるときと、Bell Plates から替えるときは、キーの範囲も変わります）],
   [Size], [楽器の大きさ（@sec-instruments）。Sound Effects では「Hammer strikes」と出て、ハンマーで打つものを選びます],
   [MIDI channel], [スロットが受ける MIDI チャンネル（1〜16）],
-  [Keys], [スロットが受けるキーの範囲。基準ノートから 12 鍵],
+  [Keys], [スロットが受けるキーの範囲。C から上の 1 オクターブ（12 鍵）で、C-1〜C8 からオクターブ単位で選びます],
 )
 楽器や大きさを変えると、新しい楽器を裏で計算して作ります。できるまでは前の楽器で鳴り続けます。
 
@@ -315,7 +315,7 @@ CC22 または「Snares on」で、Snare Drum の響き線を切り替えます�
 CC はチャンネルごとに独立しているので、クレッシェンド、打点、撥の切り替えを楽器ごとに書けます。
 
 == 1 つのチャンネルにまとめる
-どのスロットも同じ MIDI チャンネルにして、「Keys」を 1 オクターブずつずらします。この場合、CC はそのチャンネルの全楽器に共通です。
+どのスロットも同じ MIDI チャンネルにして、「Keys」を 1 オクターブずつずらします。選べるオクターブは 10 個です。この場合、CC はそのチャンネルの全楽器に共通です。
 
 == 同じ楽器を 2 つ以上使う
 「Duplicate」で写して、大きさを変えます。大小のサスペンデッドシンバルや、タムのセットなどに使えます。
@@ -567,10 +567,10 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
   [instrument], [Off と 14 種類の楽器 \*\*], [Off], [不可],
   [size], [楽器ごとの大きさ], [@tbl-sizes], [不可],
   [MIDI channel], [1〜16], [スロットの番号], [不可],
-  [base note], [C-1〜G\#8], [C1（Bell Plates は C2）\*], [不可],
+  [base note], [C-1〜G\#8（画面では C だけ）], [C1（Bell Plates は C2）\*], [不可],
   [level], [−36〜+12 dB], [0 dB], [可],
   [pan], [−1.00〜+1.00（±3 m）], [@tbl-sizes], [可],
-  [pan slapstick など], [−1.00〜+1.00。Sound Effects だけで、「pan」の代わり: pan slapstick、pan hammer、pan wind、pan large thunder、pan small thunder], [@tbl-sizes], [可],
+  [pan slapstick など], [−1.00〜+1.00（Sound Effects）\*\*\*], [@tbl-sizes], [可],
   [distance], [0〜10 m（0.2 m 未満は近くのマイク）], [8 m], [可],
   [distance lowers level], [オン / オフ], [オフ], [可],
   [roll speed mode], [Free (strokes/s) / Tempo sync / Linked to dynamics], [Free], [可],
@@ -591,6 +591,8 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
 \* 楽器によって違う初期値（size、base note、pan、roll speed、strike position、mute）は、画面で楽器を選んだときに入ります。DAW のパラメータ画面で「Slot 1 instrument」などを変えたときは、ほかの設定は変わりません。
 
 \*\* DAW の一覧には、Slapstick、Hammer、Wind Machine、Thunder Sheet も単独の楽器として出ます。前に保存したプロジェクトをそのまま開くためのもので、画面では Sound Effects としてだけ選べます。
+
+\*\*\* Sound Effects で「pan」の代わりに使う 5 つのパラメータです。「pan slapstick」「pan hammer」「pan wind」「pan large thunder」「pan small thunder」があります。
 
 Piatti では、DAW に「mute」と出るパラメータが、画面では「Sustain」になります。mute の On が Sustain の Off です。
 
