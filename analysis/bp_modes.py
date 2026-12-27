@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bell plates: the free vibrations of a rectangular aluminium plate and the sound they send out -> src/bell_plate_table.rs
-usage: bp_modes.py [show NOTE] | write          (numpy, scipy; `write` takes about three minutes on 4 cores)
+usage: bp_modes.py [show NOTE] | write          (numpy, scipy; `write` takes about a minute and a half on 4 cores)
 
 - Shapes and frequencies: thin plate, all edges free (Ritz, Legendre polynomials). All plates have the same proportions, so one
   solution serves them all; bending to a thick plate is corrected for each wave number (Mindlin's dispersion).
@@ -21,7 +21,7 @@ RHO, C = 1.204, 343.2
 E, D, NU = 71e9, 2660.0, 0.35   # aluminium 5083; NU is the value that places the recorded partials best (docs §3)
 RATIO = 1.38                    # length / width (C)
 HEAVY, LIGHT = 9.5e-3, 6.35e-3  # 3/8" for C2..E2, 1/4" from F2 (docs §3)
-LOW, HIGH = 36, 72              # C2 .. C5
+LOW, HIGH = 36, 47              # C2 .. B2
 FMAX, FREE_HZ = 12000.0, 2500.0
 N = 40
 HOLE = (0.56, 0.552)            # the cord's holes: share of half the width / length from the middle (photo)

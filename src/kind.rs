@@ -22,7 +22,7 @@ pub enum Kind {
     SleighBells,
     /// cow bells with clappers, for a herd (Mahler's Herdenglocken)
     Almglocken,
-    /// tuned aluminium plates hung from cords, C2 to C5: church bells in the distance (Mahler, R. Strauss)
+    /// tuned aluminium plates hung from cords, C2 to B2: church bells in the distance (Mahler, R. Strauss)
     BellPlates,
     /// a slatted drum turned with a crank under a stretched cloth (R. Strauss, Don Quixote and Eine Alpensinfonie)
     WindMachine,
@@ -341,7 +341,7 @@ impl Kind {
             Kind::SleighBells => &[s!("25 bells", 3.0, 1.0)],
             // width of the largest bell
             Kind::Almglocken => &[s!("12 bells", 20.0, 1.0)],
-            Kind::BellPlates => &[s!("C2 – C5", 88.0, 1.0)],
+            Kind::BellPlates => &[s!("C2 – B2", 88.0, 1.0)],
             Kind::WindMachine => &[s!("75 cm drum", 75.0, 1.0)],
             // the width of the sheet
             Kind::ThunderSheet => &[s!("Large, hung", 100.0, 1.0), s!("Small, hand-held", 42.0, 1.0)],
@@ -440,8 +440,6 @@ impl Kind {
         !matches!(self, Kind::Hammer | Kind::Almglocken | Kind::BellPlates | Kind::Slapstick | Kind::SoundEffects) // a hammer blow is single (proposal 2026-12-20); a herd is written bell by bell, and bell plates and the slapstick are struck singly (owner 2026-12-25)
     }
 
-    /// How many keys the slot takes, from its base note up. The bell plates have three octaves (owner 2026-12-25).
-    pub fn span(self) -> u8 { if self == Kind::BellPlates { crate::bell_plate_table::PLATES as u8 } else { crate::keymap::OCTAVE } }
     /// Each key is a note (a bell, a plate) of its own instead of a way to play; plain strokes only
     pub fn is_tuned(self) -> bool { matches!(self, Kind::Almglocken | Kind::BellPlates) }
     /// The base note a new slot starts at: C1, or the lowest note of the bell plates, so that every key sounds as written.
