@@ -1,7 +1,7 @@
 //! Bell plates alone: a phrase to a WAV, and its load (LOAD=1: also of every 0.1 s and of the dearest 64 samples). Not part of the plugin.
 //!
 //!     cargo run --release --bin bp_measure -- out.wav beater=0 secs=8 hit=time,velocity,note cc64=time,value ...
-//! note = the plate (0 = C2 .. 36 = C5); pos=0..1 (from there on); sr=48000; beater=N (a preset) or h, m, rc (hardness, mass in g, radius in mm);
+//! note = the plate (0 = C2 .. 11 = B2); pos=0..1 (from there on); sr=48000; beater=N (a preset) or h, m, rc (hardness, mass in g, radius in mm);
 //! any value of `bell_plate::Params`. dist=metres: as the plugin plays it from there, in stereo (reflections, balance; the presets, position, Humanize and `Params` as they are).
 use percussion_core::keymap::Art;
 use percussion_core::kind::{Beater, Kind};

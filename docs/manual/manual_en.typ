@@ -179,7 +179,7 @@ On the left are the level of the whole plug-in and the list of instruments. On t
   [Instrument], [Changes the instrument. All settings go to the new instrument's defaults; MIDI channel and keys stay (except to and from Bell Plates, where the keys change as well)],
   [Size], [Size of the instrument (@sec-instruments). For Sound Effects it is called "Hammer strikes": what the hammer falls on],
   [MIDI channel], [The channel the slot listens on (1–16)],
-  [Keys], [The keys the slot answers to: 12 keys from the base note up (Bell Plates: 37)],
+  [Keys], [The keys the slot answers to: 12 keys from the base note up],
 )
 After a change of instrument or size, the new instrument is computed in the background. Until it is ready the previous one keeps playing.
 
@@ -309,7 +309,7 @@ Leave all slots on the same keys (C1–B1) and give each its own MIDI channel. T
 CCs work per channel, so every instrument can have its own crescendo, strike position and beater changes.
 
 == All instruments on one channel
-Give all slots the same MIDI channel and move the "Keys" of each by an octave. All instruments on the channel then share the same CCs. Bell Plates takes three octaves and one key.
+Give all slots the same MIDI channel and move the "Keys" of each by an octave. All instruments on the channel then share the same CCs.
 
 == The same instrument twice
 Use "Duplicate" and change the size, for example for a large and a small suspended cymbal or a set of tomtoms.
@@ -358,7 +358,7 @@ With every "Level" at 0 dB, the instruments are set to be about as loud against 
     [Castanets], [2 7/8\"], [−0.40],
     [Sleigh Bells], [25 bells], [−0.40],
     [Almglocken], [12 bells, 7–20 cm], [−0.40],
-    [Bell Plates], [C2–C5 (37 plates)], [−0.95],
+    [Bell Plates], [C2–B2 (12 plates)], [−0.95],
     [Sound Effects], [What the hammer falls on: Block on a box, *Large box*], [Slapstick −0.35, others −0.90],
   ),
   caption: [Sizes and default places on the stage],
@@ -486,7 +486,7 @@ Twelve cow bells with clappers, one on each key, black keys included; all single
 For a herd (Mahler's Herdenglocken), write many bells at irregular times in the host. Only the velocity matters; the CCs have no effect.
 
 == Bell Plates
-37 metal plates, one on each key from C2 (36) to C5 (72), a semitone apart; all single strokes. The key is the pitch as long as the keys stay at C2–C5.
+Twelve large metal plates, one on each key from C2 (36) to B2 (47), black keys included; all single strokes. The key is the pitch as long as the keys stay at C2–B2. The "Keys" tab shows the size of each plate.
 Plates ring on after the key is released and when other plates are struck. CC64 stops them gradually (@sec-hand).
 
 == Sound Effects
@@ -530,7 +530,7 @@ In brackets: single stroke only. "hold" = one sound as long as the key is held. 
   [Sleigh Bells], [hit / shake], [], [snap / roll], [(swing down)], [], [],
   [Sound Effects], [(slapstick)], [(hammer)], [wind: push / turn, hold], [large thunder: once / shake, hold], [small thunder: once / shake, hold], [],
 )
-Almglocken: 12 bells on 12 keys. Bell Plates: 37 plates on C2–C5.
+Almglocken: 12 bells on 12 keys. Bell Plates: 12 plates on C2–B2.
 
 == Control changes <sec-cc>
 #table(columns: (auto, auto, 1fr),
