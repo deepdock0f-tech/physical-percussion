@@ -540,6 +540,19 @@ mod tests {
         }
     }
 
+    /// A crescendo of one second on the Piatti's roll, as drawn in a DAW (CC11 25 to 124 while the key is held): the sound begins
+    /// with the key and grows with the curve.
+    #[test]
+    fn piatti_roll_follows_a_short_crescendo() {
+        let o = take(5, 48000, &|r, _| {
+            for i in 0..100u32 { r.push_event(Event { t: i * 400, ch: 5, msg: Msg::Cc { cc: 11, value: (25 + i) as f32 / 127.0 } }); }
+            r.push_event(Event { t: 0, ch: 5, msg: Msg::NoteOn { key: 25, vel: 0.45 } });
+        });
+        let level = |a: usize, b: usize| (o[a..b].iter().map(|x| (x * x) as f64).sum::<f64>() / (b - a) as f64).sqrt();
+        let (start, middle, end) = (level(4800, 12000), level(19200, 26400), level(40800, 48000));
+        assert!(start > 1e-4 && middle > 1.4 * start && end > 8.0 * start && end > 2.0 * middle, "{start} {middle} {end}");
+    }
+
     /// The scratch (G) sounds for as long as its key is held, up to the end of its way.
     #[test]
     fn scratch_ends_with_its_key() {
