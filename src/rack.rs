@@ -920,7 +920,7 @@ mod tests {
         }
         assert!(triangle < usual(Kind::Piatti) - 15.0);
         // the only instrument raised here does not clip
-        for size in 0..2 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
+        for size in 0..3 { for key in [0, 7] { let p = peak(Kind::Piatti, size, key); assert!(p < -0.5, "piatti {size} {key}: {p:.1} dBFS"); } }
     }
     /// The Sleigh Bells in a slot: C, F, G and the rolls C#, F# sound, the other keys do not; nothing clips at 127, with the roll at
     /// its quickest; a key's sound ends by itself, and at once with the hand (CC64).

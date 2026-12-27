@@ -14,7 +14,7 @@ use crate::cymbal::{Cymbal, Params as Plate};
 use crate::keymap::Art;
 use crate::modal::{add32, contact_force, dot32};
 use crate::model::{Hold, Model, Stroke};
-use crate::piatti_table::{P18, P20};
+use crate::piatti_table::{P16, P18, P20};
 
 /// places watched around each rim (about half of them lie over the other plate)
 pub const POINTS: usize = 24;
@@ -105,7 +105,8 @@ pub struct Stat { pub samples: u32, pub touches: u32, pub force: f64, pub at_onc
 
 impl Piatti {
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
-        let tab = if size == 0 { P18 } else { P20 };
+        // the 16" plate's bow is 17 mm high, not 20 (analysis/cym_modes.py)
+        let (tab, bow) = match size { 0 => (P18, p.bow), 2 => (P16, 0.85 * p.bow), _ => (P20, p.bow) };
         let (mass, a) = (tab.0 as f64, tab.1 as f64);
         let mut plates = [Cymbal::plate(tab, 1, 1.0, sr, p.plate), Cymbal::plate(tab, 2, p.tune, sr, p.plate)];
         for c in &mut plates { c.rest_hand(0.2, p.knuckle); c.slow_loss(p.strap); c.look_ahead(); }
@@ -123,7 +124,7 @@ impl Piatti {
                 phi[face] = plates[face].place(r, pos[face].1.atan2(pos[face].0), p.rc);
                 let c = plates[0].give(&phi[0]) + plates[1].give(&phi[1]) + dt * dt * pos.iter().map(|q| (1.0 + 4.0 * (q.0 * q.0 + q.1 * q.1) / (a * a)) / mass).sum::<f64>();
                 let heard = [plates[0].heard(&phi[0]), plates[1].heard(&phi[1])];
-                places.push(Place { wait: 0, heard, phi, pos, rest: p.bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
+                places.push(Place { wait: 0, heard, phi, pos, rest: bow * (1.0 - r * r), c, d_prev: 0.0, f: 0.0, s: 0.0 });
             }
         }
         let cross = places.iter().flat_map(|a| places.iter().map(|b| (0..2).map(|i| plates[i].across(&a.phi[i], &b.phi[i])).sum::<f64>()).collect::<Vec<_>>()).collect();
@@ -365,7 +366,7 @@ mod tests {
     }
     #[test]
     fn a_crash_is_two_touches_heard_as_one() {
-        for size in 0..2 { for vel in [0.1, 0.5, 1.0] {
+        for size in 0..3 { for vel in [0.1, 0.5, 1.0] {
             let mut c = Piatti::with(size, 48000.0, Params::default()); c.crash(vel, None); let o = run(&mut c, 1.0);
             let top = o.iter().fold(0f64, |m, x| m.max(x.abs())); assert!(top.is_finite() && top > 1e-4 && top < 0.89, "{size} {vel}: {top}");
             assert!(!c.near && c.stat.last - c.stat.first < 0.25, "{size} {vel}: still touching {:?}", c.stat);
