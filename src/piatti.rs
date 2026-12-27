@@ -56,6 +56,10 @@ pub struct Params {
     /// the roll (one face led along the other's rim): lean between the plates (rad), turns of the lean per second, press of the hands (N)
     /// and sliding speed (m/s) at full strength, unsteadiness of the press (standard deviation, within about 0.15 s), height of the unevenness (m)
     pub roll_lean: f64, pub roll_turn: f64, pub roll_press: f64, pub roll_slide: f64, pub roll_sway: f64, pub roll_rough: f64,
+    /// how many times stronger the press and the sliding are at full strength than the line through the recorded roll's gives
+    pub roll_press_max: f64, pub roll_slide_max: f64,
+    /// time within which the hands even out the unsteadiness of the press (s)
+    pub roll_even: f64,
     /// how firmly the hands steer the approach (kg/s): loose ones would let the plates part and slam together again
     pub roll_hold: f64,
     /// the brush (one edge drawn once across the other plate's face): time on the metal at the softest and the strongest (s), way (m), press (N)
@@ -66,7 +70,7 @@ impl Default for Params {
     fn default() -> Self {
         Params { plate: Plate { flow: 1.43e5, flow_max: 0.115, loss: 0.974, loss_exp: 0.519, g_max: 2.36, mix: 0.666, hand: 8.0, ..Plate::default() }, tune: 1.03, offset: 0.030, bow: 0.020, k: 2.0e9, lambda: 1.04, rc: 1.0e-3, v0: 0.05, v1: 3.44, tilt: 0.140, twist: 0.011, kiss: 0.423, kiss_v: 0.232, dwell_v: 0.0, tilt_v: 0.814, knuckle: 45.0, strap: 1.64,
             hand_k: 400.0, hand_d: 8.4, hand_t: 0.04, dwell: 0.0724, part: 0.34, slide: 1.10, groove: 5.8e-4, rough: 2.28e-5,
-            roll_lean: 0.03, roll_turn: 1.0, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.3, roll_rough: 2.5e-5, roll_hold: 100.0,
+            roll_lean: 0.03, roll_turn: 2.1, roll_press: 15.0, roll_slide: 0.35, roll_sway: 1.0, roll_rough: 2.5e-5, roll_hold: 100.0, roll_press_max: 2.7, roll_slide_max: 2.9, roll_even: 0.12,
             brush_t0: 0.40, brush_t1: 0.23, brush_way: 0.14, brush_press: 22.5, brush_hold: 32.0, brush_lean: 0.062, brush_groove: 5.5e-4, brush_rough: 3.1e-5 }
     }
 }
@@ -92,7 +96,9 @@ pub struct Piatti {
     t: f64, touch: f64, speed: f64, kiss: f64, dwell: f64, goal: f64, slide: f64, grooves: Vec<f32>,
     damp_at: f64, near: bool, clock: u32, fast: f64,
     /// the roll: strength (< 0: none), its smoothed value, direction of the lean, unsteadiness, random numbers
-    roll: f64, level: f64, lean: f64, sway: f64, slow: f64, rng: u64,
+    roll: f64, level: f64, lean: f64, sway: f64, slow: f64, drift: f64, rng: u64,
+    /// the constant part of the roll's sound (`tick`)
+    rest: f64,
     /// the strength of the roll the key asks for: it (re)starts once a crash or a slide is over
     want: Option<f64>,
     /// the brush: time left and whole time (s; 0: none), strength
@@ -135,7 +141,7 @@ impl Piatti {
         for (i, q) in places.iter_mut().enumerate() { q.s = i as f64 * 0.0137; }
         let i = 0.25 * mass * a * a; // a disc about its diameter
         let whole = [Whole { m: [mass, i, i], ..Default::default() }; 2];
-        Piatti { p, dt, a, plates, whole, places, cross, moved, push, owed: false, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, want: None, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
+        Piatti { p, dt, a, plates, whole, places, cross, moved, push, owed: false, t: -1.0, touch: -1.0, speed: 0.0, kiss: p.kiss, dwell: p.dwell, goal: 0.0, slide: 0.0, grooves, damp_at: f64::MAX, near: false, clock: 0, fast: 0.0, roll: -1.0, level: 0.0, lean: 1.2, sway: 0.0, slow: 0.0, drift: 0.0, rest: 0.0, want: None, brush: 0.0, brush_all: 1.0, strength: 0.0, rng: 0x9E37_79B9_7F4A_7C15, stat: Stat::default() }
     }
 
     /// vel 0..1; `secco`: the plates go to the chest this long after the first touch (s)
@@ -218,10 +224,15 @@ impl Piatti {
         let b = dt / 0.15; self.sway += -b * self.sway + (2.0 * b).sqrt() * 1.73 * z;
         // no hand jerks: smoothed once more (the factor keeps the standard deviation)
         self.slow += (1.58 * self.sway - self.slow) * dt / 0.1;
+        // the hands correct what goes on for longer: without this the loudness would wander over a second, and hide a crescendo
+        self.drift += (self.slow - self.drift) * dt / p.roll_even; let sway = self.slow - self.drift;
         self.level += ((0.15 + 0.85 * self.roll) - self.level) * dt / 0.35;
-        self.lean += std::f64::consts::TAU * p.roll_turn * (1.0 + 0.3 * self.slow).max(0.0) * dt;
-        let press = p.roll_press * self.level * (1.0 + p.roll_sway * self.slow).max(0.05);
-        self.slide = p.roll_slide * self.level;
+        // the turning starts slowly, so that the first touch is no blow
+        self.lean += std::f64::consts::TAU * p.roll_turn * (self.t / 1.2).min(1.0) * (1.0 + 0.3 * sway).max(0.0) * dt;
+        // above the strength of the recorded roll (about 80 of 127) the hands press and rub harder and harder: room for a crescendo
+        let more = ((self.level - 0.686) / 0.314).max(0.0).powf(1.2);
+        let press = p.roll_press * p.roll_press_max.powf(more) * self.level * (1.0 + p.roll_sway * sway).max(0.05);
+        self.slide = p.roll_slide * p.roll_slide_max.powf(more) * self.level;
         let to = [0.5 * p.roll_lean * self.lean.cos(), 0.5 * p.roll_lean * self.lean.sin()];
         // the wrists hold the lean firmly (about 4 Hz, well damped); toward each other the plates are only pressed
         let w0 = std::f64::consts::TAU * 4.0;
@@ -255,7 +266,15 @@ impl Piatti {
         }
     }
 
+    /// One sample. The steady press of a roll leaves a constant in the sound (nothing one hears, but it takes up level): it is
+    /// followed (10 Hz) and taken off. Without a roll `rest` is 0 and nothing changes.
     pub fn tick(&mut self) -> f64 {
+        let x = self.sound();
+        if self.roll >= 0.0 { self.rest += (x - self.rest) * 62.8 * self.dt; }
+        else if self.rest != 0.0 { self.rest *= 1.0 - 62.8 * self.dt; if self.rest.abs() < 1e-12 { self.rest = 0.0; } }
+        x - self.rest
+    }
+    fn sound(&mut self) -> f64 {
         // both plates are heard alike: after the stroke they are turned toward the audience
         let mut sum = 0.0;
         for i in 0..2 { sum += if self.near { self.plates[i].turn_with(self.owed.then_some(&self.push[i][..]), &mut self.moved[i]) } else { self.plates[i].tick() }; }
@@ -341,7 +360,7 @@ impl Model for Piatti {
     }
     fn silence(&mut self) {
         for c in &mut self.plates { c.meet(false); c.silence(); }
-        self.near = false; self.owed = false; self.want = None; self.roll = -1.0; self.brush = 0.0; self.damp_at = f64::MAX; self.touch = -1.0;
+        self.near = false; self.owed = false; self.rest = 0.0; self.want = None; self.roll = -1.0; self.brush = 0.0; self.damp_at = f64::MAX; self.touch = -1.0;
     }
     fn is_silent(&self) -> bool { !self.near && self.want.is_none() && self.plates.iter().all(|c| c.is_silent()) }
     fn tick(&mut self) -> f64 { Piatti::tick(self) }
@@ -380,6 +399,17 @@ mod tests {
         let mut c = Piatti::with(0, 48000.0, Params::default()); c.roll(Some(0.6)); let o = run(&mut c, 3.0);
         let (a, b) = (rms(&o[48000..96000]), rms(&o[96000..])); assert!(a > 1e-4 && b > 0.4 * a && b < 2.5 * a, "{a} {b}");
         c.roll(None); let o = run(&mut c, 2.0); assert!(!c.near && rms(&o[72000..]) < 0.5 * b);
+    }
+    #[test]
+    fn a_roll_grows_from_faint_to_nearly_a_crash() {
+        for size in 0..3 {
+            let mut c = Piatti::with(size, 48000.0, Params::default()); let mut last = 0.0; let mut first = 0.0;
+            for l in [0.01, 0.3, 0.6, 0.8, 1.0] {
+                c.roll(Some(l)); run(&mut c, 2.0); let o = run(&mut c, 2.0); let now = rms(&o); let top = o.iter().fold(0f64, |m, x| m.max(x.abs()));
+                assert!(now > 1.3 * last && top < 0.5, "{size} {l}: {last} -> {now}, {top}"); if last == 0.0 { first = now; } last = now;
+            }
+            assert!(last > 16.0 * first, "{size}: {first} -> {last}"); // 24 dB
+        }
     }
     #[test]
     fn a_brush_swells_without_a_blow_and_ends() {
