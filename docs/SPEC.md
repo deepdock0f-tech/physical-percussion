@@ -296,7 +296,7 @@ CC の番号は固定で、設定では変えられない（決定、2026-12-23�
 | instrument | 楽器（Off を含む）。変えると、そのスロットを裏で作り直す | 不可 |
 | size | 楽器ごとの大きさ。変えると作り直す | 不可 |
 | MIDI channel | 1〜16 | 不可 |
-| base note | オクターブの最初の鍵（C の位置）。C-1〜G#8 | 不可 |
+| base note | オクターブの最初の鍵（C の位置）。画面で選べるのは C だけ（C-1〜C8、オクターブ単位。決定、2026-12-27、持ち主）。前に保存したプロジェクトの C 以外の値は、選び直すまでそのまま | 不可 |
 | level | dB | 可 |
 | pan | 舞台上の左右の位置（±100 % ＝ ±3 m、§4g） | 可 |
 | pan slapstick / hammer / wind / large thunder / small thunder | Sound Effects の音ごとの pan。Sound Effects では上の pan は使わない（§3） | 可 |
