@@ -6,7 +6,7 @@ use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 use nice_plug_egui::{create_egui_editor, EguiEditor, EguiEditorState, EguiNiceSettings, RepaintNotifier};
 use percussion_core::castanets::{DEFAULT_SPREAD, SPREAD_MAX};
-use percussion_core::{effects, keymap};
+use percussion_core::{dynamics, effects, keymap};
 use percussion_core::kind::{Kind, MAX_BEATERS, MAX_SIZES};
 use percussion_core::module::{RollSpeed, SlotSettings};
 use percussion_core::rack::{Event, Msg, Rack, RackSettings, SlotConfig, MAX_SLOTS};
@@ -185,6 +185,27 @@ pub struct SlotParams {
     /// the distance also lowers the level (1/d)
     #[id = "dlev"]
     pub distance_level: BoolParam,
+    /// how far velocity 1 lies below 127: the top is the instrument's own range, the bottom `dynamics::MIN_RANGE`
+    #[id = "dynr"]
+    pub dyn_range: FloatParam,
+}
+/// The Dynamic range knob in words: dB for the slot's instrument, for the Sound Effects (five instruments) % of their own ranges.
+fn dyn_range_text(kind: Option<Kind>, v: f32) -> String {
+    let Some(k) = kind else { return if v >= 0.999 { "natural".into() } else { format!("{:.0} %", v * 100.0) } };
+    let share = dynamics::share(k, v as f64);
+    match dynamics::natural_range(k) {
+        // the table goes no further down: at the lowest velocities these are fainter still
+        Some(n) if v >= 0.999 => if n >= dynamics::FLOOR - 0.5 { "natural".into() } else { format!("natural ({n:.0} dB)") },
+        Some(n) => format!("{:.0} dB", n * share),
+        None => if v >= 0.999 { "natural".into() } else { format!("{:.0} %", share * 100.0) },
+    }
+}
+/// The other way round, for a value typed in the host.
+fn dyn_range_value(kind: Option<Kind>, s: &str) -> Option<f32> {
+    let s = s.trim().to_ascii_lowercase();
+    if s.starts_with("natural") { return Some(1.0); }
+    let x: f64 = s.trim_end_matches("db").trim_end_matches('%').trim().parse().ok()?;
+    Some(kind.map_or(x / 100.0, |k| dynamics::knob(k, x)).clamp(0.0, 1.0) as f32)
 }
 impl SlotParams {
     fn new(k: usize, cfg: SlotConfig) -> Self {
@@ -192,7 +213,8 @@ impl SlotParams {
         let n = k + 1;
         // the beater's displayed name depends on the slot's instrument: kept here, updated when the instrument changes
         let kind_now = Arc::new(AtomicU8::new(KindP::from_kind(kind) as u8));
-        let (kw, kr, ks) = (kind_now.clone(), kind_now.clone(), kind_now);
+        let (kw, kr, ks, kd, kv) = (kind_now.clone(), kind_now.clone(), kind_now.clone(), kind_now.clone(), kind_now);
+        let kind_at = |k: &AtomicU8| KIND_P[(k.load(Ordering::Relaxed) as usize).min(KIND_P.len() - 1)].kind();
         let part_pan = |i: usize| FloatParam::new(format!("Slot {n} pan {}", PART_NAMES[i].to_lowercase()), effects::default_pans()[i] as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_step_size(0.01);
         Self {
             pan_slapstick: part_pan(0), pan_hammer: part_pan(1), pan_wind: part_pan(2), pan_thunder_large: part_pan(3), pan_thunder_small: part_pan(4),
@@ -222,6 +244,9 @@ impl SlotParams {
                 .with_string_to_value(Arc::new(|s| match s.trim().to_ascii_lowercase().as_str() { "on" => Some(0), "off" => Some(127), s => s.parse().ok() })),
             humanize: FloatParam::new(format!("Slot {n} humanize"), 0.3, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.01),
             distance_level: BoolParam::new(format!("Slot {n} distance lowers level"), false),
+            dyn_range: FloatParam::new(format!("Slot {n} dynamic range"), 1.0, FloatRange::Linear { min: 0.0, max: 1.0 }).with_step_size(0.005)
+                .with_value_to_string(Arc::new(move |v| dyn_range_text(kind_at(&kd), v)))
+                .with_string_to_value(Arc::new(move |s| dyn_range_value(kind_at(&kv), s))),
             channel: IntParam::new(format!("Slot {n} MIDI channel"), (n as i32).min(16), IntRange::Linear { min: 1, max: 16 }).non_automatable(),
             // the octave base .. base + 11 must stay inside 0..127
             base: IntParam::new(format!("Slot {n} base note"), 24, IntRange::Linear { min: 0, max: 116 }).non_automatable()
@@ -261,6 +286,7 @@ impl SlotParams {
             mute: self.mute.value().clamp(0, 127) as u8,
             humanize: self.humanize.value() as f64,
             distance_level: self.distance_level.value(),
+            dyn_range: self.dyn_range.value() as f64,
         }
     }
 }
@@ -497,7 +523,7 @@ mod tests {
         let ids: Vec<String> = p.param_map().into_iter().map(|(id, _, _)| id).collect();
         let mut u = ids.clone(); u.sort(); u.dedup();
         assert_eq!(u.len(), ids.len());
-        assert_eq!(ids.len(), MAX_SLOTS * 26 + 1);
+        assert_eq!(ids.len(), MAX_SLOTS * 27 + 1);
         assert!(ids.contains(&"kind_1".to_string()), "{ids:?}");
         // the beater's name follows the slot's instrument
         let b = &p.slots[4].beater; // suspended cymbal
@@ -506,5 +532,23 @@ mod tests {
         let sz = &p.slots[4].size;
         assert_eq!(sz.value(), 1);
         assert_eq!(sz.normalized_value_to_string(sz.preview_normalized(2), false), "20\" medium");
+    }
+    /// The Dynamic range reads in dB of the slot's instrument, natural at the top, and takes the same words back.
+    #[test]
+    fn dynamic_range_reads_in_db() {
+        let p = PercussionParams::with_slots(rack::default_config());
+        for s in &p.slots {
+            let (d, k) = (&s.dyn_range, s.kind.value().kind().unwrap());
+            assert_eq!(s.settings().dyn_range, 1.0);
+            assert!(d.normalized_value_to_string(1.0, true).starts_with("natural"));
+            let n = dynamics::natural_range(k).unwrap();
+            let low = d.normalized_value_to_string(0.0, true);
+            assert_eq!(low, format!("{:.0} dB", dynamics::MIN_RANGE.min(n / 2.0)), "{k:?}");
+            let v = d.string_to_normalized_value("30 dB").unwrap();
+            if n > 31.0 { assert_eq!(d.normalized_value_to_string(v, true), "30 dB", "{k:?}"); }
+            assert_eq!(d.string_to_normalized_value("natural"), Some(1.0));
+        }
+        assert_eq!(dyn_range_text(Some(Kind::SoundEffects), 0.5), "70 %");
+        assert_eq!(dyn_range_value(Some(Kind::SoundEffects), "70 %"), Some(0.5));
     }
 }

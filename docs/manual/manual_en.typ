@@ -3,7 +3,7 @@
 // Keep this file in step with manual.typ: change both in the same commit.
 
 #let version = "0.1.0"
-#let date = "26 December 2026"
+#let date = "30 December 2026"
 
 #set document(title: "Physical Percussion User Manual", author: "Physical Percussion")
 #set text(lang: "en", font: ("Helvetica Neue", "Helvetica", "Liberation Sans", "DejaVu Sans", "Hiragino Sans", "Noto Sans CJK JP"), size: 10pt)
@@ -193,6 +193,7 @@ After a change of instrument or size, the new instrument is computed in the back
   [Position], [Strike position (@sec-position). Same as CC20. Called "Hammer spot" for Sound Effects],
   [Roll speed], [Strokes per second in a roll (@sec-roll)],
   [Level], [Level of this slot (−36 to +12 dB)],
+  [Dyn. range], [How far soft notes lie below loud ones (@sec-dyn)],
   [Humanize], [Variation of the intervals and strengths in rolls (0–1, default 0.30)],
   [Mute], [A hand on the instrument (@sec-hand). Same as CC64. Called "Sustain" for Piatti],
   [Flam], [How far apart the two hands are (Castanets only). Same as CC23],
@@ -336,6 +337,15 @@ Sets the distance to the listener, 0 to 10 m (default 8 m).
 
 == Level
 With every "Level" at 0 dB, the instruments are set to be about as loud against each other as the real ones. "Level" changes one slot, "Master" all of them. MIDI CC7 is not used.
+
+== Dyn. range <sec-dyn>
+Sets how much softer velocity 1 is than velocity 127 (the dynamic range). Use it to match other libraries, or when soft notes get lost.
+
+- "natural" at the top (the default) is the instrument's own range.
+- The lower the knob, the narrower the range and the louder the soft notes. The level of velocity 127 and the tone of each velocity stay the same.
+- The value is the range of the plain stroke (C). Other strokes, such as rimshots and rolls, are narrowed by the same proportion. For Sound Effects it is shown as a percentage of the natural range.
+- It also applies to rolls and to sounds that last as long as the key is held (bow, wind, thunder).
+- A soft note played while a loud one still rings is raised less, so that the ringing does not swell unnaturally.
 
 // ---------------------------------------------------------------- 8
 #pagebreak(weak: true)
@@ -563,6 +573,7 @@ These are the names shown in the host's generic parameter view and in automation
   [MIDI channel], [1–16], [the slot's number], [no],
   [base note], [C-1 to G\#8 (editor: only Cs)], [C1 (Bell Plates C2) \*], [no],
   [level], [−36 to +12 dB], [0 dB], [yes],
+  [dynamic range], [natural to 20 dB (half the natural range where that is below 40 dB)], [natural], [yes],
   [pan], [−1.00 to +1.00 (±3 m)], [@tbl-sizes], [yes],
   [pan slapstick and so on], [−1.00 to +1.00 (Sound Effects) \*\*\*], [@tbl-sizes], [yes],
   [distance], [0–10 m (below 0.2 m close microphone)], [8 m], [yes],

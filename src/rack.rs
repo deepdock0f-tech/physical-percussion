@@ -1104,4 +1104,78 @@ mod tests {
         assert!((40.0..62.0).contains(&length(Some((k as u8, 127)), usual))); assert!(length(Some((0, 127)), usual) < 28.0);
         assert!(length(Some((k as u8, 127)), 0.0) < 10.0, "the parameter moved last");
     }
+
+    /// Dynamic range (docs/SPEC.md §4i): slot 0 plays `events` (time, key offset, velocity; 0 = key up) with the knob at `knob`.
+    fn dynamics_take(kind: Kind, knob: f64, secs: f64, events: &[(f64, u8, f32)]) -> Vec<f32> {
+        let mut cfg = [None; MAX_SLOTS];
+        cfg[0] = Some((kind, kind.default_size()));
+        let mut rack = Rack::new(&cfg, SR);
+        let mut ss = [SlotSettings::default(); MAX_SLOTS];
+        ss[0] = SlotSettings { distance: 0.0, humanize: 0.0, position: kind.default_position(), roll_rate: kind.default_roll_rate(), base: 24, dyn_range: knob, ..Default::default() };
+        for &(t, key, v) in events {
+            let msg = if v > 0.0 { Msg::NoteOn { key: 24 + key, vel: v / 127.0 } } else { Msg::NoteOff { key: 24 + key } };
+            rack.push_event(Event { t: (t * SR) as u32, ch: 0, msg });
+        }
+        let n = (secs * SR) as usize;
+        let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+        rack.process(&RackSettings::default(), &ss, &mut l, &mut r);
+        l
+    }
+    fn level_db(x: &[f32]) -> f64 { 10.0 * (x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / x.len() as f64).max(1e-30).log10() }
+
+    /// The knob at its lowest: 127 stays bit for bit, a soft stroke is the same sound at another level, and the range is about 20 dB.
+    #[test]
+    fn dynamic_range_changes_levels_only() {
+        for kind in [Kind::Snare, Kind::Tomtom, Kind::Woodblocks, Kind::Tamtam] {
+            let take = |knob, v| dynamics_take(kind, knob, 0.5, &[(0.0, 0, v)]);
+            assert_eq!(take(0.0, 127.0), take(1.0, 127.0), "{kind:?}: 127");
+            let (a, b) = (take(1.0, 40.0), take(0.0, 40.0));
+            let g = 10f64.powf((level_db(&b) - level_db(&a)) / 20.0);
+            assert!(g > 2.0, "{kind:?}: velocity 40 × {g:.2}");
+            let err: Vec<f32> = a.iter().zip(&b).map(|(a, b)| (*a as f64 * g - *b as f64) as f32).collect();
+            assert!(level_db(&err) < level_db(&b) - 80.0, "{kind:?}: another sound, {:.0} dB", level_db(&err) - level_db(&b));
+        }
+        for kind in [Kind::Snare, Kind::Tomtom, Kind::Tamtam] {
+            let r = level_db(&dynamics_take(kind, 0.0, 0.5, &[(0.0, 0, 127.0)])) - level_db(&dynamics_take(kind, 0.0, 0.5, &[(0.0, 0, 1.0)]));
+            assert!((10.0..26.0).contains(&r), "{kind:?}: range {r:.1} dB");
+        }
+    }
+
+    /// A soft stroke in the ring of a loud one does not lift the ring, and once the ring is gone soft strokes are up again.
+    #[test]
+    fn dynamic_range_does_not_pump() {
+        let at = |t: f64| (t * SR) as usize;
+        let ring = dynamics_take(Kind::Tamtam, 0.0, 1.5, &[(0.0, 0, 120.0)]);
+        let both = dynamics_take(Kind::Tamtam, 0.0, 1.5, &[(0.0, 0, 120.0), (1.0, 0, 25.0)]);
+        let d = level_db(&both[at(1.0)..at(1.5)]) - level_db(&ring[at(1.0)..at(1.5)]);
+        assert!(d.abs() < 2.0, "the ring moved by {d:.1} dB");
+        let soft = dynamics_take(Kind::Woodblocks, 0.0, 0.5, &[(0.0, 0, 40.0)]);
+        let after = dynamics_take(Kind::Woodblocks, 0.0, 2.0, &[(0.0, 0, 120.0), (1.5, 0, 40.0)]);
+        let d = level_db(&after[at(1.5)..]) - level_db(&soft);
+        assert!(d.abs() < 1.5, "the later soft stroke is off by {d:.1} dB");
+    }
+
+    /// A held sound that grows with CC11 grows with the knob down too, without a dip on the way; brought up, nothing clips.
+    #[test]
+    fn dynamic_range_of_held_sounds() {
+        for (kind, key) in [(Kind::Piatti, 1u8), (Kind::WindMachine, 1), (Kind::SuspCymbal, 10)] {
+            let mut cfg = [None; MAX_SLOTS];
+            cfg[0] = Some((kind, kind.default_size()));
+            let mut rack = Rack::new(&cfg, SR);
+            let mut ss = [SlotSettings::default(); MAX_SLOTS];
+            ss[0] = SlotSettings { distance: 0.0, dyn_range: 0.0, ..Default::default() };
+            rack.push_event(Event { t: 0, ch: 0, msg: Msg::NoteOn { key: 24 + key, vel: 30.0 / 127.0 } });
+            let n = (0.5 * SR) as usize;
+            let mut levels = vec![];
+            for k in 0..8 {
+                if k == 4 { rack.push_event(Event { t: 0, ch: 0, msg: Msg::Cc { cc: 11, value: 1.0 } }); }
+                let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+                rack.process(&RackSettings::default(), &ss, &mut l, &mut r);
+                assert!(l.iter().chain(&r).all(|v| v.abs() < 1.0), "{kind:?} clips");
+                levels.push(level_db(&l));
+            }
+            let (soft, first, loud) = (levels[3], levels[4], levels[7]);
+            assert!(loud > soft + 2.0 && first > soft - 3.0, "{kind:?}: {levels:.1?}");
+        }
+    }
 }

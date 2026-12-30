@@ -36,6 +36,8 @@ pub mod sleigh;
 pub mod sleigh_table;
 pub mod cymbal;
 pub mod cymbal_table;
+pub mod dynamics;
+pub mod dynamics_table;
 pub mod early;
 pub mod effects;
 pub mod gran_cassa;

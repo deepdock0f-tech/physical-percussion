@@ -25,6 +25,7 @@ Sister project: [Physical Timpani](https://github.com/deepdock0f-tech/physical-t
 - White keys are single strokes, black keys are rolls or sustained sounds that last as long as the key is held.
   Special strokes have keys of their own: rimshots, cross stick, cymbal edge, bell and bow, and more.
 - Strike position, beater, snares and hand damping by automation or MIDI CC.
+- Dynamic range per slot: bring soft strokes closer to loud ones without changing their tone.
 - Distance (0–10 m) adds air absorption and the early reflections of a stage, not a long reverb.
 
 ## Requirements
