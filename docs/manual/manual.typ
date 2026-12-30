@@ -387,14 +387,14 @@ Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer�
   caption: [撥（表にない楽器には、撥の選択がありません）],
 ) <tbl-beaters>
 
-== Gran Cassa（大太鼓）
+== Gran Cassa（バスドラム）
 #keys(
   [#ks[C1] / #ks[C\#1]], [単打 / ロール], [スロットの撥で膜を打つ],
   [#ks[F1] / #ks[F\#1]], [Rim（枠） / そのロール], [スロットの撥で木の枠を打つ],
 )
 「Muffle」は、膜に布を載せた状態です。手（CC64）と一緒に使えます。
 
-== Snare Drum（小太鼓）
+== Snare Drum（スネアドラム）
 #keys(
   [#ks[C1] / #ks[C\#1]], [単打 / バズロール], [スティックで膜を打つ。ロールではスティックが跳ねる],
   [#ks[F1]], [Open rimshot], [1 本のスティックで膜と枠を同時に打つ],
@@ -477,7 +477,7 @@ CC23 または「Flam」で、#ks[F1]・#ks[A1] とそのロールの、両手�
   [#ks[G1]], [Swing down], [振り下ろして止める],
 )
 
-== Almglocken（牛の鈴）
+== Almglocken（カウベル）
 舌の入った鐘 12 個を、黒鍵も含めて 1 鍵に 1 個ずつ並べてあります。すべて単打です。キーの音名に調律したものではありません。
 
 #table(columns: (auto, 1fr, 1fr, auto, 1fr, 1fr),
