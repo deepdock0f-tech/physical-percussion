@@ -29,6 +29,19 @@ const HELD: usize = 2;
 /// Where the parts stand until they are moved: the instruments' own places (pan units, as `SlotSettings::pan`).
 pub fn default_pans() -> [f64; PARTS] { KINDS.map(|k| k.default_pan()) }
 
+/// The part an articulation belongs to.
+pub fn part_of(art: Art) -> Option<usize> {
+    match art {
+        Art::Hit | Art::Muted => Some(SLAPSTICK),
+        Art::Extra(i @ 0..=2) => Some(HELD + i as usize),
+        Art::Extra(4) => Some(HAMMER),
+        Art::Extra(_) => None,
+    }
+}
+
+/// The size of part `i` in a slot of size `size`: the hammer has the slot's, the thunder sheets are the large and the small one.
+pub fn size_of(i: usize, size: u8) -> u8 { match i { HAMMER => size, 4 => 1, _ => 0 } }
+
 struct Part { model: Box<dyn Model>, gain: f64, last: f64 }
 
 pub struct Effects { parts: [Part; PARTS] }
@@ -51,12 +64,7 @@ impl Effects {
 
 impl Model for Effects {
     fn strike(&mut self, s: Stroke) {
-        let part = match s.art {
-            Art::Hit | Art::Muted => SLAPSTICK,
-            Art::Extra(i @ 0..=2) => HELD + i as usize,
-            Art::Extra(4) => HAMMER,
-            Art::Extra(_) => return,
-        };
+        let Some(part) = part_of(s.art) else { return };
         self.parts[part].model.strike(Stroke { art: Art::Hit, ..s });
     }
     fn hold(&mut self, h: Option<Hold>) {

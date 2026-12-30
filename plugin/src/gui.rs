@@ -139,7 +139,7 @@ fn set_kind(sl: &SlotParams, setter: &ParamSetter, k: KindP) {
         set(setter, &sl.spread, (percussion_core::castanets::DEFAULT_SPREAD * percussion_core::castanets::SPREAD_MAX * 1000.0) as f32);
         set(setter, &sl.mute, kind.default_mute() as i32);
         // the same for every instrument: the parameter's own default
-        for p in [&sl.gain, &sl.distance, &sl.humanize, &sl.custom_hardness, &sl.custom_mass, &sl.custom_radius] { set(setter, p, p.default_plain_value()); }
+        for p in [&sl.gain, &sl.dyn_range, &sl.distance, &sl.humanize, &sl.custom_hardness, &sl.custom_mass, &sl.custom_radius] { set(setter, p, p.default_plain_value()); }
         for p in sl.part_pans() { set(setter, p, p.default_plain_value()); }
         for p in [&sl.muffle, &sl.distance_level] { set(setter, p, p.default_plain_value()); }
         set(setter, &sl.roll_mode, sl.roll_mode.default_plain_value());
@@ -217,7 +217,7 @@ fn duplicate_slot(p: &PercussionParams, setter: &ParamSetter, from: usize) -> Op
     let (a, b) = (&p.slots[from], &p.slots[to]);
     set(setter, &b.kind, a.kind.value());
     for (x, y) in [(&a.size, &b.size), (&a.base, &b.base), (&a.beater, &b.beater), (&a.mute, &b.mute)] { set(setter, y, x.value()); }
-    for (x, y) in [(&a.gain, &b.gain), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position), (&a.humanize, &b.humanize),
+    for (x, y) in [(&a.gain, &b.gain), (&a.dyn_range, &b.dyn_range), (&a.pan, &b.pan), (&a.distance, &b.distance), (&a.roll_rate, &b.roll_rate), (&a.position, &b.position), (&a.humanize, &b.humanize),
         (&a.spread, &b.spread), (&a.custom_hardness, &b.custom_hardness), (&a.custom_mass, &b.custom_mass), (&a.custom_radius, &b.custom_radius)] { set(setter, y, x.value()); }
     for (x, y) in a.part_pans().into_iter().zip(b.part_pans()) { set(setter, y, x.value()); }
     set(setter, &b.roll_mode, a.roll_mode.value());
@@ -546,6 +546,8 @@ pub fn draw(ui: &mut egui::Ui, p: &PercussionParams, setter: &ParamSetter, banne
                             knob_t(ui, RichText::new("Roll speed").size(11.5), &sl.roll_rate, setter, 44.0, None, None, kind.default_roll_rate() as f32);
                         }
                         knob(ui, RichText::new("Level").size(11.5), &sl.gain, setter, 44.0, None);
+                        knob(ui, RichText::new("Dyn. range").size(11.5), &sl.dyn_range, setter, 44.0, None)
+                            .on_hover_text("How much softer velocity 1 is than 127. At the top as the instrument has it; lower brings the soft strokes up. The loudest strokes and the sound itself stay the same.");
                         knob(ui, RichText::new("Humanize").size(11.5), &sl.humanize, setter, 44.0, None);
                         KNOB_CELL.with(|c| c.set(0.0));
                         ui.add_space(8.0);
@@ -792,10 +794,12 @@ mod tests {
         set(&setter, &p.slots[11].kind, KindP::Off);
         set(&setter, &p.slots[0].beater, 2);
         set(&setter, &p.slots[0].muffle, true);
+        set(&setter, &p.slots[0].dyn_range, 0.25);
         let k = duplicate_slot(&p, &setter, 0).unwrap();
         let (a, b) = (&p.slots[0], &p.slots[k]);
         assert_eq!(k, 11);
         assert_eq!((b.kind.value(), b.size.value(), b.beater.value(), b.muffle.value()), (a.kind.value(), a.size.value(), 2, true));
+        assert_eq!(b.dyn_range.value(), 0.25);
         assert_eq!(b.channel.value(), 12); // 1..11 are taken
         assert!(duplicate_slot(&p, &setter, 0).is_none()); // no Off slot left
         set(&setter, &p.slots[11].kind, KindP::Off);

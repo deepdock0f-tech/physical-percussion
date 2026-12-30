@@ -5,7 +5,7 @@
 // 操作仕様を変えたら、この文書と manual_en.typ も同じコミットで直すこと。
 
 #let version = "0.1.0"
-#let date = "2026年12月26日"
+#let date = "2026年12月30日"
 
 #set document(title: "Physical Percussion ユーザーマニュアル", author: "Physical Percussion")
 #set text(lang: "ja", font: ("Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", (name: "DejaVu Sans", covers: "latin-in-cjk"), "IPAGothic"), size: 10pt)
@@ -199,6 +199,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
   [Position], [打点（@sec-position）。CC20 と同じもの。Sound Effects では「Hammer spot」と出ます],
   [Roll speed], [ロールの 1 秒あたりの打数（@sec-roll）],
   [Level], [このスロットの音量（−36〜+12 dB）],
+  [Dyn. range], [弱い音と強い音の音量差（@sec-dyn）],
   [Humanize], [ロールの間隔と強さのばらつき（0〜1、初期 0.30）],
   [Mute], [楽器に手を置く（@sec-hand）。CC64 と同じもの。Piatti では「Sustain」と出ます],
   [Flam], [両手のずれ（Castanets のみ）。CC23 と同じもの],
@@ -342,6 +343,15 @@ Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer�
 
 == Level
 どの楽器の「Level」も 0 dB のとき、楽器どうしの音量の比が実物に近くなるようにしてあります。「Level」はそのスロット、「Master」は全体の音量です。MIDI の CC7 は使っていません。
+
+== Dyn. range <sec-dyn>
+ベロシティ 1 と 127 の音量差を決めます（ダイナミックレンジ）。ほかの音源と合わせるときや、弱い音が埋もれるときに使います。
+
+- いちばん上の「natural」（初期値）は、楽器のままの幅です。
+- 下げるほど幅が狭くなり、弱い音が大きくなります。ベロシティ 127 の音量と、それぞれの強さの音色は変わりません。
+- 値は「C」の一打での幅です。リムショットやロールなど、ほかの奏法の幅も同じ割合で狭くなります。Sound Effects では、もとの幅に対する割合（%）で出ます。
+- ロールや、キーを押しているあいだ続く音（弓、風、サンダーなど）にも効きます。
+- 強い音がまだ響いているところに弱い音を重ねると、響きが不自然に持ち上がらないように、弱い音の上がり方は小さくなります。
 
 // ---------------------------------------------------------------- 8
 #pagebreak(weak: true)
@@ -569,6 +579,7 @@ DAW の標準のパラメータ画面やオートメーションに出る名前�
   [MIDI channel], [1〜16], [スロットの番号], [不可],
   [base note], [C-1〜G\#8（画面では C だけ）], [C1（Bell Plates は C2）\*], [不可],
   [level], [−36〜+12 dB], [0 dB], [可],
+  [dynamic range], [natural〜20 dB（もとの幅が 40 dB より狭い楽器は、その半分まで）], [natural], [可],
   [pan], [−1.00〜+1.00（±3 m）], [@tbl-sizes], [可],
   [pan slapstick など], [−1.00〜+1.00（Sound Effects）\*\*\*], [@tbl-sizes], [可],
   [distance], [0〜10 m（0.2 m 未満は近くのマイク）], [8 m], [可],

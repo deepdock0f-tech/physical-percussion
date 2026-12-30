@@ -42,6 +42,7 @@
 - `src/thunder.rs` — Thunder Sheet（カミナリマシン、大小）の物理モデル（両手で揺する横棒、波打つ鋼の板、低い響きから高い響きへの流れ）。説明・出典・分類は **docs/THUNDER_SHEET.md**、測定は `src/bin/thunder_measure.rs`
 - `src/effects.rs` — Sound Effects。上の Slapstick・Hammer・Wind Machine・Thunder Sheet 大小を1つのスロットに並べるだけ（音のモデルは持たない）
 - `src/bin/level_measure.rs` — 楽器どうしの音量の測定。釣り合いの値は `Kind::balance_db`、根拠は **docs/LEVELS.md**
+- `src/dynamics.rs` — Dynamic range のつまみ（音色は変えず、強さに応じた音量の係数を掛ける。docs/SPEC.md §4i）。`src/dynamics_table.rs` はベロシティと音量の表で、`cargo run --release --bin dyn_measure write` が生成する（手で書き換えない）。**楽器の音や大きさ・撥を変えたら作り直す**（開発機で約 5 分）
 - `src/module.rs` — 1スロット（鍵の解釈、ロール、音量・パン）
 - `src/rack.rs` — 全スロット、チャンネルと基準ノートによる振り分け、ステレオ合成。テストもここ
 - `src/bin/rack_load.rs` — 全スロットの負荷（無音時・1音のあと）と、変更前後の音を比べるための書き出し
@@ -62,6 +63,7 @@
 - Sound Effects は1つのスロットに Slapstick・Hammer・Wind Machine・Thunder Sheet 大小（持ち主、2026-12-26）: C Slapstick、D Hammer、F/F# 風、G/G# サンダー大、A/A# サンダー小。パンは音ごと、音量と距離は共通（持ち主）。この4つは単独では選べない（上の Slapstick・Wind Machine・Thunder Sheet の行は音のモデルの説明。前に保存したプロジェクトでは単独のまま鳴る）
 - ダンプとミュートは CC64 とスロットのパラメータ mute（ティンパニと同じ。63 以下で手を置く、64 以上で離す。既定は離す）、スナッピーのオン/オフはスロットのパラメータと CC22（docs/SPEC.md §4h）
 - CC の番号は固定（設定で変えられない）: 11 ロールの強さ、19 速さ、20 打点、21 撥、22 スナッピー、23 カスタネットの両手のずれ（提案、2026-12-24）、64 手。画面のタブ Keys はキースイッチの説明だけ
+- Dynamic range はティンパニと同じ働き: 音色と 127 の音量はそのまま、弱い打の音量だけを上げる。スロットごと、既定は natural（スロットごとにしたのは提案。docs/SPEC.md §4i）
 - 全体の設定は Master（音量）だけ。スロットの画面に全スロット共通の設定を置かない
 - スロットごとに MIDI チャンネルと基準ノート。チャンネル分けでも、1チャンネルで基準ノートをずらしても使える
 - ロールの強さ・速さは楽器ごとに: MIDI チャンネルを分けて CC（CC11 強さ、CC19 速さ）。最初の一打はベロシティ。速さはスロットごとのパラメータ（Free / Tempo sync / Linked）
