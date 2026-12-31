@@ -32,6 +32,8 @@ PIATTI = {
     '20in': dict(SIZES['20in'], tc=2.30e-3, te=1.20e-3),
     # flatter than the suspended 16": its rings then lie at 410-890 Hz, as strong in the ring of the recorded pair as 440-510 Hz are
     '16in': dict(SIZES['16in'], h=0.036, tc=1.72e-3, te=0.84e-3),
+    # the 16" one made smaller, the thickness from the weight of a pair
+    '14in': dict(SIZES['14in'], h=0.0315, tc=1.59e-3, te=0.775e-3),
 }
 HOLE = 0.006
 # strike radii of the table, r / a

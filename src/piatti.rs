@@ -14,7 +14,7 @@ use crate::cymbal::{Cymbal, Params as Plate};
 use crate::keymap::Art;
 use crate::modal::{add32, contact_force, dot32};
 use crate::model::{Hold, Model, Stroke};
-use crate::piatti_table::{P16, P18, P20};
+use crate::piatti_table::{P14, P16, P18, P20};
 
 /// places watched around each rim (about half of them lie over the other plate)
 pub const POINTS: usize = 24;
@@ -113,8 +113,8 @@ pub struct Stat { pub samples: u32, pub touches: u32, pub force: f64, pub at_onc
 
 impl Piatti {
     pub fn with(size: u8, sr: f64, p: Params) -> Self {
-        // the 16" plate's bow is 17 mm high, not 20 (analysis/cym_modes.py)
-        let (tab, bow) = match size { 0 => (P18, p.bow), 2 => (P16, 0.85 * p.bow), _ => (P20, p.bow) };
+        // the bow is 20 mm high, the 16" plate's 17, the 14" one's 13.5 (analysis/cym_modes.py)
+        let (tab, bow) = match size { 0 => (P18, p.bow), 2 => (P16, 0.85 * p.bow), 3 => (P14, 0.675 * p.bow), _ => (P20, p.bow) };
         let (mass, a) = (tab.0 as f64, tab.1 as f64);
         let mut plates = [Cymbal::plate(tab, 1, 1.0, sr, p.plate), Cymbal::plate(tab, 2, p.tune, sr, p.plate)];
         for c in &mut plates { c.rest_hand(0.2, p.knuckle); c.slow_loss(p.strap); c.look_ahead(); }
@@ -389,7 +389,7 @@ mod tests {
     }
     #[test]
     fn a_crash_is_two_touches_heard_as_one() {
-        for size in 0..3 { for vel in [0.1, 0.5, 1.0] {
+        for size in 0..4 { for vel in [0.1, 0.5, 1.0] {
             let mut c = Piatti::with(size, 48000.0, Params::default()); c.crash(vel, None); let o = run(&mut c, 1.0);
             let top = o.iter().fold(0f64, |m, x| m.max(x.abs())); assert!(top.is_finite() && top > 1e-4 && top < 0.89, "{size} {vel}: {top}");
             assert!(!c.near && c.stat.last - c.stat.first < 0.25, "{size} {vel}: still touching {:?}", c.stat);
@@ -406,7 +406,7 @@ mod tests {
     }
     #[test]
     fn a_roll_grows_from_faint_to_nearly_a_crash() {
-        for size in 0..3 {
+        for size in 0..4 {
             let mut c = Piatti::with(size, 48000.0, Params::default()); let mut last = 0.0; let mut first = 0.0;
             for l in [0.01, 0.3, 0.6, 0.8, 1.0] {
                 c.roll(Some(l)); run(&mut c, 2.0); let o = run(&mut c, 2.0); let now = rms(&o); let top = o.iter().fold(0f64, |m, x| m.max(x.abs()));
