@@ -1,11 +1,11 @@
 // Physical Percussion ユーザーマニュアル（原稿。英語版は manual_en.typ）
 // PDF の作り方: typst compile docs/manual/manual.typ docs/manual/manual.pdf
 // （macOS では brew install typst で入る）
-// 記述は v0.1.0 のコード（plugin/src/lib.rs、plugin/src/gui.rs、src/kind.rs、src/module.rs、src/rack.rs）に合わせてある。
+// 記述は v0.2.0 のコード（plugin/src/lib.rs、plugin/src/gui.rs、src/kind.rs、src/module.rs、src/rack.rs）に合わせてある。
 // 操作仕様を変えたら、この文書と manual_en.typ も同じコミットで直すこと。
 
-#let version = "0.1.0"
-#let date = "2026年12月30日"
+#let version = "0.2.0"
+#let date = "2026年12月31日"
 
 #set document(title: "Physical Percussion ユーザーマニュアル", author: "Physical Percussion")
 #set text(lang: "ja", font: ("Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", (name: "DejaVu Sans", covers: "latin-in-cjk"), "IPAGothic"), size: 10pt)
