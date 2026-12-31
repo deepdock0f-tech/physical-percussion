@@ -367,7 +367,7 @@ Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer�
     [Tomtom], [6\"、8\"、10\"、*12\"*、14\"、16\"（両面）], [−0.55],
     [Triangle], [6\"、*8\"*、10\"], [−0.45],
     [Suspended Cymbal], [14\" thin、16\" thin、*18\" medium*、20\" medium], [−0.60],
-    [Piatti], [16\" medium、*18\" medium*、20\" heavy], [−0.70],
+    [Piatti], [14\" medium、16\" medium、*18\" medium*、20\" heavy], [−0.70],
     [Tamtam], [28\"、*32\"*、38\"], [−1.00],
     [Woodblocks], [Tiny 5 3/4\"、Small 6 5/8\"、*Medium 8 1/8\"*、Large 8 7/8\"、X large 10 1/2\"], [−0.40],
     [Tambourine], [*10\" double row*（ジングル 2 列）、10\" single row（1 列）、12\" single row], [−0.40],
@@ -375,7 +375,7 @@ Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer�
     [Sleigh Bells], [25 bells（鈴 25 個）], [−0.40],
     [Almglocken], [12 bells（7〜20 cm の鐘 12 個）], [−0.40],
     [Bell Plates], [C2〜B2（12 枚）], [−0.95],
-    [Sound Effects], [ハンマーで打つもの: Block on a box（箱に載せた木の台）、*Large box*（大きい箱）], [Slapstick −0.35、ほか −0.90],
+    [Sound Effects], [ハンマーで打つもの: Block on a box（箱に載せた木の台）、*Large box*（大きい箱）], [Slapstick −0.35 \ ほか −0.90],
   ),
   caption: [大きさと、舞台上の位置の初期値],
 ) <tbl-sizes>

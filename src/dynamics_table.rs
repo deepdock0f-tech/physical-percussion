@@ -3,7 +3,7 @@
 use crate::dynamics::Curve;
 use crate::kind::Kind::*;
 
-pub static TABLE: [Curve; 563] = [
+pub static TABLE: [Curve; 566] = [
     Curve { kind: GranCassa, size: 0, art: 255, beater: 0, roll: false, db: [-62.3, -51.2, -46.2, -41.6, -37.3, -35.1, -33.3, -28.2, -22.5, -19.4, -16.7, -16.7], rise: 0.00 },
     Curve { kind: GranCassa, size: 0, art: 255, beater: 0, roll: true, db: [-72.2, -61.3, -56.5, -52.1, -47.2, -45.1, -43.2, -37.9, -32.1, -28.4, -25.6, -25.6], rise: 0.00 },
     Curve { kind: GranCassa, size: 0, art: 0, beater: 0, roll: false, db: [-90.2, -80.3, -75.9, -71.3, -64.7, -60.4, -56.9, -47.3, -38.8, -34.7, -31.5, -31.5], rise: 0.00 },
@@ -399,6 +399,9 @@ pub static TABLE: [Curve; 563] = [
     Curve { kind: Piatti, size: 2, art: 255, beater: 0, roll: false, db: [-78.3, -71.6, -71.6, -71.6, -70.8, -60.2, -54.7, -44.0, -37.7, -32.6, -30.6, -28.1], rise: 0.00 },
     Curve { kind: Piatti, size: 2, art: 1, beater: 0, roll: false, db: [-53.8, -53.8, -51.8, -51.8, -49.9, -48.2, -46.9, -46.2, -44.0, -41.6, -39.7, -39.1], rise: 0.00 },
     Curve { kind: Piatti, size: 2, art: 200, beater: 0, roll: true, db: [-79.0, -76.2, -76.2, -73.8, -68.9, -65.4, -61.5, -57.5, -48.9, -43.2, -39.8, -37.4], rise: 0.34 },
+    Curve { kind: Piatti, size: 3, art: 255, beater: 0, roll: false, db: [-75.1, -75.1, -72.7, -72.7, -69.9, -61.1, -57.0, -46.4, -39.7, -33.5, -31.2, -29.7], rise: 0.00 },
+    Curve { kind: Piatti, size: 3, art: 1, beater: 0, roll: false, db: [-53.6, -53.6, -52.6, -51.2, -50.3, -47.6, -47.1, -46.7, -45.0, -42.4, -40.6, -39.6], rise: 0.00 },
+    Curve { kind: Piatti, size: 3, art: 200, beater: 0, roll: true, db: [-79.9, -77.6, -77.2, -74.7, -69.5, -66.2, -62.9, -59.4, -50.7, -44.0, -40.7, -38.4], rise: 0.25 },
     Curve { kind: Tamtam, size: 0, art: 255, beater: 0, roll: false, db: [-92.2, -75.4, -75.4, -74.3, -60.4, -49.4, -42.9, -37.7, -34.6, -32.4, -31.4, -31.1], rise: 0.00 },
     Curve { kind: Tamtam, size: 0, art: 255, beater: 0, roll: true, db: [-82.6, -66.2, -66.2, -62.6, -46.4, -40.9, -35.9, -32.9, -29.2, -27.4, -25.2, -24.2], rise: 0.00 },
     Curve { kind: Tamtam, size: 0, art: 1, beater: 0, roll: false, db: [-77.1, -66.0, -60.1, -54.0, -47.3, -43.7, -41.1, -39.0, -37.4, -36.1, -35.2, -35.0], rise: 0.00 },

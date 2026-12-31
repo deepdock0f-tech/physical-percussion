@@ -361,7 +361,7 @@ Sets how much softer velocity 1 is than velocity 127 (the dynamic range). Use it
     [Tomtom], [6\", 8\", 10\", *12\"*, 14\", 16\" (two-headed)], [−0.55],
     [Triangle], [6\", *8\"*, 10\"], [−0.45],
     [Suspended Cymbal], [14\" thin, 16\" thin, *18\" medium*, 20\" medium], [−0.60],
-    [Piatti], [16\" medium, *18\" medium*, 20\" heavy], [−0.70],
+    [Piatti], [14\" medium, 16\" medium, *18\" medium*, 20\" heavy], [−0.70],
     [Tamtam], [28\", *32\"*, 38\"], [−1.00],
     [Woodblocks], [Tiny 5 3/4\", Small 6 5/8\", *Medium 8 1/8\"*, Large 8 7/8\", X large 10 1/2\"], [−0.40],
     [Tambourine], [*10\" double row*, 10\" single row, 12\" single row], [−0.40],

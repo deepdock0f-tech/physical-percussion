@@ -220,7 +220,7 @@ Woodblocks は高・低の2個1組にする（2026-12-18 決定）。C（C#）= 
 | Tomtom | 6"、8"、10"、**12"**、14"、16"（両面のタム。2026-12-20 持ち主決定: 偶数の大きさだけ、片面のコンサートトムではなく両面） |
 | Triangle | 6"、**8"**、10" |
 | Suspended Cymbal | 14" thin、16" thin、**18" medium**、20" medium |
-| Piatti | 16" medium、**18" medium**、20" heavy |
+| Piatti | 14" medium、16" medium、**18" medium**、20" heavy |
 | Tamtam | 28"、**32"**、38" |
 | Slapstick | 20" x 4"（1種類、Black Swamp OV-SS） |
 | Woodblocks | Tiny 5 3/4"、Small 6 5/8"、**Medium 8 1/8"**、Large 8 7/8"、X large 10 1/2"（C のブロック。F は1つ大きいもの。5サイズは持ち主の指定、2026-12-24） |

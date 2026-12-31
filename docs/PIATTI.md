@@ -18,16 +18,18 @@
 ## 2. 板（A・B・D）
 
 18" と 20" はサスペンデッドと同じ形で、重さが合うように厚くした。16"（持ち主の依頼、2026-12-27）は、市販のオーケストラ用の2枚の重さ 2.5〜3.5 kg（§7）の中ほどに合わせた。
+14"（持ち主の依頼、2026-12-31）は、市販の 14" の2枚の重さ 1.9〜2.0 kg（§7）に合わせた。オーケストラ専用の 14" は見つからず、吹奏楽・学校・行進用のもの。競技場用の重いもの（2.6 kg）には合わせていない。
 
-| | 16" | 18" | 20" | |
-|---|---|---|---|---|
-| 高さ（mm） | 36 | 40 | 44 | 16" は C（下）、ほかは D |
-| 厚さ カップ → 縁（mm） | 1.72 → 0.84 | 1.85 → 0.90 | 2.30 → 1.20 | D（重さから） |
-| 1枚の重さ（kg） | 1.41 | 1.90（Viennese） | 2.99（German） | B |
-| モード（向きの対は1組と数える） | 552 | 655 | 636 | B |
+| | 14" | 16" | 18" | 20" | |
+|---|---|---|---|---|---|
+| 高さ（mm） | 31.5 | 36 | 40 | 44 | 16" は C（下）、ほかは D |
+| 厚さ カップ → 縁（mm） | 1.59 → 0.78 | 1.72 → 0.84 | 1.85 → 0.90 | 2.30 → 1.20 | D（重さから） |
+| 1枚の重さ（kg） | 1.00 | 1.41 | 1.90（Viennese） | 2.99（German） | B |
+| モード（向きの対は1組と数える） | 455 | 552 | 655 | 636 | B |
 
 16" の高さは、サスペンデッドの 16" と同じ 42 mm では 12 組の録音の平均から 5.5 dB 離れ、18" の形をほぼそのまま縮めた 36 mm では 3.4 dB になった（ベロシティ 115）。同心円状に揺れるモードは 409〜889 Hz で、「16in」の録音の余韻で強い 440〜510 Hz を含む。
-大きさの番号は 18" = 0、20" = 1、16" = 2（保存したプロジェクトの大きさが変わらないように、後ろに足した）。表を作り直すと、計算ライブラリの版によってモードの符号が変わることがある（形の全体の符号で、意味は同じ）。18"・20" の表は前のものをそのまま残した。
+14" の反りと厚さの寸法は資料が見つからず、16" の形を同じ比で縮めて、厚さを重さに合わせた推定（D）。同心円状に揺れるモードは 428・578・969 Hz。**14" と分かっている参照録音はない**。
+大きさの番号は 18" = 0、20" = 1、16" = 2、14" = 3（保存したプロジェクトの大きさが変わらないように、後ろに足した）。表を作り直すと、計算ライブラリの版によってモードの符号が変わることがある（形の全体の符号で、意味は同じ）。前からある大きさの表はそのまま残し、足した分だけを作った。
 
 2枚目は音程を 3 % 高くする（D。実際の組の差は資料が見つからない）。
 
@@ -101,6 +103,10 @@ VST3 として読み込み、CC11 を 25 から 124 まで約 1 秒で上げる�
 |---|---|
 | ベロシティ 100 / 115 / 127 | 3.3 / 3.4 / 4.2 dB |
 
+| 14"（同じ 12 組の平均からの差。大きさの分からない録音が多く、14" との比較ではない） | |
+|---|---|
+| ベロシティ 100 / 115 / 127 | 3.7 / 3.3 / 4.1 dB |
+
 残っている違い:
 - 弱い打: 7 kHz より上の余韻が 3〜8 dB 強く、打ってすぐの 500 Hz 以下が 3〜8 dB 弱い。録音は1組だけなので、組の個性との区別はつかない。
 - スライド: 500 Hz〜1 kHz が 3〜6 dB 強く、弱く弾くと 250 Hz の余韻が最大 10 dB 強い。録音には長く残る線がはっきり並ぶが、モデルは線が目立たない。
@@ -135,6 +141,7 @@ VST3 として読み込み、CC11 を 25 から 124 まで約 1 秒で上げる�
 
 ## 7. 出典
 
+- 14" の重さ（2枚）: 1.9 kg https://ae.thomann.de/sabian_14_b8x_concert_band.htm 、 https://www.thomannmusic.com/paiste_14_pst_5_band.htm 、 2 kg https://www.thomannmusic.com/zildjian_14_i_band.htm 、 https://www.thomannmusic.no/thomann_14_b20_marching_cymbals.htm 、 2.6 kg（使っていない） https://www.thomann.ie/zildjian_14_a_stadium_m.htm
 - 16" の重さ（2枚）: 2.5 kg https://thomannmusic.com/meinl_16_symphonic_medium.htm 、 2.6 kg https://www.thomann.ie/zildjian_16_classic_orchestral_sel_ml.htm 、 2.7 kg https://www.thomann.de/be/zildjian_16_classic_orchestral_sel_mh.htm 、 3.1 kg https://www.thomannmusic.com/meinl_16_symphonic_heavy.htm 、 https://www.thomannmusic.com/sabian_16_artisan_trad_sym._ml.htm 、 3.5 kg https://thomannmusic.com/zildjian_16_k_constantinople_vintage_2.htm
 - 重さ: https://www.thomannmusic.com/zildjian_18_a_symphonic_viennese_tone.htm 、 https://www.thomannmusic.com/zildjian_18_a_symphonic_french_tone.htm 、 https://www.thomannmusic.com/zildjian_18_a_symphonic_germanic_tone.htm 、 https://www.thomannmusic.com/zildjian_20_a_symphonic_viennese_tone.htm 、 https://www.thomannmusic.com/zildjian_20_a_symphonic_german_tone.htm
 - ずれ 1〜2 インチ、角度約 20°、縁が順に当たる: https://pas.org/wp-content/uploads/2024/04/ECV0328-33.pdf
