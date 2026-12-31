@@ -27,8 +27,7 @@ Sister project: [Physical Timpani](https://github.com/deepdock0f-tech/physical-t
 - White keys are single strokes, black keys rolls or sustained sounds from a single held note, with
   dynamics from CC11. Rimshots, cross stick, cymbal edge, bell, scratch and bow have keys of their own.
 - Sizes and beaters to choose from, strike position, snares on and off, hand damping.
-- Dynamic range per slot: brings soft strokes closer to loud ones without changing their tone
-  (new since v0.1.0, not in that download).
+- Dynamic range per slot: brings soft strokes closer to loud ones without changing their tone.
 - Distance (0–10 m) adds air absorption and the early reflections of a stage.
 
 ## Requirements
@@ -42,7 +41,7 @@ Sister project: [Physical Timpani](https://github.com/deepdock0f-tech/physical-t
 
 ## Install
 
-Download `Physical-Percussion-v0.1.0.zip` from [Releases](https://github.com/deepdock0f-tech/physical-percussion/releases) and follow [INSTALL.md](INSTALL.md).
+Download `Physical-Percussion-v0.2.0.zip` from [Releases](https://github.com/deepdock0f-tech/physical-percussion/releases) and follow [INSTALL.md](INSTALL.md).
 The plug-in is **not signed with an Apple Developer ID**, so macOS asks you to confirm it once.
 INSTALL.md shows how.
 

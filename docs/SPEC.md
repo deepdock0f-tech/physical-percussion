@@ -345,7 +345,7 @@ CC の番号は固定で、設定では変えられない（決定、2026-12-23�
 - MIDI の挙動はすべてコア（DAW なしでテストできる側）に置く。
 - 同じ時刻の処理順は CC → ノートオフ → ノートオン。
 
-## 7. 今の版（v0.1.0、土台）でできること・できないこと
+## 7. 今の版（v0.2.0）でできること・できないこと
 
 - できる: 上の鍵の割り当て、チャンネルと基準ノートによる振り分け、ロール（強さ・速さの3方式・CC）、手のダンプとミュート、スロットごとの音量とパン、VST3 として読み込める。
 - Gran Cassa・Tomtom・Snare Drum・Suspended Cymbal・Piatti・Tamtam・Triangle・Hammer は物理モデル（docs/GRAN_CASSA.md、docs/TOMTOM.md、docs/SNARE.md、docs/SUSP_CYMBAL.md、docs/PIATTI.md、docs/TAMTAM.md、docs/TRIANGLE.md、docs/HAMMER.md。Snare のリムを使う4つの奏法は持ち主が試聴済み）。ほかの楽器の**音は仮のもの**（`src/placeholder.rs`）。各楽器に数個の減衰する正弦波と雑音を当てただけで、物理モデルではない。鍵や振り分けを DAW で試すためだけのもの。
