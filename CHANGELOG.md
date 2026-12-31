@@ -2,6 +2,7 @@
 
 ## 未リリース
 
+- README を physical-timpani の README に揃えて書き直し、INSTALL.md（英語）と THIRD_PARTY_LICENSES.md を足した。音と操作は変わらない。
 - スロットごとに **Dynamic range**（画面のつまみ Dyn. range）を足した（持ち主の依頼。physical-timpani と同じ働き）。ベロシティ 1 と 127 の音量差を、楽器のまま（natural、既定）から 20 dB まで狭められる。音色と 127 の音量は変わらず、弱い打が持ち上がる。ロールと続く音（弓、風、サンダーなど）にも効く。natural では前とビット単位で同じ音（docs/SPEC.md §4i）。
 - Piatti のロール（C#）が、鍵を押すとすぐ鳴り、CC11 にすぐ付いてくるようにした（持ち主「plugin だと cresc できない」）。前は弱いロールの鳴り始めまで約 0.5 秒かかり、短いクレッシェンドが平らになった。合わせ打ちとスライドはビット単位で同じ（docs/PIATTI.md §3。持ち主の試聴待ち）
 - README を英語で書き直し、ユーザーマニュアル（英語・日本語、`docs/manual/`）を作った。書式は physical-timpani のマニュアルと同じ。音と操作は変わらない。
