@@ -246,7 +246,7 @@ A roll lasts as long as its black key is held. The instrument then rings on.
 - *CC19*: 1–127 = 6 to 24 strokes/s. It takes the place of all three. 0 returns to the slot's setting.
 - *Two at once*: one slot plays one roll at a time; a new roll replaces the old one. A single stroke played during a roll sounds together with it.
 
-The default roll speed is 14 strokes/s. Exceptions: Snare Drum and Tamtam 8, Woodblocks 10, Sleigh Bells 10.5, Tambourine 16.7, Castanets 28.
+The default roll speed is 14 strokes/s. Exceptions: Snare Drum and Tamtam 8, Woodblocks 12, Sleigh Bells 10.5, Tambourine 16.7, Castanets 28.
 
 #note[
   Some black keys play one continuous sound instead of a row of strokes: the bow and the superball of the Suspended Cymbal, the thumb roll of the Tambourine, #ks[C\#1] of Piatti, and the wind and thunder of Sound Effects.

@@ -252,7 +252,7 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 - *CC19*: 1〜127 で 6〜24 打/秒。上の 3 つのどれよりも優先されます。0 でスロットの設定に戻ります。
 - *重なり*: 1 つのスロットで同時に続くロールは 1 つで、後から押したロールに替わります。ロール中に弾いた単打は、ロールと一緒に鳴ります。
 
-ロールの速さの初期値は 14 打/秒です。ただし Snare Drum と Tamtam は 8、Woodblocks は 10、Sleigh Bells は 10.5、Tambourine は 16.7、Castanets は 28 です。
+ロールの速さの初期値は 14 打/秒です。ただし Snare Drum と Tamtam は 8、Woodblocks は 12、Sleigh Bells は 10.5、Tambourine は 16.7、Castanets は 28 です。
 
 #note[
   黒鍵の中には、打の連続ではなく、ひと続きの音になるものがあります。Suspended Cymbal の弓とスーパーボール、Tambourine の親指ロール、Piatti の #ks[C\#1]、Sound Effects の風とカミナリです。
