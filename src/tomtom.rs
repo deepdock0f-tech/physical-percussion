@@ -20,7 +20,7 @@ const LEVEL: f64 = 0.675;
 pub fn params() -> Params {
     Params {
         // A': higher batter modes. A stick reaches far higher than a felt mallet; j < 90 gives 6" ≈ 11 kHz, 16" ≈ 3.6 kHz
-        j_max: 90.0, m_hi: 55,
+        j_max: 90.0, m_hi: 55, residual: false,
         // C: internal loss, fitted to the owner's recording of 6–12" toms (docs/TOMTOM.md §7.1): a larger constant part
         // and a smaller rise with frequency than physical-timpani's clear timpani head (0.14 + 4.17 (f/1 kHz)^0.65 /s)
         gamma_int: 3.0, gamma_int_f: 2.5, gamma_int_exp: 0.65,

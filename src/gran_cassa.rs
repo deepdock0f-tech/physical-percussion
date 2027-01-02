@@ -71,6 +71,9 @@ pub struct Params {
     pub j_max: f64,
     /// A': highest angular order of the higher batter modes
     pub m_hi: usize,
+    /// A': the batter modes above `j_max` felt by the beater as a spring at the contact (their static compliance, docs
+    /// GRAN_CASSA.md §7.42). Without it a hard beater meets a head that is too stiff there and starts with a spike.
+    pub residual: bool,
     /// D (physical-timpani's fit to a timpani head): internal loss γ_int + γ_f (f/1 kHz)^p, 1/s
     pub gamma_int: f64,
     pub gamma_int_f: f64,
@@ -267,7 +270,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Params {
-            j_max: 70.0, m_hi: 40,
+            j_max: 70.0, m_hi: 40, residual: true,
             // N4 (owner's choice 2026-12-18, docs §7.8): losses, strike spot, two hands, listener, mode mixing
             gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8, table_m_max: usize::MAX, gamma_m0: 0.0,
             e_mod: 1.5e9, poisson: 0.38,
@@ -330,6 +333,8 @@ struct Mallet {
     c: Contact,
     w: Vec<f32>,
     g_w: f64,
+    /// the residual compliance at this mallet's contact (m/N)
+    g_res: f64,
     y: f64,
     y_prev: f64,
     delta_prev: f64,
@@ -439,6 +444,8 @@ pub struct GranCassa {
     low: Vec<u32>,
     /// the contact filter of the beater used last (its radius), per mode
     hf: Vec<f64>, hf_rc: f64,
+    /// the residual compliance (m/N) for the contact radius `res_rc` and the batter tension
+    res_c: f64, res_rc: f64, t_batter: f64,
     c_nl: f64,
     eb: f64,
     ec: f64,
@@ -623,7 +630,7 @@ impl GranCassa {
             p, kind: spec.kind, sr, dt: 1.0 / sr, radius: a, depth: l,
             m: vec![], is_sin: vec![], w0: vec![], gamma0: vec![], kb: vec![], kc: vec![], keff: vec![], radial: vec![], pist: vec![],
             gb: vec![], gc: vec![], mute_p: vec![], muff_p: vec![], damp_p: vec![], share_b: vec![], mix_start: vec![], mix_from: vec![], by_f: vec![], mixed: vec![], mix_c: vec![], mix_d: vec![], wtmp: vec![], gb_far: vec![], gc_far: vec![], near: vec![], gtmp: vec![], dist: f64::NAN, pb_far: vec![], pc_far: vec![], far_norm: 1.0, k0: 0.0, eff1: vec![],
-            q: vec![], v: vec![], cf: Coeffs::default(), jump: (0.0, 0.0), a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![], cmax: vec![], nk: 0, runs: Runs::new(0), inv_w2: vec![], cap_b: 0.0, cap_c: 0.0, pitch_b: 0.0, pitch_c: 0.0, ten: true, since: 0, low: vec![], hf: vec![], hf_rc: f64::NAN,
+            q: vec![], v: vec![], cf: Coeffs::default(), jump: (0.0, 0.0), a1: vec![], a2: vec![], b: vec![], bkb: vec![], bkc: vec![], cmax: vec![], nk: 0, runs: Runs::new(0), inv_w2: vec![], cap_b: 0.0, cap_c: 0.0, pitch_b: 0.0, pitch_c: 0.0, ten: true, since: 0, low: vec![], hf: vec![], hf_rc: f64::NAN, res_c: 0.0, res_rc: f64::NAN, t_batter: ts.t_batter,
             c_nl: p.e_mod * spec.h_head / (2.0 * (1.0 - p.poisson * p.poisson)) / (PI * a * a), eb: 0.0, ec: 0.0,
             mallets: vec![], mute: false, damped: false, hand: false,
             delay: vec![0.0; DELAY_LEN], delay_pos: 0, carry_amp, delay_samples: (extra / C_AIR * sr).clamp(0.0, (DELAY_LEN - 2) as f64), sy_i: [0; SY], sy_on: false, nb_a1: vec![], nb_a2: vec![], nb_bf: vec![], nb_g: vec![], nb_q: vec![], nb_q1: vec![], nb_s: 0.0, nb_y: 0.0, nb_gain: 0.0,
@@ -734,7 +741,7 @@ impl GranCassa {
         let wc = 2.0 * PI * p.roll_follow_hz;
         gc.low = (0..n).filter(|&i| gc.w0[i] < wc).map(|i| i as u32).collect();
         let c0 = Contact::from_beater(&spec.kind.beaters()[0]);
-        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, r: 0.0, th: 0.0, ready: true, shell: false, g: 1.0, follow: false, f: 0.0 }).collect();
+        gc.mallets = (0..MAX_MALLETS).map(|_| Mallet { active: false, c: c0, w: vec![0.0; n], g_w: 0.0, g_res: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: 0, free_for: 0, twig: false, rigid: false, r: 0.0, th: 0.0, ready: true, shell: false, g: 1.0, follow: false, f: 0.0 }).collect();
         gc.build_hoop();
         gc.build_shell();
         gc.tw_a1 = vec![0.0; MAX_MALLETS * TW_MODES]; gc.tw_a2 = gc.tw_a1.clone(); gc.tw_b = gc.tw_a1.clone();
@@ -1110,7 +1117,7 @@ impl GranCassa {
         // over 0.1 s; all of them at the stroke would be milliseconds of work at once)
         let ready = delay as u32 <= PLACE;
         let w = std::mem::take(&mut self.mallets[slot].w);
-        self.mallets[slot] = Mallet { active: true, c, w, g_w: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, r, th, ready, shell: false, g: 1.0, follow: false, f: 0.0 };
+        self.mallets[slot] = Mallet { active: true, c, w, g_w: 0.0, g_res: 0.0, y: 0.0, y_prev: 0.0, delta_prev: 0.0, touched: false, age: 0, land_at: delay as u32, free_for: 0, twig: false, rigid: false, r, th, ready, shell: false, g: 1.0, follow: false, f: 0.0 };
         let wh = if ready { self.weigh(slot) } else { 0.0 };
         let y = wh - (2.0 + delay) * v * self.dt;
         let m = &mut self.mallets[slot];
@@ -1133,10 +1140,30 @@ impl GranCassa {
             wh += x * self.q[i] as f64;
             g_w += self.b[i] * x * x;
         }
+        let r_c = self.mallets[slot].c.r_c;
+        if self.res_rc != r_c { self.res_c = self.residual_compliance(r_c); self.res_rc = r_c; }
         let m = &mut self.mallets[slot];
-        m.w = w; m.g_w = g_w; m.ready = true;
+        m.w = w; m.g_w = g_w; m.g_res = self.res_c; m.ready = true;
         if m.rigid && !m.shell { self.to_rim(slot); }
         wh
+    }
+
+    /// Static compliance of the batter modes above `j_max` under a Hertz pressure patch of radius r_c (docs §7.42):
+    /// an ideal membrane of tension T, in wavenumbers, gives the patch's mean displacement per force
+    /// (1 / 2πT) ∫ P(k r_c)² dk / k; the modes up to k_c = j_max / a are in the model, the rest is this spring.
+    /// No allocation; a few thousand sines, only when the contact radius changes.
+    fn residual_compliance(&self, r_c: f64) -> f64 {
+        if !self.p.residual || self.p.j_max <= 0.0 || self.t_batter <= 0.0 { return 0.0; }
+        let x0 = self.p.j_max / self.radius * r_c;
+        let (n, span) = (4000, 400.0);
+        let h = span / n as f64;
+        let mut sum = 0.0;
+        for i in 0..n {
+            let x = x0 + (i as f64 + 0.5) * h;
+            let pf = hertz_filter(x);
+            sum += pf * pf / x * h;
+        }
+        sum / (2.0 * PI * self.t_batter)
     }
 
     fn aim(&mut self, k: usize, spot: Spot) { let a = &mut self.ahead[k]; a.key = Some(spot); a.own_done = 0; a.mixed = 0; }
@@ -1429,11 +1456,11 @@ impl Model for GranCassa {
             let dfree = if near { yfree - tip - head } else { -1.0 };
             let mut force = 0.0;
             if dfree > 0.0 {
-                let c = dt * dt / ms.c.mass + if ms.rigid { 0.0 } else { ms.g_w } + gt;
+                let c = dt * dt / ms.c.mass + if ms.rigid { 0.0 } else { ms.g_w + ms.g_res } + gt;
                 force = contact_force(dfree, c, ms.c.k_c, ms.c.alpha, ms.c.lambda, ms.delta_prev, dt, ms.f);
             }
             ms.f = force;
-            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { (if ms.rigid { 0.0 } else { ms.g_w }) + gt } else { 0.0 }) * force;
+            let delta = dfree - (dt * dt / ms.c.mass + if force > 0.0 { (if ms.rigid { 0.0 } else { ms.g_w + ms.g_res }) + gt } else { 0.0 }) * force;
             ms.y_prev = ms.y;
             ms.y = yfree - dt * dt * force / ms.c.mass;
             ms.delta_prev = delta;
