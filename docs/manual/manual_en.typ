@@ -3,7 +3,7 @@
 // Keep this file in step with manual.typ: change both in the same commit.
 
 #let version = "0.2.0"
-#let date = "31 December 2026"
+#let date = "2 January 2027"
 
 #set document(title: "Physical Percussion User Manual", author: "Physical Percussion")
 #set text(lang: "en", font: ("Helvetica Neue", "Helvetica", "Liberation Sans", "DejaVu Sans", "Hiragino Sans", "Noto Sans CJK JP"), size: 10pt)
@@ -246,7 +246,7 @@ A roll lasts as long as its black key is held. The instrument then rings on.
 - *CC19*: 1–127 = 6 to 24 strokes/s. It takes the place of all three. 0 returns to the slot's setting.
 - *Two at once*: one slot plays one roll at a time; a new roll replaces the old one. A single stroke played during a roll sounds together with it.
 
-The default roll speed is 14 strokes/s. Exceptions: Snare Drum and Tamtam 8, Sleigh Bells 10.5, Tambourine 16.7, Castanets 28.
+The default roll speed is 14 strokes/s. Exceptions: Snare Drum and Tamtam 8, Woodblocks 12, Sleigh Bells 10.5, Tambourine 16.7, Castanets 28.
 
 #note[
   Some black keys play one continuous sound instead of a row of strokes: the bow and the superball of the Suspended Cymbal, the thumb roll of the Tambourine, #ks[C\#1] of Piatti, and the wind and thunder of Sound Effects.
@@ -263,15 +263,35 @@ In *Sound Effects* the position is that of the hammer only.
 The position has no effect on Piatti, Castanets, Sleigh Bells and Almglocken, nor on strokes that have a fixed place (such as the edge or bell of the cymbal).
 
 == Beaters <sec-beater>
-Choose the beater with the buttons, by automation or with CC21. The range 0–127 of CC21 is divided evenly among the instrument's beaters:
+Choose the beater with the buttons, by automation or with CC21. The values of CC21 for each instrument are below. A change takes effect from the next stroke.
 
-#table(columns: (auto, auto, auto, auto, auto, auto, auto),
-  [Beaters], [1st], [2nd], [3rd], [4th], [5th], [6th],
-  [3], [0–42], [43–84], [85–127], [], [], [],
-  [4], [0–31], [32–63], [64–95], [96–127], [], [],
-  [6], [0–21], [22–42], [43–63], [64–84], [85–105], [106–127],
-)
-The order is that of the buttons (@tbl-beaters). "Custom" cannot be chosen with CC21; with it you set hardness (0–1), mass (5–2000 g) and contact radius (0.5–60 mm) yourself.
+#figure(
+  {
+    set text(size: 9pt)
+    set align(left)
+    table(columns: (25mm,) + (1fr,) * 3,
+      [Instrument], [0–42], [43–84], [85–127],
+      [Tomtom], [*Stick*], [Soft mallet], [Brush],
+      [Tambourine], [*Fingertips*], [Stick], [Fist],
+      [Sound Effects (hammer)], [*Wooden hammer 9 kg*], [Padded hammer], [Wooden hammer 5 kg],
+    )
+    table(columns: (25mm,) + (1fr,) * 4,
+      [Instrument], [0–31], [32–63], [64–95], [96–127],
+      [Gran Cassa], [*Felt*], [Hard felt], [Wood stick], [Rute],
+      [Triangle], [*Beater*], [Thin beater], [Thick beater], [Wood stick],
+      [Woodblocks], [*Hard rubber mallet*], [Soft rubber mallet], [Plastic mallet], [Stick],
+      [Bell Plates], [*Rubber hammer*], [Covered disc], [Hard hammer], [Small mallet],
+    )
+    table(columns: (25mm,) + (1fr,) * 6,
+      [Instrument], [0–21], [22–42], [43–63], [64–84], [85–105], [106–127],
+      [Suspended Cymbal], [*Yarn mallet*], [Stick], [Brush], [Triangle beater], [Timpani mallet], [Hard yarn mallet],
+      [Tamtam], [*Soft beater*], [Hard beater], [Stick], [Plastic mallet], [Timpani mallet], [Triangle beater],
+    )
+  },
+  caption: [CC21 values and beaters (*bold* = default). Instruments not listed have only one beater, so CC21 has nothing to choose],
+) <tbl-beaters>
+
+"Custom" cannot be chosen with CC21; with it you set hardness (0–1), mass (5–2000 g) and contact radius (0.5–60 mm) yourself.
 
 == A hand on the instrument: damping and muting <sec-hand>
 CC64 and "Mute" put a hand on the instrument.
@@ -351,7 +371,7 @@ Sets how much softer velocity 1 is than velocity 127 (the dynamic range). Use it
 #pagebreak(weak: true)
 = The instruments <sec-instruments>
 
-== Sizes, beaters and places
+== Sizes and places
 
 #figure(
   table(columns: (auto, 1fr, auto), align: left,
@@ -374,22 +394,7 @@ Sets how much softer velocity 1 is than velocity 127 (the dynamic range). Use it
   caption: [Sizes and default places on the stage],
 ) <tbl-sizes>
 
-#figure(
-  table(columns: (auto, 1fr), align: left,
-    [Instrument], [Beaters, in the order of the buttons and of CC21 (the first is the default)],
-    [Gran Cassa], [Felt, Hard felt, Wood stick, Rute],
-    [Snare Drum], [Stick],
-    [Tomtom], [Stick, Soft mallet, Brush],
-    [Triangle], [Beater, Thin beater, Thick beater, Wood stick],
-    [Suspended Cymbal], [Yarn mallet, Stick, Brush, Triangle beater, Timpani mallet, Hard yarn mallet],
-    [Tamtam], [Soft beater, Hard beater, Stick, Plastic mallet, Timpani mallet, Triangle beater],
-    [Woodblocks], [Hard rubber mallet, Soft rubber mallet, Plastic mallet, Stick],
-    [Tambourine], [Fingertips, Stick, Fist],
-    [Bell Plates], [Rubber hammer, Covered disc, Hard hammer, Small mallet],
-    [Sound Effects], [For the hammer only: Wooden hammer 9 kg, Padded hammer, Wooden hammer 5 kg],
-  ),
-  caption: [Beaters (instruments not listed have no choice of beater)],
-) <tbl-beaters>
+The beaters and their CC21 values are in @tbl-beaters.
 
 == Gran Cassa (bass drum)
 #keys(
@@ -548,7 +553,7 @@ Almglocken: 12 bells on 12 keys. Bell Plates: 12 plates on C2–B2.
   [CC11], [–], [Strength of the second and later roll strokes and of held sounds (used as velocity)],
   [CC19], [Roll speed], [Roll speed (1–127 = 6 to 24 strokes/s). 0, or never sent, = the slot's setting],
   [CC20], [Position], [Strike position (0 centre, 64 usual, 127 edge; Snare Drum: 126 edge, 127 Auto). In Sound Effects for the hammer only],
-  [CC21], [Beater], [Beater (@sec-beater). In Sound Effects for the hammer only],
+  [CC21], [Beater], [Beater; values in @tbl-beaters. In Sound Effects for the hammer only],
   [CC22], [Snares on], [Snares (0–63 off, 64–127 on). Snare Drum only],
   [CC23], [Flam], [How far apart the hands are (0–127 = 0 to 50 ms). Castanets only],
   [CC64], [Mute / Sustain], [Hand on the instrument (0–63 on, 64–127 off); for Piatti a sustain pedal (@sec-hand)],
