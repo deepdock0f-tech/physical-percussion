@@ -109,6 +109,23 @@ impl Runs {
     /// Allocates for `n` modes, all on.
     pub fn new(n: usize) -> Self { let mut r = Runs { runs: Vec::with_capacity(n / CHUNK + 4), n, all: false }; r.wake(); r }
     pub fn wake(&mut self) { if !self.all { self.runs.clear(); self.runs.push((0, self.n)); self.all = true; } }
+    /// Only the modes below `upto` on (all others at rest).
+    pub fn wake_only(&mut self, upto: usize) { if upto >= self.n { self.all = false; return self.wake(); } self.runs.clear(); self.runs.push((0, upto)); self.all = false; }
+    /// Switches on the modes below `upto`; those above it stay as they are (on where they still sound).
+    pub fn wake_to(&mut self, upto: usize) {
+        if self.all { return; }
+        if upto >= self.n { return self.wake(); }
+        if self.runs.first().is_some_and(|&(a, b)| a == 0 && b >= upto) { return; }
+        let old = self.runs.len();
+        self.runs.push((0, upto));
+        for r in 0..old {
+            let (a, b) = self.runs[r];
+            if b <= upto { continue; }
+            let last = self.runs.last_mut().unwrap();
+            if a <= last.1 { last.1 = b; } else { self.runs.push((a, b)); }
+        }
+        self.runs.drain(..old);
+    }
     #[inline]
     pub fn get(&self) -> &[(usize, usize)] { &self.runs }
     pub fn is_empty(&self) -> bool { self.runs.is_empty() }
@@ -355,5 +372,28 @@ mod tests {
         assert!(r.is_empty());
         r.wake();
         assert_eq!(r.get(), &[(0, n)]);
+    }
+
+    #[test]
+    fn waking_the_first_modes_keeps_the_others() {
+        let n = 6 * CHUNK;
+        let mut r = Runs::new(n);
+        let (iw, lim) = (vec![1.0; n], vec![1e-20; n]);
+        let (mut q, mut q1) = (vec![0.0; n], vec![0.0; n]);
+        q[4 * CHUNK + 1] = 1.0;
+        r.cull(0, &mut q, &mut q1, &iw, &lim);
+        assert_eq!(r.get(), &[(4 * CHUNK, 5 * CHUNK)]);
+        r.wake_to(2 * CHUNK + 5);
+        assert_eq!(r.get(), &[(0, 2 * CHUNK + 5), (4 * CHUNK, 5 * CHUNK)]);
+        r.wake_to(2 * CHUNK + 5);
+        assert_eq!(r.get(), &[(0, 2 * CHUNK + 5), (4 * CHUNK, 5 * CHUNK)]);
+        r.wake_to(4 * CHUNK + 5);
+        assert_eq!(r.get(), &[(0, 5 * CHUNK)]);
+        r.wake_to(n);
+        assert_eq!(r.get(), &[(0, n)]);
+        r.wake_only(CHUNK);
+        assert_eq!(r.get(), &[(0, CHUNK)]);
+        r.wake_to(CHUNK);
+        assert_eq!(r.get(), &[(0, CHUNK)]);
     }
 }
