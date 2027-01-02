@@ -7,7 +7,9 @@ physics of the instrument and of the beater or hand that plays it.
 Free and open source (GPL-3.0, see [License](#license)).
 Sister project: [Physical Timpani](https://github.com/deepdock0f-tech/physical-timpani).
 
-![Physical Percussion editor](docs/manual/gui_playing.png)
+**[▶ Watch the demo on YouTube](https://www.youtube.com/watch?v=dQKftwQU3a8)**: all fourteen instruments, one after another.
+
+[![Physical Percussion editor (click to watch the demo)](docs/manual/gui_playing.png)](https://www.youtube.com/watch?v=dQKftwQU3a8)
 
 ## What it does
 
