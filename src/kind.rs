@@ -413,6 +413,8 @@ impl Kind {
     /// second (the owner saw a piccolo forte roll's right hand move 3 times a second; the auditioned rolls were at 8).
     pub fn default_roll_rate(self) -> f64 {
         match self { Kind::Snare | Kind::Tamtam => 8.0,
+            // 14 was too fine on so short a sound (owner 2027-01-02); the recordings' quick runs are at 8
+            Kind::Woodblocks => 10.0,
             // each hand goes down and up 7 times a second (the owner's recording): four claps
             Kind::Castanets => 28.0,
             // turns a second (the owner's recording: 5.2 times to and fro)
