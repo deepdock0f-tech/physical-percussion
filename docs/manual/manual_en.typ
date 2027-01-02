@@ -2,8 +2,8 @@
 // Build the PDF: typst compile docs/manual/manual_en.typ docs/manual/manual_en.pdf
 // Keep this file in step with manual.typ: change both in the same commit.
 
-#let version = "0.2.0"
-#let date = "2 January 2027"
+#let version = "0.2.1"
+#let date = "3 January 2027"
 
 #set document(title: "Physical Percussion User Manual", author: "Physical Percussion")
 #set text(lang: "en", font: ("Helvetica Neue", "Helvetica", "Liberation Sans", "DejaVu Sans", "Hiragino Sans", "Noto Sans CJK JP"), size: 10pt)

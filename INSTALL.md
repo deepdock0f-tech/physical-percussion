@@ -8,7 +8,7 @@ Requires macOS on Apple Silicon (M1 or later).
 
 ## A. With the installer script (recommended)
 
-1. Download `Physical-Percussion-v0.2.0.zip` from [Releases](https://github.com/deepdock0f-tech/physical-percussion/releases) and double-click it to unzip.
+1. Download `Physical-Percussion-v0.2.1.zip` from [Releases](https://github.com/deepdock0f-tech/physical-percussion/releases) and double-click it to unzip.
    You get a folder with `Physical Percussion.vst3` and `install.command`.
 2. **Right-click** (or Control-click) `install.command` and choose **Open**, then **Open** again
    in the dialog. (A plain double-click is refused the first time because the script is not signed.)
