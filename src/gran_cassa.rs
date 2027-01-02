@@ -67,13 +67,16 @@ pub const GRAN_CASSA: Spec = Spec { kind: Kind::GranCassa, sizes: &tab::SIZES, s
 /// Values that are not part of the table. Classes as in docs/GRAN_CASSA.md §8.
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
-    /// A': higher batter modes up to this Bessel zero
+    /// A': higher batter modes up to this Bessel zero (100: a wood stick rings the edge of a lower one, docs §7.43)
     pub j_max: f64,
     /// A': highest angular order of the higher batter modes
     pub m_hi: usize,
     /// A': the batter modes above `j_max` felt by the beater as a spring at the contact (their static compliance, docs
     /// GRAN_CASSA.md §7.42). Without it a hard beater meets a head that is too stiff there and starts with a spike.
     pub residual: bool,
+    /// A': the higher batter modes below this Bessel zero come first in the list, the rest up to `j_max` after them, so
+    /// that raising `j_max` keeps the mixing (§6.4) of the modes before (the Gran Cassa's j_max until 2027-01-02, docs §7.43)
+    pub j_first: f64,
     /// D (physical-timpani's fit to a timpani head): internal loss γ_int + γ_f (f/1 kHz)^p, 1/s
     pub gamma_int: f64,
     pub gamma_int_f: f64,
@@ -270,7 +273,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Params {
-            j_max: 70.0, m_hi: 40, residual: true,
+            j_max: 100.0, m_hi: 40, residual: true, j_first: 70.0,
             // N4 (owner's choice 2026-12-18, docs §7.8): losses, strike spot, two hands, listener, mode mixing
             gamma_int: 0.7, gamma_int_f: 6.0, gamma_int_exp: 0.8, table_m_max: usize::MAX, gamma_m0: 0.0,
             e_mod: 1.5e9, poisson: 0.38,
@@ -711,9 +714,13 @@ impl GranCassa {
             add(&mut gc, m, md.f, md.gamma_rad, rb, Some(rc), kb, kc, keff, md.share_b);
         }
         // 2) higher batter modes: ideal membrane with the evanescent air mass ρ/k outside and ρ coth(kL)/k inside
+        // in two passes, z < j_first and then the rest up to j_max, so that the modes of the first pass keep their
+        // places in the list (the mixing's pseudo-random coefficients go by place; docs §7.43)
+        for pass in 0..2 {
         for m in 0..=p.m_hi {
             for (n, &z) in zeros[m].iter().enumerate() {
                 if z >= p.j_max { break; }
+                if (pass == 0) != (z < p.j_first) { continue; }
                 if m <= spec.m_max && n < covered[m] { continue; }
                 let k = z / a;
                 let mass = spec.sigma + RHO_AIR / k + RHO_AIR / ((k * l).tanh() * k);
@@ -724,6 +731,7 @@ impl GranCassa {
                 let g = if m <= spec.m_max { last_gamma[m] } else { 0.0 };
                 add(&mut gc, m, f, g, rb, None, k * k * c * c, 0.0, k, 1.0);
             }
+        }
         }
         let n = gc.m.len();
         gc.gb_far = gc.gb.clone(); gc.gc_far = gc.gc.clone(); gc.gtmp = vec![0.0; n];
