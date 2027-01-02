@@ -5,7 +5,7 @@
 // 操作仕様を変えたら、この文書と manual_en.typ も同じコミットで直すこと。
 
 #let version = "0.2.0"
-#let date = "2026年12月31日"
+#let date = "2027年1月2日"
 
 #set document(title: "Physical Percussion ユーザーマニュアル", author: "Physical Percussion")
 #set text(lang: "ja", font: ("Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", (name: "DejaVu Sans", covers: "latin-in-cjk"), "IPAGothic"), size: 10pt)
@@ -269,15 +269,35 @@ Apple Silicon の Mac 用です。Intel の Mac では読み込めません。
 Piatti、Castanets、Sleigh Bells、Almglocken と、打つ場所の決まった奏法（シンバルのエッジやカップなど）では、打点は効きません。
 
 == 撥 <sec-beater>
-画面のボタン、オートメーション、CC21 で選びます。CC21 は、0〜127 を楽器の撥の数で等分します。
+画面のボタン、オートメーション、CC21 で選びます。CC21 の値と撥の対応は、楽器ごとに次のとおりです。値を変えると、次の一打から替わります。
 
-#table(columns: (auto, auto, auto, auto, auto, auto, auto),
-  [撥の数], [1 番目], [2 番目], [3 番目], [4 番目], [5 番目], [6 番目],
-  [3], [0〜42], [43〜84], [85〜127], [], [], [],
-  [4], [0〜31], [32〜63], [64〜95], [96〜127], [], [],
-  [6], [0〜21], [22〜42], [43〜63], [64〜84], [85〜105], [106〜127],
-)
-順番は画面のボタンと同じです（@tbl-beaters）。「Custom」は CC21 では選べません。Custom では、硬さ（0〜1）、重さ（5〜2000 g）、当たる面の半径（0.5〜60 mm）を自分で決めます。
+#figure(
+  {
+    set text(size: 9pt)
+    set align(left)
+    table(columns: (25mm,) + (1fr,) * 3,
+      [楽器], [0〜42], [43〜84], [85〜127],
+      [Tomtom], [*Stick* \ スティック], [Soft mallet \ 柔らかいマレット], [Brush \ ブラシ],
+      [Tambourine], [*Fingertips* \ 指先], [Stick \ スティック], [Fist \ こぶし],
+      [Sound Effects （ハンマー）], [*Wooden hammer 9 kg* \ 木のハンマー], [Padded hammer \ 革やフェルトを巻いたハンマー], [Wooden hammer 5 kg \ 木のハンマー],
+    )
+    table(columns: (25mm,) + (1fr,) * 4,
+      [楽器], [0〜31], [32〜63], [64〜95], [96〜127],
+      [Gran Cassa], [*Felt* \ フェルト], [Hard felt \ 硬いフェルト], [Wood stick \ 木の撥], [Rute \ ルーテ],
+      [Triangle], [*Beater* \ ビーター], [Thin beater \ 細い], [Thick beater \ 太い], [Wood stick \ 木の棒],
+      [Woodblocks], [*Hard rubber mallet* \ 硬いゴム], [Soft rubber mallet \ 柔らかいゴム], [Plastic mallet \ プラスチックのマレット], [Stick \ スティック],
+      [Bell Plates], [*Rubber hammer* \ ゴムの槌], [Covered disc \ 布をかぶせた円盤], [Hard hammer \ 硬い槌], [Small mallet \ 小さいマレット],
+    )
+    table(columns: (25mm,) + (1fr,) * 6,
+      [楽器], [0〜21], [22〜42], [43〜63], [64〜84], [85〜105], [106〜127],
+      [Suspended Cymbal], [*Yarn mallet* \ 毛糸マレット], [Stick \ スティック], [Brush \ ブラシ], [Triangle beater \ トライアングルのビーター], [Timpani mallet \ ティンパニのマレット], [Hard yarn mallet \ 硬い毛糸マレット],
+      [Tamtam], [*Soft beater* \ 柔らかいビーター], [Hard beater \ 硬いビーター], [Stick \ スティック], [Plastic mallet \ プラスチックのマレット], [Timpani mallet \ ティンパニのマレット], [Triangle beater \ トライアングルのビーター],
+    )
+  },
+  caption: [CC21 の値と撥（太字が初期値）。表にない楽器は撥が1種類で、CC21 で選ぶものはありません],
+) <tbl-beaters>
+
+「Custom」は CC21 では選べません。Custom では、硬さ（0〜1）、重さ（5〜2000 g）、当たる面の半径（0.5〜60 mm）を自分で決めます。
 
 == 手を置く: 止める・ミュート <sec-hand>
 CC64 と「Mute」で、楽器に手を置きます。
@@ -357,7 +377,7 @@ Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer�
 #pagebreak(weak: true)
 = 楽器 <sec-instruments>
 
-== 大きさ・撥・位置の一覧
+== 大きさと位置の一覧
 
 #figure(
   table(columns: (auto, 1fr, auto), align: left,
@@ -380,22 +400,7 @@ Sound Effects には、1 つの Pan の代わりに、「Slapstick」「Hammer�
   caption: [大きさと、舞台上の位置の初期値],
 ) <tbl-sizes>
 
-#figure(
-  table(columns: (auto, 1fr), align: left,
-    [楽器], [撥（ボタンと CC21 の順。最初が初期値）],
-    [Gran Cassa], [Felt（フェルト）、Hard felt（硬いフェルト）、Wood stick（木の撥）、Rute（ルーテ）],
-    [Snare Drum], [Stick（スティック）],
-    [Tomtom], [Stick、Soft mallet（柔らかいマレット）、Brush（ブラシ）],
-    [Triangle], [Beater（ビーター）、Thin beater（細い）、Thick beater（太い）、Wood stick（木の棒）],
-    [Suspended Cymbal], [Yarn mallet（毛糸マレット）、Stick、Brush、Triangle beater、Timpani mallet、Hard yarn mallet（硬い毛糸マレット）],
-    [Tamtam], [Soft beater（柔らかいビーター）、Hard beater（硬い）、Stick、Plastic mallet、Timpani mallet、Triangle beater],
-    [Woodblocks], [Hard rubber mallet（硬いゴム）、Soft rubber mallet（柔らかいゴム）、Plastic mallet、Stick],
-    [Tambourine], [Fingertips（指先）、Stick、Fist（こぶし）],
-    [Bell Plates], [Rubber hammer（ゴムの槌）、Covered disc（布をかぶせた円盤）、Hard hammer（硬い槌）、Small mallet（小さいマレット）],
-    [Sound Effects], [ハンマーだけに効く: Wooden hammer 9 kg（木のハンマー）、Padded hammer（革やフェルトを巻いたハンマー）、Wooden hammer 5 kg],
-  ),
-  caption: [撥（表にない楽器には、撥の選択がありません）],
-) <tbl-beaters>
+撥と CC21 の値は@tbl-beaters にあります。
 
 == Gran Cassa（バスドラム）
 #keys(
@@ -554,7 +559,7 @@ Almglocken は 12 鍵に鐘 12 個、Bell Plates は C2〜B2 に板 12 枚です
   [CC11], [–], [ロールの 2 打目以降と、持続する音の強さ（ベロシティとして使う）],
   [CC19], [Roll speed], [ロールの速さ（1〜127 で 6〜24 打/秒）。0 または送らなければスロットの設定],
   [CC20], [Position], [打点（0 中心、64 普通、127 縁。Snare Drum は 126 が縁、127 が Auto）。Sound Effects ではハンマーだけ],
-  [CC21], [Beater], [撥（@sec-beater）。Sound Effects ではハンマーだけ],
+  [CC21], [Beater], [撥。値は@tbl-beaters。Sound Effects ではハンマーだけ],
   [CC22], [Snares on], [響き線（0〜63 オフ、64〜127 オン）。Snare Drum のみ],
   [CC23], [Flam], [両手のずれ（0〜127 で 0〜50 ms）。Castanets のみ],
   [CC64], [Mute / Sustain], [楽器に手を置く（0〜63 置く、64〜127 離す）。Piatti ではサステインペダル（@sec-hand）],
